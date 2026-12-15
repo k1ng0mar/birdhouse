@@ -28,6 +28,11 @@ class PipPage extends StatefulWidget {
 class _PipPageState extends State<PipPage> {
   final _nameController = TextEditingController(text: 'Pip');
   PipMood _mood = PipMood.happy;
+  // Crown from level 5 up; he is level 6.
+  PipAccessory _accessory = _level >= 5
+      ? PipAccessory.crown
+      : PipAccessory.none;
+  PipAnimation? _animation; // null: the mood picks the loop
   bool _fed = false;
   Timer? _settle;
 
@@ -35,6 +40,15 @@ class _PipPageState extends State<PipPage> {
     final trimmed = _nameController.text.trim();
     return trimmed.isEmpty ? 'Pip' : trimmed;
   }
+
+  String get _statusLine => switch (_mood) {
+    PipMood.hungry => 'Hoping for a seed',
+    PipMood.sleepy => 'Sleepy by the door',
+    PipMood.sad => 'Waiting by the door',
+    PipMood.sick => 'Resting up, ice pack on',
+    PipMood.levelUp => 'Level $_level, crown and all',
+    _ => _fed ? 'Full belly, very pleased' : 'Full belly',
+  };
 
   @override
   void dispose() {
@@ -49,10 +63,10 @@ class _PipPageState extends State<PipPage> {
       _fed = true;
       _mood = PipMood.excited;
     });
-    // Chirp, then settle back to happy.
+    // Chirp, then settle into full.
     _settle = Timer(const Duration(milliseconds: 2400), () {
       if (mounted && _mood == PipMood.excited) {
-        setState(() => _mood = PipMood.happy);
+        setState(() => _mood = PipMood.full);
       }
     });
   }
@@ -118,8 +132,12 @@ class _PipPageState extends State<PipPage> {
               ),
               child: Column(
                 children: [
-                  // Crown from level 5 up; he is level 6.
-                  PipBird(size: 220, mood: _mood, crown: _level >= 5),
+                  PipBird(
+                    size: 220,
+                    mood: _mood,
+                    accessory: _accessory,
+                    animation: _animation,
+                  ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -133,7 +151,7 @@ class _PipPageState extends State<PipPage> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        _fed ? 'Full belly, very pleased' : 'Full belly',
+                        _statusLine,
                         style: Nest.ui(
                           16,
                           21,
@@ -175,40 +193,37 @@ class _PipPageState extends State<PipPage> {
               ),
             ),
             const SizedBox(height: 16),
-            // Mood preview until real state drives it.
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final mood in PipMood.values)
-                  GestureDetector(
-                    onTap: () {
-                      _settle?.cancel();
-                      setState(() => _mood = mood);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _mood == mood ? colors.foreground : colors.muted,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        mood.name[0].toUpperCase() + mood.name.substring(1),
-                        style: Nest.ui(
-                          14,
-                          18,
-                          FontWeight.w600,
-                          color: _mood == mood
-                              ? colors.background
-                              : colors.mutedForeground,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+            // Mood, accessory and motion previews until real state
+            // drives them. Sick and sad are visual states only; he
+            // never starves and nothing here punishes a missed day.
+            _previewRow<PipMood>(
+              colors,
+              label: 'Mood',
+              values: PipMood.values,
+              selected: _mood,
+              labelOf: (mood) => mood.label,
+              onPick: (mood) {
+                _settle?.cancel();
+                setState(() => _mood = mood);
+              },
+            ),
+            const SizedBox(height: 14),
+            _previewRow<PipAccessory>(
+              colors,
+              label: 'Accessory',
+              values: PipAccessory.values,
+              selected: _accessory,
+              labelOf: (accessory) => accessory.label,
+              onPick: (accessory) => setState(() => _accessory = accessory),
+            ),
+            const SizedBox(height: 14),
+            _previewRow<PipAnimation?>(
+              colors,
+              label: 'Motion',
+              values: const [null, ...PipAnimation.values],
+              selected: _animation,
+              labelOf: (animation) => animation?.label ?? 'Auto',
+              onPick: (animation) => setState(() => _animation = animation),
             ),
             const SizedBox(height: 28),
             Text(
@@ -402,6 +417,62 @@ class _PipPageState extends State<PipPage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _previewRow<T>(
+    FColors colors, {
+    required String label,
+    required List<T> values,
+    required T selected,
+    required String Function(T) labelOf,
+    required ValueChanged<T> onPick,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: Nest.ui(
+            13,
+            17,
+            FontWeight.w700,
+            color: colors.mutedForeground,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final value in values)
+              GestureDetector(
+                onTap: () => onPick(value),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected == value ? colors.foreground : colors.muted,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    labelOf(value),
+                    style: Nest.ui(
+                      14,
+                      18,
+                      FontWeight.w600,
+                      color: selected == value
+                          ? colors.background
+                          : colors.mutedForeground,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 

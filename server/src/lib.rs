@@ -2,13 +2,16 @@
 
 pub mod error;
 pub mod handlers;
+pub mod house;
+pub mod media;
+pub mod push;
 pub mod security;
 pub mod streak;
 pub mod ws;
 
 use axum::extract::{DefaultBodyLimit, FromRequestParts};
 use axum::http::request::Parts;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use chrono::{DateTime, NaiveDate, Utc};
 use error::{ApiError, ApiResult};
@@ -25,6 +28,8 @@ pub struct Config {
     pub database_url: String,
     pub bind_addr: String,
     pub trust_proxy: bool,
+    /// Fallback only: used for a partner who has not set an IANA
+    /// timezone yet. See streak::couple_day.
     pub streak_utc_offset_minutes: i64,
     pub access_ttl_minutes: i64,
     pub refresh_ttl_days: i64,
@@ -67,25 +72,29 @@ pub struct AppState {
     pub limiter: Arc<Mutex<RateLimiter>>,
     pub rooms: Arc<Mutex<HashMap<Uuid, broadcast::Sender<WsEnvelope>>>>,
     pub presence: Arc<Mutex<HashMap<(Uuid, Uuid), usize>>>, // (couple, user) -> conns
+    /// None = FCM not configured; sends are no-ops (audit M2).
+    pub push: Option<Arc<push::PushSender>>,
+    /// None = R2 media not configured; media endpoints answer 503.
+    pub media: Option<Arc<media::MediaConfig>>,
 }
 
 impl AppState {
     pub fn new(pool: PgPool, config: Config) -> Self {
+        let push = push::PushSender::from_env().map(Arc::new);
+        let media = media::MediaConfig::from_env().map(Arc::new);
+        match &media {
+            Some(m) => println!("r2 media enabled (bucket {})", m.bucket),
+            None => println!("r2 media disabled (R2_MEDIA_* unset)"),
+        }
         Self {
             pool,
             config: Arc::new(config),
             limiter: Arc::new(Mutex::new(RateLimiter::new())),
             rooms: Arc::new(Mutex::new(HashMap::new())),
             presence: Arc::new(Mutex::new(HashMap::new())),
+            push,
+            media,
         }
-    }
-
-    /// Streak/spark "today" in the couple's fixed offset.
-    /// shortcut: fixed UTC offset, no DST; Nigeria is UTC+1 year-round and
-    /// Belgium UTC+1/+2, so the spark day flips within an hour of local
-    /// midnight. Upgrade to a tz database if that ever matters.
-    pub fn today(&self) -> NaiveDate {
-        (Utc::now() + chrono::Duration::minutes(self.config.streak_utc_offset_minutes)).date_naive()
     }
 
     pub fn rate_limit(&self, key: &str, max: usize, window_secs: u64) -> ApiResult<()> {
@@ -109,6 +118,48 @@ impl AppState {
             .or_insert_with(|| broadcast::channel(256).0)
             .clone()
     }
+
+    /// Fire-and-forget FCM wake-up to the partner (audit M2: type +
+    /// opaque id only). Never blocks or fails the request that caused
+    /// it; a dead registration token is deleted so it is not retried.
+    pub fn notify_partner(
+        &self,
+        couple_id: Uuid,
+        actor_id: Uuid,
+        kind: &'static str,
+        opaque_id: String,
+    ) {
+        let Some(sender) = self.push.clone() else {
+            return;
+        };
+        let pool = self.pool.clone();
+        tokio::spawn(async move {
+            let row: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT pt.user_id, pt.token FROM push_tokens pt
+                 JOIN couple_members m ON m.user_id = pt.user_id
+                 WHERE m.couple_id = $1 AND pt.user_id <> $2",
+            )
+            .bind(couple_id)
+            .bind(actor_id)
+            .fetch_optional(&pool)
+            .await
+            .ok()
+            .flatten();
+            let Some((partner_id, token)) = row else {
+                return;
+            };
+            let outcome =
+                tokio::task::spawn_blocking(move || sender.send(&token, kind, &opaque_id))
+                    .await
+                    .unwrap_or(push::SendOutcome::Failed);
+            if matches!(outcome, push::SendOutcome::TokenDead) {
+                let _ = sqlx::query("DELETE FROM push_tokens WHERE user_id = $1")
+                    .bind(partner_id)
+                    .execute(&pool)
+                    .await;
+            }
+        });
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -125,6 +176,7 @@ pub fn router(state: AppState) -> Router {
             post(handlers::regenerate_recovery),
         )
         .route("/v1/me", get(handlers::me))
+        .route("/v1/me/timezone", put(handlers::set_timezone))
         .route("/v1/pairing/create", post(handlers::pairing_create))
         .route("/v1/pairing/join", post(handlers::pairing_join))
         .route("/v1/pairing/regenerate", post(handlers::pairing_regenerate))
@@ -141,6 +193,64 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/streak", get(handlers::streak_get))
         .route("/v1/streak/repair", post(handlers::streak_repair))
         .route("/v1/push/register", post(handlers::push_register))
+        // House features. Every handler derives couple_id from the
+        // session (AuthUser), never from the payload (audit H4).
+        .route(
+            "/v1/notes",
+            get(house::notes_list).post(house::notes_create),
+        )
+        .route("/v1/notes/{id}", delete(house::notes_delete))
+        .route("/v1/notes/{id}/read", post(house::notes_read))
+        .route(
+            "/v1/plans",
+            get(house::plans_list).post(house::plans_create),
+        )
+        .route(
+            "/v1/plans/{id}",
+            get(house::plans_get)
+                .put(house::plans_replace)
+                .delete(house::plans_delete),
+        )
+        .route(
+            "/v1/bucket",
+            get(house::bucket_list).post(house::bucket_create),
+        )
+        .route(
+            "/v1/bucket/{id}",
+            put(house::bucket_replace).delete(house::bucket_delete),
+        )
+        .route(
+            "/v1/memories",
+            get(house::memories_list).post(house::memories_create),
+        )
+        .route(
+            "/v1/memories/{id}",
+            get(house::memories_get)
+                .put(house::memories_replace)
+                .delete(house::memories_delete),
+        )
+        .route(
+            "/v1/media/presign-upload",
+            post(house::media_presign_upload),
+        )
+        .route("/v1/media/{id}/complete", post(house::media_complete))
+        .route(
+            "/v1/media/{id}",
+            get(house::media_get).delete(house::media_delete),
+        )
+        .route(
+            "/v1/games",
+            get(house::games_list).post(house::games_create),
+        )
+        .route("/v1/games/summary", get(house::games_summary))
+        .route("/v1/games/{id}", get(house::games_get))
+        .route("/v1/games/{id}/turns", get(house::games_turns))
+        .route("/v1/games/{id}/accept", post(house::games_accept))
+        .route("/v1/games/{id}/decline", post(house::games_decline))
+        .route("/v1/games/{id}/cancel", post(house::games_cancel))
+        .route("/v1/games/{id}/turn", post(house::games_turn))
+        .route("/v1/games/{id}/resign", post(house::games_resign))
+        .route("/v1/games/{id}/finish", post(house::games_finish))
         .route("/v1/ws", get(ws::ws_handler))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
@@ -157,12 +267,35 @@ pub struct AuthUser {
     pub couple_id: Option<Uuid>,
     /// House the user belongs to even while disconnected (data retained).
     pub house_id: Option<Uuid>,
+    /// My IANA timezone, if set.
+    pub timezone: Option<String>,
+    /// Partner's IANA timezone, if paired and set.
+    pub partner_timezone: Option<String>,
 }
 
 impl AuthUser {
     pub fn require_couple(&self) -> ApiResult<Uuid> {
         self.couple_id
             .ok_or_else(|| ApiError::forbidden("not_paired"))
+    }
+
+    /// Couple day from both partners' timezones (streak::couple_day).
+    pub fn today(&self, config: &Config) -> NaiveDate {
+        streak::couple_day(
+            self.timezone.as_deref(),
+            self.partner_timezone.as_deref(),
+            config.streak_utc_offset_minutes,
+            Utc::now(),
+        )
+    }
+
+    pub fn today_start_utc(&self, config: &Config) -> DateTime<Utc> {
+        streak::couple_day_start_utc(
+            self.timezone.as_deref(),
+            self.partner_timezone.as_deref(),
+            config.streak_utc_offset_minutes,
+            self.today(config),
+        )
     }
 }
 
@@ -179,8 +312,20 @@ impl FromRequestParts<AppState> for AuthUser {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .ok_or_else(ApiError::unauthorized)?;
-        let row: Option<(Uuid, Uuid, Uuid, String, Option<Uuid>, Option<bool>)> = sqlx::query_as(
-            "SELECT s.id, s.family_id, u.id, u.username, m.couple_id, m.active
+        let row: Option<(
+            Uuid,
+            Uuid,
+            Uuid,
+            String,
+            Option<Uuid>,
+            Option<bool>,
+            Option<String>,
+            Option<String>,
+        )> = sqlx::query_as(
+            "SELECT s.id, s.family_id, u.id, u.username, m.couple_id, m.active, u.timezone,
+                    (SELECT u2.timezone FROM couple_members m2
+                     JOIN users u2 ON u2.id = m2.user_id
+                     WHERE m2.couple_id = m.couple_id AND m2.user_id <> u.id)
              FROM sessions s
              JOIN users u ON u.id = s.user_id
              LEFT JOIN couple_members m ON m.user_id = u.id
@@ -191,8 +336,16 @@ impl FromRequestParts<AppState> for AuthUser {
         .fetch_optional(&state.pool)
         .await
         .map_err(ApiError::from)?;
-        let (session_id, family_id, user_id, username, house_id, active) =
-            row.ok_or_else(ApiError::unauthorized)?;
+        let (
+            session_id,
+            family_id,
+            user_id,
+            username,
+            house_id,
+            active,
+            timezone,
+            partner_timezone,
+        ) = row.ok_or_else(ApiError::unauthorized)?;
         Ok(AuthUser {
             user_id,
             username,
@@ -200,6 +353,8 @@ impl FromRequestParts<AppState> for AuthUser {
             family_id,
             couple_id: if active == Some(true) { house_id } else { None },
             house_id,
+            timezone,
+            partner_timezone,
         })
     }
 }

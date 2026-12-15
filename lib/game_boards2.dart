@@ -287,8 +287,7 @@ class _Game2048State extends State<Game2048Page> {
                                 width: cell,
                                 height: cell,
                                 decoration: BoxDecoration(
-                                  color: context.theme.colors.background
-                                      .withValues(alpha: 0.55),
+                                  color: context.theme.colors.border,
                                   borderRadius: BorderRadius.circular(
                                     cell * 0.18,
                                   ),
@@ -610,16 +609,19 @@ class _BlockBloomState extends State<BlockBloomPage> {
           const SizedBox(height: 12),
           Row(
             children: [
-              Text(
-                'DRAG A PIECE IN',
-                style: Nest.ui(
-                  12,
-                  16,
-                  FontWeight.w700,
-                  color: colors.mutedForeground,
-                ).copyWith(letterSpacing: 1.1),
+              Expanded(
+                child: Text(
+                  'DRAG A PIECE IN',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Nest.ui(
+                    12,
+                    16,
+                    FontWeight.w700,
+                    color: colors.mutedForeground,
+                  ).copyWith(letterSpacing: 1.1),
+                ),
               ),
-              const Spacer(),
               if (_lastPlacedBy != null)
                 Text(
                   '${gamePlayerName(_lastPlacedBy!).toUpperCase()} PLACED LAST',
@@ -659,7 +661,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
         borderRadius: BorderRadius.circular(24),
       ),
       alignment: Alignment.center,
-      child: piece == null ? null : _piecePreview(context, piece, 17),
+      child: piece == null ? null : _piecePreview(context, piece, 19),
     );
     if (piece == null) return slot;
     return GestureDetector(
@@ -1319,16 +1321,19 @@ class _NumberConnectState extends State<NumberConnectPage> {
         children: [
           Row(
             children: [
-              Text(
-                'ONE BOARD, TAKE TURNS',
-                style: Nest.ui(
-                  12,
-                  16,
-                  FontWeight.w700,
-                  color: colors.mutedForeground,
-                ).copyWith(letterSpacing: 1.1),
+              Expanded(
+                child: Text(
+                  'ONE BOARD, TAKE TURNS',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Nest.ui(
+                    12,
+                    16,
+                    FontWeight.w700,
+                    color: colors.mutedForeground,
+                  ).copyWith(letterSpacing: 1.1),
+                ),
               ),
-              const Spacer(),
               Text(
                 _clock,
                 style: Nest.display(

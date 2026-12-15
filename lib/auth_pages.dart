@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import 'api_client.dart';
 import 'app_config.dart';
 import 'demo_data.dart';
 import 'theme.dart';
@@ -18,13 +19,14 @@ import 'theme.dart';
 ///   return AuthFlow(onComplete: () => setState(() => _paired = true));
 /// Individual pages are public too, if the gate ever needs one alone.
 ///
-/// Backend wiring point: every callback here is local-only for now. The
-/// server (Rust on the VPS) owns all of it: Argon2id password hashing,
-/// username uniqueness, rate limiting + lockout on sign in, issuing the
-/// one-time recovery code and the 24h single-use invite code, expiring
-/// and revoking codes, disconnecting both sides on invite regenerate
-/// without deleting house data, and revoking the old session when a new
-/// device signs in. The client never hashes or stores the password.
+/// Wired to the server via api_client.dart when AppConfig.serverUrl is
+/// set: register/login, real recovery + invite codes, pairing join and
+/// regenerate. The server owns hashing, uniqueness, lockout and code
+/// expiry; the client never hashes or stores the password.
+/// shortcut: with no server configured this is the demo flow, any filled
+/// form completes and codes are placeholders, so the app runs standalone.
+/// A configured but unreachable server shows an error instead of falling
+/// back to demo, so a real couple never lands in fake data unknowingly.
 class AuthFlow extends StatefulWidget {
   /// Called once the user is in: signed in, restored, paired, or pairing
   /// skipped for later.
@@ -33,16 +35,15 @@ class AuthFlow extends StatefulWidget {
   /// Start on the new-device restore screen instead of sign in.
   final bool newDevice;
 
-  /// shortcut: local-only until the backend verifies credentials; any
-  /// filled-in username + password completes the flow.
+  /// Extra hook after a successful sign in / account creation.
   final void Function(String username, String password)? onSignIn;
   final void Function(String username, String password)? onCreateAccount;
 
   /// Server username check. Null means format-only, assumed available.
   final Future<bool> Function(String username)? checkUsernameAvailability;
 
-  /// shortcut: placeholder codes from the design; the server issues the
-  /// real recovery and invite codes at account creation.
+  /// shortcut: demo placeholder codes, shown only with no server
+  /// configured; the server issues the real ones at account creation.
   final String recoveryCode;
   final String inviteCode;
 
@@ -57,7 +58,7 @@ class AuthFlow extends StatefulWidget {
     this.onCreateAccount,
     this.checkUsernameAvailability,
     this.recoveryCode = 'K7M2-Q9X4-8RDT-3PWN',
-    this.inviteCode = 'K7M2Q9',
+    this.inviteCode = 'K7M2Q9X4',
     this.onRegenerateInviteCode,
   });
 
@@ -70,56 +71,174 @@ enum _Step { signIn, create, recovery, pairing, newDevice }
 class _AuthFlowState extends State<AuthFlow> {
   late _Step _step = widget.newDevice ? _Step.newDevice : _Step.signIn;
   String _username = Demo.selfName.toLowerCase();
-  late String _inviteCode = widget.inviteCode;
+  late String _recoveryCode = widget.recoveryCode;
+  late String _inviteCode = api.configured ? '' : widget.inviteCode;
   int _placeholderCodes = 0;
+  bool _busy = false;
+  String? _error;
 
-  void _signedIn(String username, String password) {
-    widget.onSignIn?.call(username, password);
-    widget.onComplete();
+  String _message(Object e) =>
+      e is ApiException ? e.message : 'Something went wrong. Try again.';
+
+  Future<void> _signedIn(String username, String password) async {
+    if (_busy) return;
+    if (!api.configured) {
+      widget.onSignIn?.call(username, password);
+      widget.onComplete();
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await api.login(username, password);
+      widget.onSignIn?.call(username, password);
+      final me = await api.me();
+      if (!mounted) return;
+      if (me.paired) {
+        widget.onComplete();
+      } else {
+        // Signed in but not paired (or disconnected): show a code to
+        // share and a box for theirs.
+        setState(() {
+          _username = username;
+          _step = _Step.pairing;
+        });
+        await _loadInviteCode();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = _message(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _created(String username, String password) async {
+    if (_busy) return;
+    if (!api.configured) {
+      widget.onCreateAccount?.call(username, password);
+      setState(() {
+        _username = username;
+        _step = _Step.recovery;
+      });
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      _recoveryCode = await api.register(username, password);
+      widget.onCreateAccount?.call(username, password);
+      if (mounted) {
+        setState(() {
+          _username = username;
+          _step = _Step.recovery;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = _message(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Invite code for the pairing step. The server stores only a hash, so
+  /// an existing house cannot re-show its code: regenerate is the only
+  /// way to display one, and the previous code goes inert.
+  Future<void> _loadInviteCode() async {
+    try {
+      final code = await api.pairingCreate();
+      if (mounted) setState(() => _inviteCode = code);
+    } on ApiException catch (e) {
+      if (e.code != 'already_has_house') {
+        if (mounted) setState(() => _error = e.message);
+        return;
+      }
+      try {
+        final code = await api.pairingRegenerate();
+        if (mounted) setState(() => _inviteCode = code);
+      } catch (e) {
+        if (mounted) setState(() => _error = _message(e));
+      }
+    }
+  }
+
+  Future<void> _pair(String code) async {
+    if (_busy) return;
+    if (!api.configured) {
+      widget.onComplete();
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await api.pairingJoin(code);
+      if (mounted) widget.onComplete();
+    } catch (e) {
+      if (mounted) setState(() => _error = _message(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return switch (_step) {
       _Step.signIn => SignInPage(
+        errorText: _error,
         onSignIn: _signedIn,
         onCreateAccount: () => setState(() => _step = _Step.create),
       ),
       _Step.create => CreateAccountPage(
         initialUsername: _username,
         checkUsernameAvailability: widget.checkUsernameAvailability,
-        onSignIn: () => setState(() => _step = _Step.signIn),
-        onCreateAccount: (username, password) {
-          widget.onCreateAccount?.call(username, password);
-          setState(() {
-            _username = username;
-            _step = _Step.recovery;
-          });
-        },
+        errorText: _error,
+        onSignIn: () => setState(() {
+          _error = null;
+          _step = _Step.signIn;
+        }),
+        onCreateAccount: _created,
       ),
       _Step.recovery => RecoveryCodePage(
         username: _username,
-        recoveryCode: widget.recoveryCode,
+        recoveryCode: _recoveryCode,
         onBack: () => setState(() => _step = _Step.create),
-        onContinue: () => setState(() => _step = _Step.pairing),
+        onContinue: () {
+          setState(() => _step = _Step.pairing);
+          if (api.configured) _loadInviteCode();
+        },
       ),
       _Step.pairing => PairingInvitePage(
         inviteCode: _inviteCode,
+        errorText: _error,
         onBack: () => setState(() => _step = _Step.recovery),
-        onPair: (_) => widget.onComplete(),
+        onPair: _pair,
         onSkip: widget.onComplete,
         onRegenerateCode: () async {
           final next = await widget.onRegenerateInviteCode?.call();
           if (next != null && next.isNotEmpty) return next;
-          // shortcut: cycles placeholder codes until the server issues
-          // real ones and renders the previous code inert.
-          const placeholders = ['R4T8WN', 'P3X6KD', 'W9Q2HT'];
+          if (api.configured) {
+            try {
+              _inviteCode = await api.pairingRegenerate();
+              return _inviteCode;
+            } catch (e) {
+              if (mounted) setState(() => _error = _message(e));
+              return null;
+            }
+          }
+          // shortcut: demo mode cycles placeholder codes.
+          const placeholders = ['R4T8WN2K', 'P3X6KD9Q', 'W9Q2HT7M'];
           _inviteCode = placeholders[_placeholderCodes++ % placeholders.length];
           return _inviteCode;
         },
       ),
       _Step.newDevice => NewDeviceSignInPage(
         initialUsername: _username,
+        errorText: _error,
         onSignIn: _signedIn,
       ),
     };
@@ -266,7 +385,10 @@ class CreateAccountPage extends StatefulWidget {
   final String initialUsername;
 
   /// Server username check. Null means format-only, assumed available.
+  /// shortcut: the server has no availability endpoint, so uniqueness is
+  /// only confirmed at account creation (username_taken error).
   final Future<bool> Function(String username)? checkUsernameAvailability;
+  final String? errorText;
 
   const CreateAccountPage({
     super.key,
@@ -274,6 +396,7 @@ class CreateAccountPage extends StatefulWidget {
     required this.onSignIn,
     this.initialUsername = '',
     this.checkUsernameAvailability,
+    this.errorText,
   });
 
   @override
@@ -283,7 +406,7 @@ class CreateAccountPage extends StatefulWidget {
 enum _Availability { idle, checking, available, taken, invalid, unknown }
 
 class _CreateAccountPageState extends State<CreateAccountPage> {
-  static final _usernameShape = RegExp(r'^[A-Za-z0-9_.]{3,20}$');
+  static final _usernameShape = RegExp(r'^[A-Za-z0-9_.-]{3,32}$');
 
   late final _username = TextEditingController(text: widget.initialUsername);
   final _password = TextEditingController();
@@ -323,8 +446,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     }
     final check = widget.checkUsernameAvailability;
     if (check == null) {
-      // shortcut: no server yet, a well-formed username counts as
-      // available; uniqueness is enforced server-side at creation.
+      // Format only; uniqueness is enforced server-side at creation.
       setState(() => _availability = _Availability.available);
       return;
     }
@@ -349,8 +471,8 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     final password = _password.text;
     if (password.isEmpty) return 0;
     var score = 0;
-    if (password.length >= 8) score++;
-    if (password.length >= 12) score++;
+    if (password.length >= 10) score++;
+    if (password.length >= 14) score++;
     if (RegExp(r'[A-Za-z]').hasMatch(password) &&
         RegExp(r'[0-9]').hasMatch(password)) {
       score++;
@@ -364,7 +486,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   }
 
   bool get _ready =>
-      _availability == _Availability.available && _password.text.length >= 8;
+      _availability == _Availability.available && _password.text.length >= 10;
 
   void _submit() {
     if (_ready) {
@@ -454,7 +576,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   ),
                 ),
               const TextSpan(
-                text: 'Use 8 characters or more. A short phrase you can picture works well.',
+                text: 'Use 10 characters or more. A short phrase you can picture works well.',
               ),
             ],
           ),
@@ -473,6 +595,10 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
               'It is how you sign in, and it is never shown to anyone. '
               'Your partner sees the name you choose inside the house.',
         ),
+        if (widget.errorText != null) ...[
+          const SizedBox(height: 14),
+          _ErrorText(widget.errorText!),
+        ],
         const Spacer(),
         const SizedBox(height: 16),
         _Button(label: 'Create account', onTap: _ready ? _submit : null),
@@ -520,7 +646,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
         colors.destructive,
       ),
       _Availability.invalid => (
-        'Use 3 to 20 letters, numbers, dots or underscores.',
+        'Use 3 to 32 letters, numbers, dots, dashes or underscores.',
         colors.destructive,
       ),
       _Availability.unknown => (
@@ -770,6 +896,7 @@ class PairingInvitePage extends StatefulWidget {
 
   /// Return the new code once the server has made the old one inert.
   final FutureOr<String?> Function()? onRegenerateCode;
+  final String? errorText;
 
   const PairingInvitePage({
     super.key,
@@ -779,6 +906,7 @@ class PairingInvitePage extends StatefulWidget {
     this.onSkip,
     this.onShareCode,
     this.onRegenerateCode,
+    this.errorText,
   });
 
   @override
@@ -787,6 +915,15 @@ class PairingInvitePage extends StatefulWidget {
 
 class _PairingInvitePageState extends State<PairingInvitePage> {
   late String _inviteCode = widget.inviteCode;
+
+  @override
+  void didUpdateWidget(PairingInvitePage old) {
+    super.didUpdateWidget(old);
+    if (widget.inviteCode != old.inviteCode && widget.inviteCode.isNotEmpty) {
+      _inviteCode = widget.inviteCode;
+    }
+  }
+
   final _partnerCode = TextEditingController();
   final _partnerFocus = FocusNode();
 
@@ -918,7 +1055,7 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
                 child: TextField(
                   controller: _partnerCode,
                   focusNode: _partnerFocus,
-                  maxLength: 6,
+                  maxLength: 8,
                   textCapitalization: TextCapitalization.characters,
                   autocorrect: false,
                   enableSuggestions: false,
@@ -942,10 +1079,14 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
         const SizedBox(height: 16),
         _Button(
           label: 'Pair our house',
-          onTap: _partnerCode.text.length == 6
+          onTap: _partnerCode.text.length == 8
               ? () => widget.onPair(_partnerCode.text)
               : null,
         ),
+        if (widget.errorText != null) ...[
+          const SizedBox(height: 14),
+          _ErrorText(widget.errorText!),
+        ],
         const Spacer(),
         if (widget.onSkip != null) ...[
           Center(child: _Link('I will pair later', onTap: widget.onSkip!)),
@@ -1134,7 +1275,8 @@ void _snack(BuildContext context, String message) {
 }
 
 /// There is no email reset; the recovery code is the only way back.
-/// shortcut: explanation only until the server recovery endpoint exists.
+/// shortcut: explanation only; the recover endpoint exists but has no
+/// screen yet (username + recovery code + new password).
 void _recoveryHelp(BuildContext context) {
   showDialog<void>(
     context: context,
@@ -1617,7 +1759,7 @@ class _CodeBoxes extends StatelessWidget {
     final colors = context.theme.colors;
     return Row(
       children: [
-        for (final index in [0, 1, 2, 3, 4, 5]) ...[
+        for (final index in [0, 1, 2, 3, 4, 5, 6, 7]) ...[
           if (index > 0) const SizedBox(width: 8),
           Expanded(
             child: Container(
@@ -1636,13 +1778,16 @@ class _CodeBoxes extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: index < code.length
-                  ? Text(
-                      code[index],
-                      style: Nest.display(
-                        29,
-                        34,
-                        FontWeight.w800,
-                        color: colors.foreground,
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        code[index],
+                        style: Nest.display(
+                          29,
+                          34,
+                          FontWeight.w800,
+                          color: colors.foreground,
+                        ),
                       ),
                     )
                   : index == activeIndex

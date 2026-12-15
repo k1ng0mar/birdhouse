@@ -32,6 +32,10 @@ plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+    // Compose compiler for the Jetpack Glance home-screen widgets
+    // (android/.../widgets). Must come after the Kotlin plugin, which the
+    // Flutter plugin applies.
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -85,6 +89,13 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    // Jetpack Glance home-screen widgets. home_widget also depends on this
+    // (an older 1.0.0); pinning here keeps the app on current stable and
+    // makes the widget API surface explicit. Gradle resolves the newer.
+    implementation("androidx.glance:glance-appwidget:1.2.0")
 }
 
 flutter {

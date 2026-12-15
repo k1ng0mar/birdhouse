@@ -338,13 +338,19 @@ class _ScoreCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            value,
-            style: Nest.display(
-              28,
-              32,
-              FontWeight.w800,
-              color: colors.foreground,
+          // Four-figure scores shrink instead of wrapping in a 3-card row.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: Nest.display(
+                28,
+                32,
+                FontWeight.w800,
+                color: colors.foreground,
+              ),
             ),
           ),
         ],

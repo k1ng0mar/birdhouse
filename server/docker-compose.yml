@@ -31,6 +31,21 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       TRUST_PROXY: "1"
       STREAK_UTC_OFFSET_MINUTES: ${STREAK_UTC_OFFSET_MINUTES:-60}
+      # Optional integrations; empty = disabled gracefully. Values come
+      # from .env (0600). R2 media bucket/token must be separate from
+      # the backup bucket/token (audit M1, HANDOVER.md).
+      FCM_SERVICE_ACCOUNT_FILE: ${FCM_SERVICE_ACCOUNT_FILE:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      R2_MEDIA_ENDPOINT: ${R2_MEDIA_ENDPOINT:-}
+      R2_MEDIA_BUCKET: ${R2_MEDIA_BUCKET:-}
+      R2_MEDIA_ACCESS_KEY_ID: ${R2_MEDIA_ACCESS_KEY_ID:-}
+      R2_MEDIA_SECRET_ACCESS_KEY: ${R2_MEDIA_SECRET_ACCESS_KEY:-}
+      R2_MEDIA_PRESIGN_TTL_SECS: ${R2_MEDIA_PRESIGN_TTL_SECS:-600}
+    # FCM service account JSON: put the file at ./secrets/fcm.json
+    # (0600, never committed), set FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm.json
+    # in .env, and uncomment:
+    # volumes:
+    #   - ./secrets/fcm.json:/run/secrets/fcm.json:ro
     ports:
       - "127.0.0.1:8080:8080"
     mem_limit: 512m

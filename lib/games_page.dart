@@ -6,6 +6,8 @@ import 'demo_data.dart';
 import 'game_boards.dart';
 // game-boards batch 2 wiring (coordinator: keep this import + tile switch)
 import 'game_boards2.dart';
+import 'game_boards3.dart';
+import 'game_boards4.dart';
 // quiz-pages wiring (coordinator: keep this import + the pack onTap below)
 import 'quiz_pages.dart';
 import 'theme.dart';
@@ -218,8 +220,8 @@ class _GamesPageState extends State<GamesPage> {
                   tone: game.tone,
                   icon: game.icon,
                   glyph: game.glyph,
-                  // game-boards batches 1 and 2: real boards for these
-                  // eight, stub for the rest until their slices land.
+                  // game-boards batches 1 and 2: real boards for all
+                  // sixteen, all boards playable locally.
                   onTap: () => _open(switch (game.name) {
                     'Four in a Row' => const FourInRowPage(),
                     'Find the Match' => const FindMatchPage(),
@@ -229,6 +231,14 @@ class _GamesPageState extends State<GamesPage> {
                     'Block Bloom' => const BlockBloomPage(),
                     'Hangman' => const HangmanPage(),
                     'Number Connect' => const NumberConnectPage(),
+                    'Pairfall' => const PairfallPage(),
+                    'Charades' => const CharadesPage(),
+                    'Word Connect' => const WordConnectPage(),
+                    'Darts 301' => const Darts301Page(),
+                    'Crushwords' => const CrushwordsPage(),
+                    'Sling Puck' => const SlingPuckPage(),
+                    'Table Tennis' => const TableTennisPage(),
+                    'Chess' => const ChessPage(),
                     _ => _StubPage(
                       title: game.name,
                       eyebrow: game.mode,

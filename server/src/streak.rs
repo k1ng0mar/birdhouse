@@ -91,3 +91,84 @@ impl Streak {
         Ok(self)
     }
 }
+
+// ---------- per-partner timezone day ----------
+//
+// Each partner sets an IANA timezone (PUT /v1/me/timezone). The couple
+// day is the earlier of the two partners' local dates: the day flips
+// only once both partners have crossed their own midnight, so nobody's
+// day is cut short and both always see the same Spark. With Lagos
+// (UTC+1) and Brussels (UTC+1/+2) the couple day starts at Brussels
+// midnight in summer, Lagos midnight in winter. A partner who has not
+// set a timezone falls back to the fixed STREAK_UTC_OFFSET_MINUTES.
+use chrono::{DateTime, TimeZone, Utc};
+
+/// Canonical IANA name if valid, e.g. "Europe/Brussels".
+pub fn valid_timezone(name: &str) -> Option<String> {
+    name.parse::<chrono_tz::Tz>()
+        .ok()
+        .map(|tz| tz.name().to_string())
+}
+
+fn local_date(
+    tz_name: Option<&str>,
+    fallback_offset_minutes: i64,
+    now: DateTime<Utc>,
+) -> NaiveDate {
+    match tz_name.and_then(|n| n.parse::<chrono_tz::Tz>().ok()) {
+        Some(tz) => now.with_timezone(&tz).date_naive(),
+        None => (now + chrono::Duration::minutes(fallback_offset_minutes)).date_naive(),
+    }
+}
+
+/// The couple's current day given both partners' timezones.
+pub fn couple_day(
+    tz_a: Option<&str>,
+    tz_b: Option<&str>,
+    fallback_offset_minutes: i64,
+    now: DateTime<Utc>,
+) -> NaiveDate {
+    local_date(tz_a, fallback_offset_minutes, now).min(local_date(
+        tz_b,
+        fallback_offset_minutes,
+        now,
+    ))
+}
+
+/// UTC instant the couple day `day` began: the later of the two local
+/// midnights (the day starts when the second partner crosses midnight).
+/// Used to window "shared action today" checks.
+pub fn couple_day_start_utc(
+    tz_a: Option<&str>,
+    tz_b: Option<&str>,
+    fallback_offset_minutes: i64,
+    day: NaiveDate,
+) -> DateTime<Utc> {
+    let midnight = |tz_name: Option<&str>| -> DateTime<Utc> {
+        match tz_name.and_then(|n| n.parse::<chrono_tz::Tz>().ok()) {
+            Some(tz) => {
+                let naive = day.and_hms_opt(0, 0, 0).unwrap();
+                // Midnight can be skipped by a DST jump in some zones;
+                // earliest valid instant of the day is the right start.
+                match tz.from_local_datetime(&naive) {
+                    chrono::LocalResult::Single(t) => t.with_timezone(&Utc),
+                    chrono::LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
+                    chrono::LocalResult::None => {
+                        // Walk forward to the first instant that exists.
+                        let mut probe = naive;
+                        loop {
+                            probe += chrono::Duration::minutes(15);
+                            if let chrono::LocalResult::Single(t) = tz.from_local_datetime(&probe) {
+                                break t.with_timezone(&Utc);
+                            }
+                        }
+                    }
+                }
+            }
+            None => (day.and_hms_opt(0, 0, 0).unwrap()
+                - chrono::Duration::minutes(fallback_offset_minutes))
+            .and_utc(),
+        }
+    };
+    midnight(tz_a).max(midnight(tz_b))
+}

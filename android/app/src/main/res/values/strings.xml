@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widget picker names and descriptions. -->
+    <string name="widget_days_together">Days Together</string>
+    <string name="widget_days_together_desc">How many days you have been together.</string>
+    <string name="widget_us_streak">Us Streak</string>
+    <string name="widget_us_streak_desc">Your streak, and who still has to show up today.</string>
+    <string name="widget_love_note">Love Note</string>
+    <string name="widget_love_note_desc">The latest note from your partner.</string>
+    <string name="widget_canvas">Canvas</string>
+    <string name="widget_canvas_desc">Your partner\'s latest doodle.</string>
+    <string name="widget_daily_spark">Daily Spark</string>
+    <string name="widget_daily_spark_desc">Today\'s Spark question and whose turn it is.</string>
+    <string name="widget_mega">Mega</string>
+    <string name="widget_mega_desc">Days, streak, latest note, and quick actions in one widget.</string>
+</resources>

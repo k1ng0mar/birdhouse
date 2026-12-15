@@ -4,6 +4,11 @@ use std::net::SocketAddr;
 
 #[tokio::main]
 async fn main() {
+    // ureq is built rustls-no-provider; ring is the TLS provider and
+    // also signs FCM JWTs. Install once, before any outbound HTTPS.
+    // (ring over aws-lc: no cmake/go build toolchain on the VPS image.)
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Config::from_env().unwrap_or_else(|e| {
         eprintln!("config error: {e}");
         std::process::exit(2);
@@ -37,10 +42,11 @@ async fn main() {
             eprintln!("bind {addr} failed: {e}");
             std::process::exit(1);
         });
+    let state = AppState::new(pool, config); // logs push/media status
     println!("birdhouse-server listening on {addr}");
     axum::serve(
         listener,
-        router(AppState::new(pool, config)).into_make_service_with_connect_info::<SocketAddr>(),
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;

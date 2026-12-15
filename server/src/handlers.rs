@@ -68,6 +68,7 @@ async fn save_streak(state: &AppState, couple_id: Uuid, s: &Streak) -> ApiResult
 
 fn streak_json(s: &Streak, today: NaiveDate) -> Value {
     json!({
+        "day": today,
         "count": s.count,
         "freezes": s.freezes,
         "last_day": s.last_day,
@@ -119,11 +120,20 @@ pub struct Credentials {
     pub password: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterBody {
+    pub username: String,
+    pub password: String,
+    /// Optional IANA timezone, e.g. "Africa/Lagos". Sets the streak day.
+    pub timezone: Option<String>,
+}
+
 pub async fn register(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<Credentials>,
+    Json(body): Json<RegisterBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let ip = client_ip(&state, &headers, addr);
     state.rate_limit(&format!("register:{ip}"), 5, 3600)?;
@@ -133,11 +143,18 @@ pub async fn register(
     if !security::valid_password(&body.password) {
         return Err(ApiError::bad_request("weak_password"));
     }
+    let timezone = match &body.timezone {
+        None => None,
+        Some(tz) => Some(
+            crate::streak::valid_timezone(tz)
+                .ok_or_else(|| ApiError::bad_request("invalid_timezone"))?,
+        ),
+    };
     let recovery = security::new_recovery_code();
     let user_id = Uuid::new_v4();
     let result = sqlx::query(
-        "INSERT INTO users (id, username, username_lower, password_hash, recovery_hash)
-         VALUES ($1,$2,$3,$4,$5)",
+        "INSERT INTO users (id, username, username_lower, password_hash, recovery_hash, timezone)
+         VALUES ($1,$2,$3,$4,$5,$6)",
     )
     .bind(user_id)
     .bind(&body.username)
@@ -147,6 +164,7 @@ pub async fn register(
         security::hash_secret(&security::normalise_code(&recovery))
             .map_err(|_| ApiError::internal())?,
     )
+    .bind(&timezone)
     .execute(&state.pool)
     .await;
     if let Err(e) = result {
@@ -161,6 +179,7 @@ pub async fn register(
         Json(json!({
             "user_id": user_id,
             "username": body.username,
+            "timezone": timezone,
             "recovery_code": recovery, // shown once; only its hash is stored
             "tokens": tokens,
         })),
@@ -397,7 +416,7 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
             let s = load_streak(&state, couple_id).await?;
             (
                 p.map(|(_, name, active)| json!({ "username": name, "active": active })),
-                Some(streak_json(&s, state.today())),
+                Some(streak_json(&s, auth.today(&state.config))),
             )
         }
         None => (None, None),
@@ -408,8 +427,40 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
         "paired": auth.couple_id.is_some(),
         "disconnected": auth.house_id.is_some() && auth.couple_id.is_none(),
         "partner": partner,
+        "timezone": auth.timezone,
+        "partner_timezone": auth.partner_timezone,
+        "day": auth.today(&state.config),
         "streak": streak,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimezoneBody {
+    /// IANA name, or null to clear (falls back to the fixed offset).
+    pub timezone: Option<String>,
+}
+
+/// Set my timezone. The couple day is the earlier of the two partners'
+/// local dates, so it flips only after both midnights (streak.rs).
+pub async fn set_timezone(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<TimezoneBody>,
+) -> ApiResult<Json<Value>> {
+    let timezone = match &body.timezone {
+        None => None,
+        Some(tz) => Some(
+            crate::streak::valid_timezone(tz)
+                .ok_or_else(|| ApiError::bad_request("invalid_timezone"))?,
+        ),
+    };
+    sqlx::query("UPDATE users SET timezone = $2 WHERE id = $1")
+        .bind(auth.user_id)
+        .bind(&timezone)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "timezone": timezone })))
 }
 
 async fn insert_pairing_code(
@@ -531,6 +582,7 @@ pub async fn pairing_join(
         .bind(couple_id)
         .execute(&state.pool)
         .await?;
+    state.notify_partner(couple_id, auth.user_id, "pairing", couple_id.to_string());
     Ok(Json(json!({ "paired": true })))
 }
 
@@ -591,7 +643,7 @@ async fn todays_spark(state: &AppState, today: NaiveDate) -> ApiResult<(String, 
 
 pub async fn spark_today(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
-    let today = state.today();
+    let today = auth.today(&state.config);
     let (spark_id, prompt) = todays_spark(&state, today).await?;
     let answers: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT user_id, answer FROM spark_answers WHERE couple_id=$1 AND day=$2")
@@ -635,8 +687,16 @@ pub async fn spark_answer(
     if answer.is_empty() || answer.chars().count() > 2000 {
         return Err(ApiError::bad_request("invalid_answer"));
     }
-    let today = state.today();
+    let today = auth.today(&state.config);
     let (spark_id, _) = todays_spark(&state, today).await?;
+    let already: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM spark_answers WHERE couple_id=$1 AND day=$2 AND user_id=$3)",
+    )
+    .bind(couple_id)
+    .bind(today)
+    .bind(auth.user_id)
+    .fetch_one(&state.pool)
+    .await?;
     sqlx::query(
         "INSERT INTO spark_answers (couple_id, day, spark_id, user_id, answer)
          VALUES ($1,$2,$3,$4,$5)
@@ -650,6 +710,9 @@ pub async fn spark_answer(
     .execute(&state.pool)
     .await?;
     maybe_advance_streak(&state, couple_id, today).await?;
+    if !already {
+        state.notify_partner(couple_id, auth.user_id, "spark", today.to_string());
+    }
     spark_today(State(state), auth).await
 }
 
@@ -767,6 +830,14 @@ pub async fn quiz_answer(
             return Err(ApiError::bad_request("invalid_answers"));
         }
     }
+    let already: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM quiz_answers WHERE couple_id=$1 AND pack_id=$2 AND user_id=$3)",
+    )
+    .bind(couple_id)
+    .bind(&id)
+    .bind(auth.user_id)
+    .fetch_one(&state.pool)
+    .await?;
     sqlx::query(
         "INSERT INTO quiz_answers (couple_id, pack_id, user_id, answers) VALUES ($1,$2,$3,$4)
          ON CONFLICT (couple_id, pack_id, user_id) DO UPDATE SET answers=EXCLUDED.answers",
@@ -777,6 +848,9 @@ pub async fn quiz_answer(
     .bind(serde_json::to_value(&body.answers).unwrap())
     .execute(&state.pool)
     .await?;
+    if !already {
+        state.notify_partner(couple_id, auth.user_id, "quiz", id.clone());
+    }
     quiz_get(State(state), auth, Path(id)).await
 }
 
@@ -785,7 +859,7 @@ pub async fn quiz_answer(
 pub async fn streak_get(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let s = load_streak(&state, couple_id).await?;
-    Ok(Json(streak_json(&s, state.today())))
+    Ok(Json(streak_json(&s, auth.today(&state.config))))
 }
 
 pub async fn streak_repair(
@@ -793,20 +867,21 @@ pub async fn streak_repair(
     auth: AuthUser,
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
-    let today = state.today();
+    let today = auth.today(&state.config);
     let spark_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM spark_answers WHERE couple_id=$1 AND day=$2")
             .bind(couple_id)
             .bind(today)
             .fetch_one(&state.pool)
             .await?;
-    // One shared action today: a canvas event or a quiz answer from either.
-    let day_start_utc = (today.and_hms_opt(0, 0, 0).unwrap()
-        - chrono::Duration::minutes(state.config.streak_utc_offset_minutes))
-    .and_utc();
+    // One shared action today: canvas, quiz, love note, or game turn
+    // from either partner, inside the couple day (both timezones).
+    let day_start_utc = auth.today_start_utc(&state.config);
     let shared: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM canvas_events WHERE couple_id=$1 AND day=$2)
-              + (SELECT count(*) FROM quiz_answers WHERE couple_id=$1 AND created_at >= $3)",
+              + (SELECT count(*) FROM quiz_answers WHERE couple_id=$1 AND created_at >= $3)
+              + (SELECT count(*) FROM love_notes WHERE couple_id=$1 AND created_at >= $3)
+              + (SELECT count(*) FROM game_turns WHERE couple_id=$1 AND created_at >= $3)",
     )
     .bind(couple_id)
     .bind(today)
@@ -848,8 +923,7 @@ pub async fn push_register(
     .bind(body.platform.as_deref().unwrap_or("android"))
     .execute(&state.pool)
     .await?;
-    // shortcut: token stored, FCM send not wired (no Firebase project/keys
-    // yet). When wired, payload must be security::push_payload(type, id)
-    // only: type + opaque id, never content (audit M2). See HANDOVER.md.
+    // Sending lives in push.rs; payloads are type + opaque id only
+    // (audit M2). Disabled gracefully when no service account is set.
     Ok(Json(json!({ "ok": true })))
 }

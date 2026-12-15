@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import 'api_client.dart';
 import 'app_config.dart';
 import 'demo_data.dart';
 import 'theme.dart';
@@ -136,12 +137,101 @@ class _DaysCard extends StatelessWidget {
   }
 }
 
-class _SparkCard extends StatelessWidget {
+/// Daily Spark, sealed: your answer and your partner's open together,
+/// and only then. The server never sends the partner answer early.
+/// shortcut: no server configured means the demo question with a local
+/// answer dialog; a configured server that cannot be reached (or an
+/// unpaired account) says so instead of showing demo data as real.
+class _SparkCard extends StatefulWidget {
   final FColors colors;
   const _SparkCard({required this.colors});
 
   @override
+  State<_SparkCard> createState() => _SparkCardState();
+}
+
+class _SparkCardState extends State<_SparkCard> {
+  Spark? _spark; // null until fetched, and always null in demo mode
+  String? _error;
+  String? _demoAnswer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (api.configured) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final spark = await api.sparkToday();
+      if (mounted) setState(() => _spark = spark);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error =
+            e is ApiException ? e.message : 'Could not load today\'s Spark.');
+      }
+    }
+  }
+
+  Future<void> _answer() async {
+    final controller = TextEditingController();
+    final answer = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Daily Spark'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 500,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'Your answer, sealed until you both answer',
+            counterText: '',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('Seal it'),
+          ),
+        ],
+      ),
+    );
+    if (answer == null || answer.isEmpty || !mounted) return;
+    if (!api.configured) {
+      setState(() => _demoAnswer = answer);
+      return;
+    }
+    try {
+      final spark = await api.sparkAnswer(answer);
+      if (mounted) setState(() { _spark = spark; _error = null; });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error =
+            e is ApiException ? e.message : 'Could not send your answer.');
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final spark = _spark;
+    final prompt = spark?.prompt ?? Demo.sparkQuestion;
+    final myAnswer = spark?.myAnswer ?? _demoAnswer;
+    final partnerAnswer = spark?.partnerAnswer;
+    final partnerAnswered = spark?.partnerAnswered ?? true; // demo copy
+    final status = _error ??
+        (partnerAnswer != null
+            ? '${Demo.partnerName}: "$partnerAnswer"'
+            : myAnswer != null
+            ? 'Sealed. It opens when ${Demo.partnerName} answers.'
+            : partnerAnswered
+            ? '${Demo.partnerName} answered. Yours opens both.'
+            : 'Answer first, or wait for ${Demo.partnerName}. Either way it stays sealed.');
     return _Card(
       color: Nest.partnerA(context),
       child: Column(
@@ -151,27 +241,33 @@ class _SparkCard extends StatelessWidget {
               style: Nest.ui(12, 16, FontWeight.w700, color: Nest.n0)
                   .copyWith(letterSpacing: 1.2)),
           const SizedBox(height: 10),
-          Text(Demo.sparkQuestion,
+          Text(prompt,
               style: Nest.display(24, 30, FontWeight.w700, color: Nest.n0)),
+          if (myAnswer != null) ...[
+            const SizedBox(height: 10),
+            Text('You: "$myAnswer"',
+                style: Nest.ui(15, 20, FontWeight.w600, color: Nest.n0)),
+          ],
           const SizedBox(height: 16),
           Row(
             children: [
-              FilledButton(
-                onPressed: () {},
-                style: FilledButton.styleFrom(
-                  backgroundColor: Nest.n0,
-                  foregroundColor: Nest.n900,
-                  shape: const StadiumBorder(),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              if (myAnswer == null)
+                FilledButton(
+                  onPressed: _answer,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Nest.n0,
+                    foregroundColor: Nest.n900,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 22, vertical: 12),
+                  ),
+                  child: Text('Answer',
+                      style: Nest.ui(15, 19, FontWeight.w600)),
                 ),
-                child:
-                    Text('Answer', style: Nest.ui(15, 19, FontWeight.w600)),
-              ),
-              const SizedBox(width: 12),
+              if (myAnswer == null) const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  '${Demo.partnerName} answered. Yours opens both.',
+                  status,
                   style: Nest.ui(13, 18, FontWeight.w500, color: Nest.n0),
                 ),
               ),

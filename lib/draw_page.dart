@@ -1,17 +1,21 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import 'api_client.dart';
 import 'demo_data.dart';
 import 'theme.dart';
 
 /// Draw: one shared canvas, both partners. Tools, colours and pen sizes per
 /// the approved design; fullscreen hides the shell nav (an activity, like a
 /// game). Love notes compose from here and land on the partner's widget.
-/// shortcut: strokes and sends are local-only, wire to the Rust realtime
-/// backend when it lands; sending shows
-/// the same confirmation the synced version will.
+/// With a server configured, strokes and text relay live over the canvas
+/// WebSocket and the partner's arrive the same way; presence is real.
+/// shortcut: no server configured means demo mode, local-only canvas with
+/// the seeded doodle. Love notes have no server endpoint yet, so sending
+/// one is still a local confirmation in both modes.
 class DrawPage extends StatefulWidget {
   /// True while fullscreen, so the shell can drop its nav bar.
   final ValueChanged<bool>? onFullscreenChanged;
@@ -41,6 +45,116 @@ class _TextItem {
 class _DrawPageState extends State<DrawPage> {
   final List<Object> _items = []; // _Stroke or _TextItem, paint order
   final List<Object> _undone = [];
+  StreamSubscription<Map<String, dynamic>>? _canvasSub;
+  bool _partnerOnline = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (api.configured) {
+      _canvasSub = api.canvasEvents().listen(_onCanvasEvent);
+    }
+  }
+
+  @override
+  void dispose() {
+    _canvasSub?.cancel();
+    if (api.configured) api.closeCanvas();
+    super.dispose();
+  }
+
+  void _onCanvasEvent(Map<String, dynamic> msg) {
+    if (!mounted) return;
+    switch (msg['type']) {
+      case 'presence':
+        setState(() => _partnerOnline = msg['partner_online'] == true);
+      case 'canvas_snapshot':
+        setState(() {
+          _items.clear();
+          for (final e in (msg['events'] as List? ?? [])) {
+            _applyRemote(e as Map<String, dynamic>);
+          }
+        });
+      case 'stroke' || 'text' || 'clear':
+        setState(() => _applyRemote(msg));
+    }
+  }
+
+  void _applyRemote(Map<String, dynamic> msg) {
+    final payload = msg['payload'] as Map<String, dynamic>? ?? {};
+    switch (msg['type']) {
+      case 'clear':
+        _items.clear();
+      case 'stroke':
+        final points = [
+          for (final pt in (payload['points'] as List? ?? []))
+            Offset((pt[0] as num).toDouble(), (pt[1] as num).toDouble()),
+        ];
+        if (points.isEmpty) return;
+        _items.add(
+          _Stroke(
+            points,
+            Color(payload['color'] as int? ?? Nest.cobalt.toARGB32()),
+            (payload['width'] as num?)?.toDouble() ?? 6,
+            _Tool.values.firstWhere(
+              (t) => t.name == payload['tool'],
+              orElse: () => _Tool.marker,
+            ),
+          ),
+        );
+      case 'text':
+        final at = payload['at'] as List? ?? [0.1, 0.1];
+        _items.add(
+          _TextItem(
+            Offset((at[0] as num).toDouble(), (at[1] as num).toDouble()),
+            payload['text'] as String? ?? '',
+            Color(payload['color'] as int? ?? Nest.cobalt.toARGB32()),
+          ),
+        );
+    }
+  }
+
+  Map<String, dynamic> _strokePayload(_Stroke stroke) {
+    // Server caps messages at 16KB: thin long strokes before sending.
+    var points = stroke.points;
+    while (points.length > 300) {
+      points = [for (var i = 0; i < points.length; i += 2) points[i]];
+    }
+    double r(double v) => (v * 1000).round() / 1000;
+    return {
+      'points': [
+        for (final pt in points) [r(pt.dx), r(pt.dy)],
+      ],
+      'color': stroke.color.toARGB32(),
+      'width': stroke.width,
+      'tool': stroke.tool.name,
+    };
+  }
+
+  Map<String, dynamic> _textPayload(_TextItem item) => {
+    'at': [item.at.dx, item.at.dy],
+    'text': item.text,
+    'color': item.color.toARGB32(),
+  };
+
+  void _sendItem(Object item) {
+    if (!api.configured) return;
+    // shortcut: a stroke relays when the pen lifts, not segment by
+    // segment. Upgrade: throttled live segments if it feels laggy.
+    if (item is _Stroke) api.sendCanvas('stroke', _strokePayload(item));
+    if (item is _TextItem) api.sendCanvas('text', _textPayload(item));
+  }
+
+  /// Undo/redo have no server op: clear and replay what remains, so the
+  /// partner and the stored snapshot match this canvas.
+  void _resyncAll() {
+    if (!api.configured) return;
+    api.sendCanvas('clear', {});
+    for (final item in _items) {
+      _sendItem(item);
+    }
+  }
+
   _TextItem? _dragging;
   _Tool _tool = _Tool.marker;
   Color _color = Nest.cobalt;
@@ -117,26 +231,34 @@ class _DrawPageState extends State<DrawPage> {
       ),
     );
     if (text == null || text.trim().isEmpty || !mounted) return;
+    final item = _TextItem(at, text.trim(), _color);
     setState(() {
       _undone.clear();
-      _items.add(_TextItem(at, text.trim(), _color));
+      _items.add(item);
     });
+    _sendItem(item);
   }
 
   void _undo() {
     if (_items.isEmpty) return;
     setState(() => _undone.add(_items.removeLast()));
+    _resyncAll();
   }
 
   void _redo() {
     if (_undone.isEmpty) return;
     setState(() => _items.add(_undone.removeLast()));
+    _resyncAll();
   }
 
   void _sent(String what) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$what sent to ${Demo.partnerName}\'s widget'),
+        content: Text(
+          api.configured && what == 'Drawing'
+              ? 'Already shared live on your canvas'
+              : '$what sent to ${Demo.partnerName}\'s widget',
+        ),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -277,7 +399,11 @@ class _DrawPageState extends State<DrawPage> {
         const SizedBox(width: 10),
         Expanded(
           child: Text(
-            '${Demo.partnerName} is drawing now',
+            !api.configured
+                ? '${Demo.partnerName} is drawing now'
+                : _partnerOnline
+                ? '${Demo.partnerName} is here now'
+                : '${Demo.partnerName} is not here right now',
             style: Nest.ui(16, 20, FontWeight.w700, color: colors.foreground),
           ),
         ),
@@ -334,7 +460,14 @@ class _DrawPageState extends State<DrawPage> {
                     ? _placeText(d.localPosition, size)
                     : _startStroke(d.localPosition, size),
                 onPanUpdate: (d) => _extendStroke(d.localPosition, size),
-                onPanEnd: (_) => _dragging = null,
+                onPanEnd: (_) {
+                  if (_dragging != null) {
+                    _resyncAll(); // moved text: replay at new spot
+                    _dragging = null;
+                  } else if (_items.isNotEmpty && _items.last is _Stroke) {
+                    _sendItem(_items.last);
+                  }
+                },
                 child: Container(
                   decoration: BoxDecoration(
                     color: colors.background,
@@ -351,6 +484,7 @@ class _DrawPageState extends State<DrawPage> {
                         selfColor: Nest.partnerA(context),
                         caption: Demo.doodleCaption,
                         captionColor: colors.foreground,
+                        showSeed: !api.configured,
                       ),
                       size: size,
                     ),
@@ -590,6 +724,10 @@ class _CanvasPainter extends CustomPainter {
   final String caption;
   final Color captionColor;
 
+  /// The partner's seeded doodle, demo mode only; a live canvas starts
+  /// from the server snapshot, not from placeholder art.
+  final bool showSeed;
+
   const _CanvasPainter({
     required this.items,
     required this.background,
@@ -597,6 +735,7 @@ class _CanvasPainter extends CustomPainter {
     required this.selfColor,
     required this.caption,
     required this.captionColor,
+    this.showSeed = true,
   });
 
   Offset _p(Offset n, Size s) => Offset(n.dx * s.width, n.dy * s.height);
@@ -625,8 +764,7 @@ class _CanvasPainter extends CustomPainter {
     ..strokeJoin = StrokeJoin.round
     ..style = PaintingStyle.stroke;
 
-  @override
-  void paint(Canvas canvas, Size size) {
+  void _seedDoodle(Canvas canvas, Size size) {
     // Partner's doodle: house, sun, heart, caption, ground line.
     final house = _paint(partnerColor, 5);
     _line(canvas, size, const [
@@ -700,7 +838,11 @@ class _CanvasPainter extends CustomPainter {
       i == 0 ? ground.moveTo(o.dx, o.dy) : ground.lineTo(o.dx, o.dy);
     }
     canvas.drawPath(ground, _paint(captionColor, 4));
+  }
 
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (showSeed) _seedDoodle(canvas, size);
     // User items in order; tool character applied at paint time.
     for (final item in items) {
       if (item is _TextItem) {

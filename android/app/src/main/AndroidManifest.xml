@@ -30,6 +30,76 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- Home-screen widgets (Jetpack Glance, data via home_widget).
+             Exported so the launcher can send APPWIDGET_UPDATE; the
+             receivers only render app-private shared prefs, no input is
+             trusted from the intent. -->
+        <receiver
+            android:name=".widgets.DaysTogetherReceiver"
+            android:label="@string/widget_days_together"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_days_together" />
+        </receiver>
+        <receiver
+            android:name=".widgets.UsStreakReceiver"
+            android:label="@string/widget_us_streak"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_us_streak" />
+        </receiver>
+        <receiver
+            android:name=".widgets.LoveNoteReceiver"
+            android:label="@string/widget_love_note"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_love_note" />
+        </receiver>
+        <receiver
+            android:name=".widgets.CanvasReceiver"
+            android:label="@string/widget_canvas"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_canvas" />
+        </receiver>
+        <receiver
+            android:name=".widgets.DailySparkReceiver"
+            android:label="@string/widget_daily_spark"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_daily_spark" />
+        </receiver>
+        <receiver
+            android:name=".widgets.MegaReceiver"
+            android:label="@string/widget_mega"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mega" />
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

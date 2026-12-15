@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget picker preview: Logo B (black birdhouse, split cobalt/tangerine
+     entrance hole, white perch) on n50. Same paths as the design mockup. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <path
+        android:fillColor="#F6F6F7"
+        android:pathData="M0,0h200v200h-200z" />
+    <path
+        android:fillColor="#161619"
+        android:pathData="M100,22 L172,86 H154 V168 a8,8 0 0,1 -8,8 H54 a8,8 0 0,1 -8,-8 V86 H28 Z" />
+    <path
+        android:fillColor="#FF6A2B"
+        android:pathData="M100,78 a30,30 0 0,1 0,60 Z" />
+    <path
+        android:fillColor="#2F55F5"
+        android:pathData="M100,78 a30,30 0 0,0 0,60 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,152h52a5,5 0 0,1 0,10h-52a5,5 0 0,1 0,-10z" />
+</vector>

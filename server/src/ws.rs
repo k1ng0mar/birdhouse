@@ -1,4 +1,4 @@
-//! WebSocket: presence + canvas stroke/text relay.
+//! WebSocket: presence + canvas stroke/text relay + live-game relay.
 //! Auth happens in the AuthUser extractor before upgrade; room membership
 //! comes from the session's couple, never from a client join message (H4).
 use crate::error::{ApiError, ApiResult};
@@ -146,13 +146,29 @@ async fn accept_client_msg(
             .bind(auth.user_id)
             .bind(kind)
             .bind(&payload)
-            .bind(state.today())
+            .bind(auth.today(&state.config))
             .execute(&state.pool)
             .await;
             Some(WsEnvelope {
                 from: auth.user_id,
                 msg: json!({
                     "type": kind,
+                    "from": auth.user_id,
+                    "payload": payload,
+                }),
+            })
+        }
+        // Live games (table tennis, sling puck, ...): relayed to the
+        // partner in the session's room, never persisted. Turn-based
+        // state lives in the games endpoints; this is the fast path.
+        // The room is couple-scoped by construction, so a payload
+        // cannot reach another couple (audit H4).
+        "game" => {
+            let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
+            Some(WsEnvelope {
+                from: auth.user_id,
+                msg: json!({
+                    "type": "game",
                     "from": auth.user_id,
                     "payload": payload,
                 }),

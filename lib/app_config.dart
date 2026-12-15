@@ -8,6 +8,11 @@ abstract final class AppConfig {
   static const name = 'Birdhouse';
   static const wordmark = 'birdhouse';
   static const tagline = 'Our little world.';
+
+  /// Backend base URL, set at build time once the VPS hostname exists:
+  /// flutter build apk --dart-define=BIRDHOUSE_SERVER=https://host
+  /// Empty (the default) means no server: the app runs on demo data.
+  static const serverUrl = String.fromEnvironment('BIRDHOUSE_SERVER');
 }
 
 /// Logo B: black birdhouse silhouette, entrance hole split cobalt/tangerine,
