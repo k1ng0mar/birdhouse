@@ -8,6 +8,7 @@ import 'game_boards.dart';
 import 'game_boards2.dart';
 import 'game_boards3.dart';
 import 'game_boards4.dart';
+import 'game_boards5.dart';
 // quiz-pages wiring (coordinator: keep this import + the pack onTap below)
 import 'quiz_pages.dart';
 import 'theme.dart';
@@ -63,6 +64,13 @@ const _games = [
     icon: Icons.layers_outlined,
   ),
   _Game('Word Connect', 'Co-op', 'one letter wheel', _Tone.muted, glyph: 'Aa'),
+  _Game(
+    'Shikaku',
+    'Co-op',
+    'rectangles together',
+    _Tone.cobalt,
+    icon: Icons.dashboard_outlined,
+  ),
   _Game('Crushwords', 'Versus', 'you lead 3–2', _Tone.tangerine, glyph: 'W'),
   _Game(
     'Sling Puck',
@@ -146,7 +154,7 @@ class _GamesPageState extends State<GamesPage> {
               ),
               const SizedBox(height: 2),
               Text(
-                'Sixteen games plus quizzes for two. Live, or take turns.',
+                'Seventeen games plus quizzes for two. Live, or take turns.',
                 style: Nest.ui(
                   15,
                   20,
@@ -220,8 +228,8 @@ class _GamesPageState extends State<GamesPage> {
                   tone: game.tone,
                   icon: game.icon,
                   glyph: game.glyph,
-                  // game-boards batches 1 and 2: real boards for all
-                  // sixteen, all boards playable locally.
+                  // game-boards batches 1 to 5: real boards for all
+                  // seventeen, all boards playable locally.
                   onTap: () => _open(switch (game.name) {
                     'Four in a Row' => const FourInRowPage(),
                     'Find the Match' => const FindMatchPage(),
@@ -239,6 +247,7 @@ class _GamesPageState extends State<GamesPage> {
                     'Sling Puck' => const SlingPuckPage(),
                     'Table Tennis' => const TableTennisPage(),
                     'Chess' => const ChessPage(),
+                    'Shikaku' => const ShikakuPage(),
                     _ => _StubPage(
                       title: game.name,
                       eyebrow: game.mode,
