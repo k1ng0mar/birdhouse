@@ -102,10 +102,11 @@ class _ShikakuState extends State<ShikakuPage> {
   }
 
   (int, int) _cellAt(Offset local, double boardSize) {
-    final cell = boardSize / _puzzle.size;
+    final pad = _boardPad(boardSize);
+    final cell = (boardSize - pad * 2) / _puzzle.size;
     return (
-      (local.dx / cell).floor().clamp(0, _puzzle.size - 1),
-      (local.dy / cell).floor().clamp(0, _puzzle.size - 1),
+      ((local.dx - pad) / cell).floor().clamp(0, _puzzle.size - 1),
+      ((local.dy - pad) / cell).floor().clamp(0, _puzzle.size - 1),
     );
   }
 
@@ -326,6 +327,8 @@ class _ShikakuState extends State<ShikakuPage> {
   }
 }
 
+double _boardPad(double size) => math.max(14.0, size * 0.045);
+
 class _ShikakuPainter extends CustomPainter {
   final ShikakuPuzzle puzzle;
   final List<_Placed> placed;
@@ -349,101 +352,116 @@ class _ShikakuPainter extends CustomPainter {
 
   Color _playerColor(int player) => player == 0 ? partnerA : partnerB;
 
+  // Slight shade shift per rectangle so neighbours separate.
+  Color _shade(Color base, ShikakuRect r) {
+    final step = ((r.x * 7 + r.y * 13 + r.w) % 3) - 1;
+    if (step == 0) return base;
+    return Color.lerp(base, step > 0 ? Colors.white : Colors.black, 0.1)!;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    final cell = size.width / puzzle.size;
-    final board = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      const Radius.circular(20),
-    );
-    canvas.drawRRect(board, Paint()..color = colors.muted);
-    canvas.save();
-    canvas.clipRRect(board);
+    final pad = _boardPad(size.width);
+    final cell = (size.width - pad * 2) / puzzle.size;
+    final gap = math.max(2.5, cell * 0.09);
+    final radius = Radius.circular(cell * 0.22);
 
-    // Placed rectangles, tinted by whoever drew them.
-    for (final p in placed) {
-      final rect = Rect.fromLTWH(
-        p.rect.x * cell,
-        p.rect.y * cell,
-        p.rect.w * cell,
-        p.rect.h * cell,
-      );
-      canvas.drawRect(
-        rect,
-        Paint()..color = _playerColor(p.player).withValues(alpha: 0.22),
-      );
-      canvas.drawRect(
-        rect.deflate(1.25),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5
-          ..color = _playerColor(p.player),
-      );
+    Rect cellRect(int x, int y, int w, int h) => Rect.fromLTWH(
+      pad + x * cell,
+      pad + y * cell,
+      w * cell,
+      h * cell,
+    ).deflate(gap / 2);
+
+    // Thick dark frame, darker panel inside.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(30)),
+      Paint()..color = Nest.n700,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(pad * 0.45, pad * 0.45, size.width - pad * 0.9,
+            size.height - pad * 0.9),
+        const Radius.circular(24),
+      ),
+      Paint()..color = Nest.n950,
+    );
+
+    // Unplaced cells: dark rounded tiles with chunky gaps.
+    for (var y = 0; y < puzzle.size; y++) {
+      for (var x = 0; x < puzzle.size; x++) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(cellRect(x, y, 1, 1), radius),
+          Paint()..color = Nest.n800,
+        );
+      }
     }
 
-    // Grid.
-    final grid = Paint()
-      ..strokeWidth = 1
-      ..color = colors.border;
-    for (var i = 1; i < puzzle.size; i++) {
-      canvas.drawLine(Offset(i * cell, 0), Offset(i * cell, size.height), grid);
-      canvas.drawLine(Offset(0, i * cell), Offset(size.width, i * cell), grid);
+    // Placed rectangles: saturated fill in the placer's colour.
+    for (final p in placed) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          cellRect(p.rect.x, p.rect.y, p.rect.w, p.rect.h),
+          radius,
+        ),
+        Paint()..color = _shade(_playerColor(p.player), p.rect),
+      );
     }
 
     // Hint outline.
     final hintRect = hint;
     if (hintRect != null) {
-      canvas.drawRect(
-        Rect.fromLTWH(
-          hintRect.x * cell,
-          hintRect.y * cell,
-          hintRect.w * cell,
-          hintRect.h * cell,
-        ).deflate(2),
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          cellRect(hintRect.x, hintRect.y, hintRect.w, hintRect.h),
+          radius,
+        ),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 3
-          ..color = colors.foreground,
+          ..strokeWidth = 3.5
+          ..color = Nest.citron,
       );
     }
 
-    // Drag preview in the current player's colour.
+    // Drag preview: saturated fill, white edge.
     final previewRect = preview;
     if (previewRect != null) {
-      final rect = Rect.fromLTWH(
-        previewRect.x * cell,
-        previewRect.y * cell,
-        previewRect.w * cell,
-        previewRect.h * cell,
+      final r = RRect.fromRectAndRadius(
+        cellRect(previewRect.x, previewRect.y, previewRect.w, previewRect.h),
+        radius,
       );
-      canvas.drawRect(
-        rect,
-        Paint()..color = _playerColor(previewPlayer).withValues(alpha: 0.3),
+      canvas.drawRRect(
+        r,
+        Paint()
+          ..color = _playerColor(previewPlayer).withValues(alpha: 0.85),
       );
-      canvas.drawRect(
-        rect.deflate(1.5),
+      canvas.drawRRect(
+        r,
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3
-          ..color = _playerColor(previewPlayer),
+          ..color = Colors.white,
       );
     }
 
-    // Clues on top of everything.
+    // Bold clue numbers on top.
     for (final clue in puzzle.clues) {
       final placedRect = placed
           .where((p) => p.rect.containsCell(clue.x, clue.y))
           .firstOrNull;
+      final color = placedRect == null
+          ? Colors.white
+          : placedRect.player == 0
+              ? Colors.white
+              : Colors.black;
       final painter = TextPainter(
         text: TextSpan(
           text: '${clue.area}',
           style: Nest.display(
-            cell * 0.42,
-            cell * 0.42,
+            cell * 0.5,
+            cell * 0.5,
             FontWeight.w800,
-            color: placedRect == null
-                ? colors.foreground
-                : _playerColor(placedRect.player),
+            color: color,
           ),
         ),
         textDirection: TextDirection.ltr,
@@ -451,12 +469,11 @@ class _ShikakuPainter extends CustomPainter {
       painter.paint(
         canvas,
         Offset(
-          clue.x * cell + (cell - painter.width) / 2,
-          clue.y * cell + (cell - painter.height) / 2,
+          pad + clue.x * cell + (cell - painter.width) / 2,
+          pad + clue.y * cell + (cell - painter.height) / 2,
         ),
       );
     }
-    canvas.restore();
   }
 
   @override
