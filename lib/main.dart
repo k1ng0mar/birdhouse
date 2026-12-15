@@ -1,7 +1,15 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import 'app_config.dart';
+import 'draw_page.dart';
+import 'games_page.dart';
 import 'home_page.dart';
+import 'auth_pages.dart';
+import 'plans_page.dart';
+import 'profile_page.dart';
 import 'theme.dart';
 
 void main() {
@@ -14,16 +22,13 @@ class BirdhouseApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Birdhouse',
+      title: AppConfig.name,
       debugShowCheckedModeBanner: false,
       builder: (context, child) {
         final brightness = MediaQuery.platformBrightnessOf(context);
-        return FTheme(
-          data: Nest.themeData(brightness),
-          child: child!,
-        );
+        return FTheme(data: Nest.themeData(brightness), child: child!);
       },
-      home: const BirdhouseShell(),
+      home: const _Gate(),
     );
   }
 }
@@ -37,58 +42,128 @@ class BirdhouseShell extends StatefulWidget {
 
 class _BirdhouseShellState extends State<BirdhouseShell> {
   int _tab = 0;
+  bool _navTucked = false;
+  bool _chromeHidden = false;
+  Timer? _idleTimer;
+
+  static const _icons = [
+    Icons.home_outlined,
+    Icons.gesture,
+    Icons.sports_esports_outlined,
+    Icons.calendar_today_outlined,
+    Icons.person_outline,
+  ];
+  static const _labels = ['Home', 'Draw', 'Games', 'Plans', 'Profile'];
 
   @override
-  Widget build(BuildContext context) {
-    final pages = [
-      const HomePage(),
-      const _StubPage(title: 'Draw', note: 'Canvas and love notes land here.'),
-      const _StubPage(title: 'Talk', note: 'Quizzes and discussions land here.'),
-      const _StubPage(title: 'Plans', note: 'Date ideas, plans and memories land here.'),
-      const _StubPage(title: 'Profile', note: 'Partner, widgets and settings land here.'),
-    ];
-    return FScaffold(
-      childPad: false,
-      footer: FBottomNavigationBar(
-        index: _tab,
-        onChange: (i) => setState(() => _tab = i),
-        children: const [
-          FBottomNavigationBarItem(icon: Icon(Icons.home_outlined), label: Text('Home')),
-          FBottomNavigationBarItem(icon: Icon(Icons.gesture), label: Text('Draw')),
-          FBottomNavigationBarItem(icon: Icon(Icons.chat_bubble_outline), label: Text('Talk')),
-          FBottomNavigationBarItem(icon: Icon(Icons.calendar_today_outlined), label: Text('Plans')),
-          FBottomNavigationBarItem(icon: Icon(Icons.person_outline), label: Text('Profile')),
-        ],
-      ),
-      child: SafeArea(child: pages[_tab]),
-    );
+  void initState() {
+    super.initState();
+    _armIdleTimer();
   }
-}
 
-class _StubPage extends StatelessWidget {
-  final String title;
-  final String note;
-  const _StubPage({required this.title, required this.note});
+  @override
+  void dispose() {
+    _idleTimer?.cancel();
+    super.dispose();
+  }
+
+  /// Nav ruling: after a few seconds of inactivity the bar tucks under the
+  /// active page button, leaving a floating button. Any touch expands it.
+  void _armIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted && !_chromeHidden) setState(() => _navTucked = true);
+    });
+  }
+
+  void _wake() {
+    if (_navTucked) setState(() => _navTucked = false);
+    _armIdleTimer();
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          mainAxisSize: .min,
-          children: [
-            Text(title, style: Nest.display(28, 34, .w700, color: colors.foreground)),
-            const SizedBox(height: 8),
-            Text(
-              note,
-              textAlign: TextAlign.center,
-              style: Nest.ui(16, 24, .w400, color: colors.mutedForeground),
+    final pages = [
+      const HomePage(),
+      DrawPage(
+        onFullscreenChanged: (hidden) => setState(() => _chromeHidden = hidden),
+      ),
+      const GamesPage(),
+      const PlansPage(),
+      const ProfilePage(),
+    ];
+    return Listener(
+      onPointerDown: (_) => _wake(),
+      child: FScaffold(
+        childPad: false,
+        footer: _chromeHidden
+            ? null
+            : _navTucked
+            ? _tuckedButton(colors)
+            : FBottomNavigationBar(
+                index: _tab,
+                onChange: (i) => setState(() => _tab = i),
+                children: [
+                  for (var i = 0; i < _labels.length; i++)
+                    FBottomNavigationBarItem(
+                      icon: Icon(_icons[i]),
+                      label: Text(_labels[i]),
+                    ),
+                ],
+              ),
+        child: SafeArea(child: pages[_tab]),
+      ),
+    );
+  }
+
+  /// Floating active-page button, sitting where its tab was.
+  Widget _tuckedButton(FColors colors) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      child: Align(
+        alignment: Alignment(-1 + _tab * 0.5, 0),
+        child: GestureDetector(
+          onTap: _wake,
+          child: Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: colors.foreground,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: colors.foreground.withValues(alpha: 0.25),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
             ),
-          ],
+            child: Icon(_icons[_tab], color: colors.background, size: 26),
+          ),
         ),
       ),
     );
+  }
+}
+
+/// Username+password account, then pairing. shortcut: local flag until
+/// backend session state lands.
+class _Gate extends StatefulWidget {
+  const _Gate();
+
+  @override
+  State<_Gate> createState() => _GateState();
+}
+
+class _GateState extends State<_Gate> {
+  bool _paired = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_paired) {
+      return AuthFlow(onComplete: () => setState(() => _paired = true));
+    }
+    return const BirdhouseShell();
   }
 }

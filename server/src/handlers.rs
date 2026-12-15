@@ -1,0 +1,855 @@
+use crate::error::{ApiError, ApiResult};
+use crate::security::{self, RefreshDecision};
+use crate::streak::Streak;
+use crate::{client_ip, issue_session, AppState, AuthUser};
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use uuid::Uuid;
+
+// ---------- helpers ----------
+
+fn is_unique_violation(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c == "23505")
+}
+
+async fn partner_of(
+    state: &AppState,
+    couple_id: Uuid,
+    me: Uuid,
+) -> ApiResult<Option<(Uuid, String, bool)>> {
+    let row: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username, m.active FROM couple_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.couple_id = $1 AND m.user_id <> $2",
+    )
+    .bind(couple_id)
+    .bind(me)
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(row)
+}
+
+async fn load_streak(state: &AppState, couple_id: Uuid) -> ApiResult<Streak> {
+    let row: (i32, i32, Option<NaiveDate>, Option<NaiveDate>) = sqlx::query_as(
+        "SELECT streak_count, freezes, streak_last_day, repair_deadline FROM couples WHERE id = $1",
+    )
+    .bind(couple_id)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(Streak {
+        count: row.0,
+        freezes: row.1,
+        last_day: row.2,
+        repair_deadline: row.3,
+    })
+}
+
+async fn save_streak(state: &AppState, couple_id: Uuid, s: &Streak) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE couples SET streak_count=$2, freezes=$3, streak_last_day=$4, repair_deadline=$5
+         WHERE id=$1",
+    )
+    .bind(couple_id)
+    .bind(s.count)
+    .bind(s.freezes)
+    .bind(s.last_day)
+    .bind(s.repair_deadline)
+    .execute(&state.pool)
+    .await?;
+    Ok(())
+}
+
+fn streak_json(s: &Streak, today: NaiveDate) -> Value {
+    json!({
+        "count": s.count,
+        "freezes": s.freezes,
+        "last_day": s.last_day,
+        "repair_available_today": s.repair_deadline == Some(today),
+        "repair_deadline": s.repair_deadline,
+    })
+}
+
+/// Called after a Spark answer lands: if both are in, advance the streak.
+async fn maybe_advance_streak(
+    state: &AppState,
+    couple_id: Uuid,
+    today: NaiveDate,
+) -> ApiResult<()> {
+    let both: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM spark_answers WHERE couple_id=$1 AND day=$2")
+            .bind(couple_id)
+            .bind(today)
+            .fetch_one(&state.pool)
+            .await?;
+    if both >= 2 {
+        let s = load_streak(state, couple_id).await?;
+        save_streak(state, couple_id, &s.on_both_active(today)).await?;
+    }
+    Ok(())
+}
+
+// ---------- health ----------
+
+pub async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    match sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.pool)
+        .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "status": "ok" }))),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "status": "degraded" })),
+        ),
+    }
+}
+
+// ---------- auth ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Credentials>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let ip = client_ip(&state, &headers, addr);
+    state.rate_limit(&format!("register:{ip}"), 5, 3600)?;
+    if !security::valid_username(&body.username) {
+        return Err(ApiError::bad_request("invalid_username"));
+    }
+    if !security::valid_password(&body.password) {
+        return Err(ApiError::bad_request("weak_password"));
+    }
+    let recovery = security::new_recovery_code();
+    let user_id = Uuid::new_v4();
+    let result = sqlx::query(
+        "INSERT INTO users (id, username, username_lower, password_hash, recovery_hash)
+         VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(user_id)
+    .bind(&body.username)
+    .bind(body.username.to_lowercase())
+    .bind(security::hash_secret(&body.password).map_err(|_| ApiError::internal())?)
+    .bind(
+        security::hash_secret(&security::normalise_code(&recovery))
+            .map_err(|_| ApiError::internal())?,
+    )
+    .execute(&state.pool)
+    .await;
+    if let Err(e) = result {
+        if is_unique_violation(&e) {
+            return Err(ApiError::conflict("username_taken"));
+        }
+        return Err(e.into());
+    }
+    let tokens = issue_session(&state, user_id, None).await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "user_id": user_id,
+            "username": body.username,
+            "recovery_code": recovery, // shown once; only its hash is stored
+            "tokens": tokens,
+        })),
+    ))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<Credentials>,
+) -> ApiResult<Json<Value>> {
+    let ip = client_ip(&state, &headers, addr);
+    let lower = body.username.to_lowercase();
+    state.rate_limit(&format!("login:{ip}"), 20, 900)?;
+    state.rate_limit(&format!("login:{ip}:{lower}"), 10, 900)?;
+
+    let row: Option<(Uuid, String, i32, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, password_hash, failed_logins, locked_until FROM users WHERE username_lower=$1",
+    )
+    .bind(&lower)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((user_id, hash, failures, locked_until)) = row else {
+        // Burn the same Argon2 work so timing does not enumerate usernames.
+        let _ = security::verify_secret(&body.password, security::dummy_hash());
+        return Err(ApiError::unauthorized());
+    };
+    if locked_until.is_some_and(|t| t > Utc::now()) {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "account_locked"));
+    }
+    if !security::verify_secret(&body.password, &hash) {
+        let failures = failures + 1;
+        let lock_mins = security::lockout_minutes(failures);
+        sqlx::query(
+            "UPDATE users SET failed_logins=$2,
+             locked_until = CASE WHEN $3 > 0 THEN now() + make_interval(mins => $3) ELSE locked_until END
+             WHERE id=$1",
+        )
+        .bind(user_id)
+        .bind(failures)
+        .bind(lock_mins as i32)
+        .execute(&state.pool)
+        .await?;
+        return Err(ApiError::unauthorized());
+    }
+    sqlx::query("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=$1")
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
+    // New-device login revokes other sessions (DIRECTION 2026-12-15).
+    sqlx::query(
+        "UPDATE sessions SET revoked_at=now(), revoked_reason='new_login'
+         WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(&state.pool)
+    .await?;
+    let tokens = issue_session(&state, user_id, None).await?;
+    Ok(Json(json!({ "user_id": user_id, "tokens": tokens })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefreshBody {
+    pub refresh_token: String,
+}
+
+pub async fn refresh(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<RefreshBody>,
+) -> ApiResult<Json<Value>> {
+    let ip = client_ip(&state, &headers, addr);
+    state.rate_limit(&format!("refresh:{ip}"), 60, 60)?;
+    let row: Option<(Uuid, Uuid, Uuid, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, user_id, family_id, revoked_reason, refresh_expires_at
+         FROM sessions WHERE refresh_hash=$1",
+    )
+    .bind(security::token_hash(&body.refresh_token))
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((session_id, user_id, family_id, reason, expires)) = row else {
+        return Err(ApiError::unauthorized());
+    };
+    match security::refresh_decision(reason.as_deref(), expires <= Utc::now()) {
+        RefreshDecision::ReuseDetected => {
+            // A rotated-away token came back: assume theft, kill the family.
+            eprintln!("refresh reuse detected, revoking family");
+            sqlx::query(
+                "UPDATE sessions SET revoked_at=now(), revoked_reason='reuse'
+                 WHERE family_id=$1 AND revoked_at IS NULL",
+            )
+            .bind(family_id)
+            .execute(&state.pool)
+            .await?;
+            Err(ApiError::unauthorized())
+        }
+        RefreshDecision::Reject => Err(ApiError::unauthorized()),
+        RefreshDecision::Rotate => {
+            let updated = sqlx::query(
+                "UPDATE sessions SET revoked_at=now(), revoked_reason='rotated'
+                 WHERE id=$1 AND revoked_at IS NULL",
+            )
+            .bind(session_id)
+            .execute(&state.pool)
+            .await?;
+            if updated.rows_affected() == 0 {
+                return Err(ApiError::unauthorized()); // lost a concurrent rotation
+            }
+            let tokens = issue_session(&state, user_id, Some(family_id)).await?;
+            Ok(Json(json!({ "tokens": tokens })))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoverBody {
+    pub username: String,
+    pub recovery_code: String,
+    pub new_password: String,
+}
+
+pub async fn recover(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<RecoverBody>,
+) -> ApiResult<Json<Value>> {
+    let ip = client_ip(&state, &headers, addr);
+    let lower = body.username.to_lowercase();
+    state.rate_limit(&format!("recover:{ip}:{lower}"), 5, 900)?;
+    if !security::valid_password(&body.new_password) {
+        return Err(ApiError::bad_request("weak_password"));
+    }
+    let row: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, recovery_hash FROM users WHERE username_lower=$1")
+            .bind(&lower)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((user_id, hash)) = row else {
+        let _ = security::verify_secret("x", security::dummy_hash());
+        return Err(ApiError::unauthorized());
+    };
+    if !security::verify_secret(&security::normalise_code(&body.recovery_code), &hash) {
+        return Err(ApiError::unauthorized());
+    }
+    // Recovery code is single-use: rotate it and revoke every session.
+    let recovery = security::new_recovery_code();
+    sqlx::query(
+        "UPDATE users SET password_hash=$2, recovery_hash=$3, failed_logins=0, locked_until=NULL
+         WHERE id=$1",
+    )
+    .bind(user_id)
+    .bind(security::hash_secret(&body.new_password).map_err(|_| ApiError::internal())?)
+    .bind(
+        security::hash_secret(&security::normalise_code(&recovery))
+            .map_err(|_| ApiError::internal())?,
+    )
+    .execute(&state.pool)
+    .await?;
+    sqlx::query(
+        "UPDATE sessions SET revoked_at=now(), revoked_reason='recovery'
+         WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .execute(&state.pool)
+    .await?;
+    let tokens = issue_session(&state, user_id, None).await?;
+    Ok(Json(json!({ "recovery_code": recovery, "tokens": tokens })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordBody {
+    pub password: String,
+}
+
+pub async fn regenerate_recovery(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<PasswordBody>,
+) -> ApiResult<Json<Value>> {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(auth.user_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !security::verify_secret(&body.password, &hash) {
+        return Err(ApiError::unauthorized());
+    }
+    let recovery = security::new_recovery_code();
+    sqlx::query("UPDATE users SET recovery_hash=$2 WHERE id=$1")
+        .bind(auth.user_id)
+        .bind(
+            security::hash_secret(&security::normalise_code(&recovery))
+                .map_err(|_| ApiError::internal())?,
+        )
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "recovery_code": recovery })))
+}
+
+pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at=now(), revoked_reason='logout'
+         WHERE family_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(auth.family_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn logout_all(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    sqlx::query(
+        "UPDATE sessions SET revoked_at=now(), revoked_reason='logout_all'
+         WHERE user_id=$1 AND revoked_at IS NULL",
+    )
+    .bind(auth.user_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- me / pairing ----------
+
+pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let (partner, streak) = match auth.house_id {
+        Some(couple_id) => {
+            let p = partner_of(&state, couple_id, auth.user_id).await?;
+            let s = load_streak(&state, couple_id).await?;
+            (
+                p.map(|(_, name, active)| json!({ "username": name, "active": active })),
+                Some(streak_json(&s, state.today())),
+            )
+        }
+        None => (None, None),
+    };
+    Ok(Json(json!({
+        "user_id": auth.user_id,
+        "username": auth.username,
+        "paired": auth.couple_id.is_some(),
+        "disconnected": auth.house_id.is_some() && auth.couple_id.is_none(),
+        "partner": partner,
+        "streak": streak,
+    })))
+}
+
+async fn insert_pairing_code(
+    state: &AppState,
+    couple_id: Uuid,
+    creator_id: Uuid,
+) -> ApiResult<Value> {
+    let code = security::new_pairing_code();
+    let expires = Utc::now() + chrono::Duration::hours(24);
+    sqlx::query(
+        "INSERT INTO pairing_codes (id, couple_id, creator_id, code_hash, expires_at)
+         VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(couple_id)
+    .bind(creator_id)
+    .bind(security::token_hash(&code))
+    .bind(expires)
+    .execute(&state.pool)
+    .await?;
+    Ok(json!({ "code": code, "expires_at": expires }))
+}
+
+pub async fn pairing_create(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    if auth.house_id.is_some() {
+        return Err(ApiError::conflict("already_has_house"));
+    }
+    let couple_id = Uuid::new_v4();
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("INSERT INTO couples (id) VALUES ($1)")
+        .bind(couple_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO couple_members (couple_id, user_id, active) VALUES ($1,$2,true)")
+        .bind(couple_id)
+        .bind(auth.user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let body = insert_pairing_code(&state, couple_id, auth.user_id).await?;
+    Ok((StatusCode::CREATED, Json(body)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JoinBody {
+    pub code: String,
+}
+
+pub async fn pairing_join(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    auth: AuthUser,
+    Json(body): Json<JoinBody>,
+) -> ApiResult<Json<Value>> {
+    let ip = client_ip(&state, &headers, addr);
+    // Audit H1: 5 join attempts per 15 minutes per IP.
+    state.rate_limit(&format!("join:{ip}"), 5, 900)?;
+    if auth.couple_id.is_some() {
+        return Err(ApiError::conflict("already_paired"));
+    }
+    let code = security::normalise_code(&body.code);
+    let row: Option<(Uuid, Uuid, Uuid, DateTime<Utc>, Option<DateTime<Utc>>, i32)> =
+        sqlx::query_as(
+            "SELECT id, couple_id, creator_id, expires_at, used_at, failed_attempts
+             FROM pairing_codes WHERE code_hash=$1",
+        )
+        .bind(security::token_hash(&code))
+        .fetch_optional(&state.pool)
+        .await?;
+    // One generic error for every failure mode: no oracle for guessing.
+    let invalid = || ApiError::bad_request("invalid_code");
+    let Some((code_id, couple_id, creator_id, expires, used_at, failed)) = row else {
+        return Err(invalid());
+    };
+    let unusable = used_at.is_some()
+        || expires <= Utc::now()
+        || failed >= 20
+        || creator_id == auth.user_id
+        || auth.house_id.is_some_and(|h| h != couple_id);
+    if unusable {
+        sqlx::query("UPDATE pairing_codes SET failed_attempts = failed_attempts + 1 WHERE id=$1")
+            .bind(code_id)
+            .execute(&state.pool)
+            .await?;
+        return Err(invalid());
+    }
+    // A house holds exactly two members; a returning member is fine.
+    let members: i64 = sqlx::query_scalar("SELECT count(*) FROM couple_members WHERE couple_id=$1")
+        .bind(couple_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if members >= 2 && auth.house_id != Some(couple_id) {
+        return Err(invalid());
+    }
+    // Single-use, atomically.
+    let claimed =
+        sqlx::query("UPDATE pairing_codes SET used_at=now() WHERE id=$1 AND used_at IS NULL")
+            .bind(code_id)
+            .execute(&state.pool)
+            .await?;
+    if claimed.rows_affected() == 0 {
+        return Err(invalid());
+    }
+    sqlx::query(
+        "INSERT INTO couple_members (couple_id, user_id, active) VALUES ($1,$2,true)
+         ON CONFLICT (user_id) DO UPDATE SET active=true",
+    )
+    .bind(couple_id)
+    .bind(auth.user_id)
+    .execute(&state.pool)
+    .await?;
+    // Reconnect restores the same house for both sides.
+    sqlx::query("UPDATE couple_members SET active=true WHERE couple_id=$1")
+        .bind(couple_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "paired": true })))
+}
+
+/// Regenerate: old code inert, both sides disconnected, no data loss.
+/// The partner reconnects with the new code and both reactivate.
+pub async fn pairing_regenerate(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth
+        .house_id
+        .ok_or_else(|| ApiError::forbidden("not_paired"))?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("UPDATE pairing_codes SET used_at=now() WHERE couple_id=$1 AND used_at IS NULL")
+        .bind(couple_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE couple_members SET active=false WHERE couple_id=$1")
+        .bind(couple_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let body = insert_pairing_code(&state, couple_id, auth.user_id).await?;
+    Ok(Json(body))
+}
+
+// ---------- content / spark / quizzes ----------
+
+pub async fn content_version(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    let row: (i64, i32, i64, i32) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM content_packs WHERE active),
+                (SELECT coalesce(max(version),0) FROM content_packs WHERE active),
+                (SELECT count(*) FROM sparks WHERE active),
+                (SELECT coalesce(max(version),0) FROM sparks WHERE active)",
+    )
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(Json(json!({
+        "packs": row.0, "packs_version": row.1,
+        "sparks": row.2, "sparks_version": row.3,
+    })))
+}
+
+async fn todays_spark(state: &AppState, today: NaiveDate) -> ApiResult<(String, String)> {
+    let sparks: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, prompt FROM sparks WHERE active ORDER BY sort, id")
+            .fetch_all(&state.pool)
+            .await?;
+    if sparks.is_empty() {
+        return Err(ApiError::internal());
+    }
+    let idx = (today.num_days_from_ce() as usize) % sparks.len();
+    Ok(sparks.into_iter().nth(idx).unwrap())
+}
+
+pub async fn spark_today(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let today = state.today();
+    let (spark_id, prompt) = todays_spark(&state, today).await?;
+    let answers: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT user_id, answer FROM spark_answers WHERE couple_id=$1 AND day=$2")
+            .bind(couple_id)
+            .bind(today)
+            .fetch_all(&state.pool)
+            .await?;
+    let mine = answers
+        .iter()
+        .find(|(u, _)| *u == auth.user_id)
+        .map(|(_, a)| a.clone());
+    let partner = answers
+        .iter()
+        .find(|(u, _)| *u != auth.user_id)
+        .map(|(_, a)| a.clone());
+    let visible = security::partner_answer_visible(mine.is_some(), partner.is_some());
+    Ok(Json(json!({
+        "day": today,
+        "spark_id": spark_id,
+        "prompt": prompt,
+        "my_answer": mine,
+        "partner_answered": partner.is_some(),
+        // Sealed until both are in: not sent at all before that (audit H4).
+        "partner_answer": if visible { partner } else { None },
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SparkAnswerBody {
+    pub answer: String,
+}
+
+pub async fn spark_answer(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<SparkAnswerBody>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let answer = body.answer.trim();
+    if answer.is_empty() || answer.chars().count() > 2000 {
+        return Err(ApiError::bad_request("invalid_answer"));
+    }
+    let today = state.today();
+    let (spark_id, _) = todays_spark(&state, today).await?;
+    sqlx::query(
+        "INSERT INTO spark_answers (couple_id, day, spark_id, user_id, answer)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (couple_id, day, user_id) DO UPDATE SET answer=EXCLUDED.answer",
+    )
+    .bind(couple_id)
+    .bind(today)
+    .bind(&spark_id)
+    .bind(auth.user_id)
+    .bind(answer)
+    .execute(&state.pool)
+    .await?;
+    maybe_advance_streak(&state, couple_id, today).await?;
+    spark_today(State(state), auth).await
+}
+
+fn answers_vec(v: &Value) -> Vec<i64> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
+        .unwrap_or_default()
+}
+
+pub async fn quiz_list(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let packs: Vec<(String, String, i32, Value)> = sqlx::query_as(
+        "SELECT id, title, version, questions FROM content_packs WHERE active ORDER BY sort, id",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = Vec::new();
+    for (id, title, version, questions) in packs {
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+            "SELECT user_id, answers FROM quiz_answers WHERE couple_id=$1 AND pack_id=$2",
+        )
+        .bind(couple_id)
+        .bind(&id)
+        .fetch_all(&state.pool)
+        .await?;
+        let mine = rows
+            .iter()
+            .find(|(u, _)| *u == auth.user_id)
+            .map(|(_, a)| answers_vec(a));
+        let partner = rows
+            .iter()
+            .find(|(u, _)| *u != auth.user_id)
+            .map(|(_, a)| answers_vec(a));
+        let in_sync = match (&mine, &partner) {
+            (Some(m), Some(p)) => security::in_sync_percent(m, p),
+            _ => None,
+        };
+        out.push(json!({
+            "id": id, "title": title, "version": version,
+            "question_count": questions.as_array().map(|q| q.len()).unwrap_or(0),
+            "my_done": mine.is_some(),
+            "partner_done": partner.is_some(),
+            "in_sync_percent": in_sync,
+        }));
+    }
+    Ok(Json(json!({ "packs": out })))
+}
+
+pub async fn quiz_get(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let pack: Option<(String, i32, Value)> = sqlx::query_as(
+        "SELECT title, version, questions FROM content_packs WHERE id=$1 AND active",
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (title, version, questions) = pack.ok_or_else(ApiError::not_found)?;
+    let rows: Vec<(Uuid, Value)> = sqlx::query_as(
+        "SELECT user_id, answers FROM quiz_answers WHERE couple_id=$1 AND pack_id=$2",
+    )
+    .bind(couple_id)
+    .bind(&id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mine = rows
+        .iter()
+        .find(|(u, _)| *u == auth.user_id)
+        .map(|(_, a)| answers_vec(a));
+    let partner = rows
+        .iter()
+        .find(|(u, _)| *u != auth.user_id)
+        .map(|(_, a)| answers_vec(a));
+    let visible = security::partner_answer_visible(mine.is_some(), partner.is_some());
+    Ok(Json(json!({
+        "id": id, "title": title, "version": version, "questions": questions,
+        "my_answers": mine,
+        "partner_done": partner.is_some(),
+        "partner_answers": if visible { partner.clone() } else { None },
+        "in_sync_percent": if visible {
+            match (&mine, &partner) { (Some(m), Some(p)) => security::in_sync_percent(m, p), _ => None }
+        } else { None },
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuizAnswerBody {
+    pub answers: Vec<i64>,
+}
+
+pub async fn quiz_answer(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<QuizAnswerBody>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let questions: Option<Value> =
+        sqlx::query_scalar("SELECT questions FROM content_packs WHERE id=$1 AND active")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let questions = questions.ok_or_else(ApiError::not_found)?;
+    let qs = questions.as_array().cloned().unwrap_or_default();
+    if body.answers.len() != qs.len() {
+        return Err(ApiError::bad_request("invalid_answers"));
+    }
+    for (choice, q) in body.answers.iter().zip(&qs) {
+        let options = q["options"].as_array().map(|o| o.len() as i64).unwrap_or(0);
+        if *choice < 0 || *choice >= options {
+            return Err(ApiError::bad_request("invalid_answers"));
+        }
+    }
+    sqlx::query(
+        "INSERT INTO quiz_answers (couple_id, pack_id, user_id, answers) VALUES ($1,$2,$3,$4)
+         ON CONFLICT (couple_id, pack_id, user_id) DO UPDATE SET answers=EXCLUDED.answers",
+    )
+    .bind(couple_id)
+    .bind(&id)
+    .bind(auth.user_id)
+    .bind(serde_json::to_value(&body.answers).unwrap())
+    .execute(&state.pool)
+    .await?;
+    quiz_get(State(state), auth, Path(id)).await
+}
+
+// ---------- streak ----------
+
+pub async fn streak_get(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let s = load_streak(&state, couple_id).await?;
+    Ok(Json(streak_json(&s, state.today())))
+}
+
+pub async fn streak_repair(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let today = state.today();
+    let spark_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM spark_answers WHERE couple_id=$1 AND day=$2")
+            .bind(couple_id)
+            .bind(today)
+            .fetch_one(&state.pool)
+            .await?;
+    // One shared action today: a canvas event or a quiz answer from either.
+    let day_start_utc = (today.and_hms_opt(0, 0, 0).unwrap()
+        - chrono::Duration::minutes(state.config.streak_utc_offset_minutes))
+    .and_utc();
+    let shared: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM canvas_events WHERE couple_id=$1 AND day=$2)
+              + (SELECT count(*) FROM quiz_answers WHERE couple_id=$1 AND created_at >= $3)",
+    )
+    .bind(couple_id)
+    .bind(today)
+    .bind(day_start_utc)
+    .fetch_one(&state.pool)
+    .await?;
+    let s = load_streak(&state, couple_id).await?;
+    let repaired = s
+        .complete_repair(today, spark_count >= 2, shared > 0)
+        .map_err(|_| ApiError::bad_request("repair_not_ready"))?;
+    save_streak(&state, couple_id, &repaired).await?;
+    Ok(Json(streak_json(&repaired, today)))
+}
+
+// ---------- push ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushBody {
+    pub token: String,
+    pub platform: Option<String>,
+}
+
+pub async fn push_register(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<PushBody>,
+) -> ApiResult<Json<Value>> {
+    if body.token.is_empty() || body.token.len() > 4096 {
+        return Err(ApiError::bad_request("invalid_token"));
+    }
+    sqlx::query(
+        "INSERT INTO push_tokens (user_id, token, platform) VALUES ($1,$2,$3)
+         ON CONFLICT (user_id) DO UPDATE SET token=EXCLUDED.token,
+             platform=EXCLUDED.platform, updated_at=now()",
+    )
+    .bind(auth.user_id)
+    .bind(&body.token)
+    .bind(body.platform.as_deref().unwrap_or("android"))
+    .execute(&state.pool)
+    .await?;
+    // shortcut: token stored, FCM send not wired (no Firebase project/keys
+    // yet). When wired, payload must be security::push_payload(type, id)
+    // only: type + opaque id, never content (audit M2). See HANDOVER.md.
+    Ok(Json(json!({ "ok": true })))
+}

@@ -1,0 +1,7 @@
+# Copy to android/key.properties (gitignored) and fill in real values.
+# The keystore itself lives outside the repo; back it up encrypted off-box.
+# Losing it means losing the ability to update the installed app.
+storePassword=
+keyPassword=
+keyAlias=birdhouse
+storeFile=/absolute/path/to/birdhouse-release.jks

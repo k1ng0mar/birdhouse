@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Pip: layered vector character. Groups: pip-tail, pip-body, pip-tuft, pip-wing-l, pip-wing-r, pip-eyes, pip-beak, pip-feet. Animate per part. -->
+<svg viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Pip">
+  
+  <g class="pip-tail"><path d="M48 158 q-30 4-38 30 q24 8 44-6Z" fill="#1B37B0" stroke="#161619" stroke-width="5" stroke-linejoin="round"/><path d="M54 138 q-28-6-42 14 q20 14 44 4Z" fill="#2F55F5" stroke="#161619" stroke-width="5" stroke-linejoin="round"/></g>
+  <g class="pip-body">
+    <path d="M120 34 q62 0 76 62 q12 56-22 96 q-26 30-54 30 t-54-30 q-34-40-22-96 q14-62 76-62Z" fill="#2F55F5" stroke="#161619" stroke-width="6"/>
+    <ellipse cx="136" cy="152" rx="50" ry="56" fill="#fff"/>
+    <ellipse cx="138" cy="98" rx="47" ry="42" fill="#fff"/>
+  </g>
+  <g class="pip-tuft"><path d="M104 40 q-4-24 16-34 q6 18-4 32Z" fill="#2F55F5" stroke="#161619" stroke-width="5" stroke-linejoin="round"/><path d="M126 36 q8-22 28-24 q-2 18-16 28Z" fill="#2F55F5" stroke="#161619" stroke-width="5" stroke-linejoin="round"/></g>
+  
+  <g class="pip-wing-l" ><path d="M52 128 q-22 34-6 66 q26-8 34-42 q4-22-10-34 q-10-4-18 10Z" fill="#1B37B0" stroke="#161619" stroke-width="5" stroke-linejoin="round"/></g>
+  <g class="pip-wing-r" ><path d="M192 128 q20 32 8 62 q-24-10-30-42 q-3-20 8-30 q8-2 14 10Z" fill="#1B37B0" stroke="#161619" stroke-width="5" stroke-linejoin="round"/></g>
+  <circle cx="98" cy="118" r="9" fill="#FFEADF"/><circle cx="176" cy="118" r="9" fill="#FFEADF"/>
+  <g class="pip-eyes"><ellipse cx="114" cy="96" rx="8" ry="12" fill="#161619"/><ellipse cx="158" cy="96" rx="8" ry="12" fill="#161619"/><circle cx="117" cy="91" r="3" fill="#fff"/><circle cx="161" cy="91" r="3" fill="#fff"/></g>
+  <g class="pip-beak"><path d="M122 110 h32 l-16 18Z" fill="#FF6A2B" stroke="#161619" stroke-width="4.5" stroke-linejoin="round"/></g>
+  <g class="pip-feet"><ellipse cx="102" cy="226" rx="17" ry="8" fill="#FF6A2B" stroke="#161619" stroke-width="4"/><ellipse cx="148" cy="226" rx="17" ry="8" fill="#FF6A2B" stroke="#161619" stroke-width="4"/></g>
+  
+</svg>

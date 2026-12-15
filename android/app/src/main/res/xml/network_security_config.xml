@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Security audit 2026-12-15, L3/M5: no cleartext, system CAs only.
+     User-installed CAs are not trusted, so a proxy CA on the phone
+     cannot intercept Birdhouse traffic. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

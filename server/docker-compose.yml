@@ -1,0 +1,46 @@
+# Birdhouse on the VPS. Postgres is reachable only on the compose network
+# (no published port, audit H3). The app port binds to host loopback only;
+# Caddy terminates TLS in front of it. Secrets come from .env (0600),
+# which is never committed. See HANDOVER.md before running this.
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: birdhouse
+      POSTGRES_USER: birdhouse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No ports: section on purpose. 5432 must never be reachable off-box.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U birdhouse -d birdhouse"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 2g
+
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://birdhouse:${POSTGRES_PASSWORD:?set in .env}@db:5432/birdhouse
+      BIND_ADDR: 0.0.0.0:8080
+      TRUST_PROXY: "1"
+      STREAK_UTC_OFFSET_MINUTES: ${STREAK_UTC_OFFSET_MINUTES:-60}
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 512m
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  pgdata:
