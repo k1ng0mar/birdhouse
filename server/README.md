@@ -163,16 +163,23 @@ only the player whose turn it is, version must match (optimistic
 concurrency), `next_turn` is `partner` (default), `me`, or `none`
 (either may move next, for co-op). State max 32KB, move max 8KB.
 
-Battleship and Guess Who are server-managed. The host sends a validated
+Battleship and Guess Who are server-managed (rules in
+`docs/games-18-19-mechanics.md`). The host sends a validated
 `secret` with create; the accepting player sends theirs to `/lock`. The
 second player to lock gets the first turn. Fleets and character picks are
 stored in `game_secrets`; owner-only create, lock and game-GET responses may
 include `my_secret`. Public state, lists and turn logs contain no private setup.
-The server checks straight non-overlapping Battleship fleets and shots, and
-validates Guess Who traits and guesses against `gw_characters`. On a terminal
-move or resignation, both secrets are revealed in public state and deleted;
-decline, cancel and idle cancellation also delete them. Generic `/finish`
-cannot end these games.
+The server checks straight non-overlapping Battleship fleets (carrier 5,
+battleship 4, cruiser 3, submarine 3, patrol boat 2; touching is legal) and
+computes every shot, naming a ship only on the shot that sinks it. A
+Battleship `{"type":"pass"}` is a wasted shot. Guess Who moves are `ask`,
+`eliminate`, `pass` and `guess`: answers come from `gw_characters`, the same
+trait question cannot be asked twice, hair colour never matches a bald pick,
+and `eliminate` carries the caller's whole list and is accepted on either
+turn without ending it. Asking and eliminating keep the turn; only `pass`
+and `guess` hand it over. On a terminal move or resignation, both secrets
+are revealed in public state and deleted; decline, cancel and idle
+cancellation also delete them. Generic `/finish` cannot end these games.
 Finish takes `winner: "me"|"partner"|"draw"`. Summary is the running
 score per kind from the caller's point of view. Kinds: pairfall, 2048,
 block_bloom, charades, tower_together, four_in_a_row, sling_puck,

@@ -147,13 +147,16 @@ class GameLink extends ChangeNotifier {
 
   /// Sends one turn: [text] for the move log and [next], the whole board
   /// after the move. Returns true when the partner has it; a conflict (the
-  /// board already moved on) re-syncs instead of failing.
+  /// board already moved on) re-syncs instead of failing. Guess Who's
+  /// elimination is bookkeeping, legal on either turn, so [bookkeeping]
+  /// lifts the my-turn guard for it; the server is the judge either way.
   Future<bool> move(
     String text,
     Map<String, dynamic> next, {
     Map<String, dynamic>? action,
+    bool bookkeeping = false,
   }) async {
-    if (!myTurn) return false;
+    if (!myTurn && !bookkeeping) return false;
     try {
       final res = await api.gameTurn(
         id,

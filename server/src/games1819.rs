@@ -92,6 +92,18 @@ async fn load_tx(
     row.ok_or_else(ApiError::not_found)
 }
 
+/// A committed game row, read outside a transaction.
+async fn load_game_row(state: &AppState, couple_id: Uuid, id: Uuid) -> ApiResult<GameRow> {
+    let row: Option<GameRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {GAME_COLS} FROM games WHERE id=$1 AND couple_id=$2"
+    )))
+    .bind(id)
+    .bind(couple_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    row.ok_or_else(ApiError::not_found)
+}
+
 async fn partner_id(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Uuid> {
     sqlx::query_scalar(
         "SELECT user_id FROM couple_members WHERE couple_id=$1 AND user_id<>$2 LIMIT 1",
@@ -120,7 +132,7 @@ fn normalise_fleet(secret: &Value) -> ApiResult<Value> {
         ("battleship", 4),
         ("cruiser", 3),
         ("submarine", 3),
-        ("destroyer", 2),
+        ("patrol_boat", 2),
     ];
     let Some(raw_ships) = secret.get("ships").and_then(Value::as_array) else {
         return Err(ApiError::bad_request("invalid_fleet"));
@@ -396,6 +408,43 @@ fn cell_hit(secret: &Value, cell: usize) -> bool {
     })
 }
 
+const SHIP_NAMES: &[(&str, usize, &str)] = &[
+    ("carrier", 5, "Carrier"),
+    ("battleship", 4, "Battleship"),
+    ("cruiser", 3, "Cruiser"),
+    ("submarine", 3, "Submarine"),
+    ("patrol_boat", 2, "Patrol boat"),
+];
+
+/// The ship this shot went down with, if it sank it. Only a sinking shot
+/// names a ship, which is when the shooter has earned the name.
+fn sunk_by_this_shot(
+    secret: &Value,
+    shots: &[Value],
+    player: usize,
+    cell: usize,
+) -> Option<&'static str> {
+    secret.get("ships").and_then(Value::as_array).and_then(|ships| {
+        ships.iter().find_map(|ship| {
+            let cells = ship.get("cells")?.as_array()?;
+            let id = ship.get("id")?.as_str()?;
+            let name = SHIP_NAMES.iter().find(|s| s.0 == id)?.2;
+            if !cells.iter().any(|c| c.as_u64() == Some(cell as u64)) {
+                return None;
+            }
+            let all = cells.iter().all(|c| {
+                let c = c.as_u64();
+                shots.iter().any(|shot| {
+                    shot.get("by").and_then(Value::as_u64) == Some(player as u64)
+                        && shot.get("cell").and_then(Value::as_u64) == c
+                        && shot.get("hit").and_then(Value::as_bool) == Some(true)
+                })
+            });
+            all.then_some(name)
+        })
+    })
+}
+
 fn all_sunk(secret: &Value, shots: &[Value], player: usize) -> bool {
     secret.get("ships").and_then(Value::as_array).is_some_and(|ships| {
         ships.iter().all(|ship| {
@@ -415,6 +464,14 @@ fn all_sunk(secret: &Value, shots: &[Value], player: usize) -> bool {
 
 fn guess_answer(secret: &Value, trait_name: &str, value: &Value) -> bool {
     secret.get("character").and_then(Value::as_object).is_some_and(|character| {
+        // A bald character still carries a hair-colour value for facial hair
+        // drawing; answering by it would mislead, so hair colour never matches
+        // a bald pick (build spec, Faces).
+        if trait_name == "hair_colour"
+            && character.get("hair").and_then(Value::as_str) == Some("bald")
+        {
+            return false;
+        }
         character.get(trait_name).is_some_and(|actual| actual == value)
     })
 }
@@ -517,47 +574,68 @@ pub async fn turn(
             invalid_state()
         });
     }
-    if row.4 != Some(auth.user_id) {
+    // Guess Who eliminations are personal bookkeeping, editable on either
+    // player's turn; every other move needs the turn.
+    let bookkeeping = row.1 == GUESS_WHO
+        && body.mv.get("type").and_then(Value::as_str) == Some("eliminate")
+        && row.5["phase"] == "play";
+    if row.4 != Some(auth.user_id) && !bookkeeping {
         return Err(ApiError::conflict("not_your_turn"));
     }
     let mut public = row.5.clone();
     let actor_slot = if auth.user_id == row.3 { 0usize } else { 1usize };
     let mut winner = None;
     let mut finished = false;
+    // Guess Who's ask and eliminate steps belong to the same turn: the turn
+    // ends on Pass or a guess, never on a question.
+    let mut keep_turn = false;
     let movement;
     if row.1 == BATTLESHIP {
         if public["phase"] != "battle" {
             return Err(invalid_state());
         }
-        if body.mv.get("type").and_then(Value::as_str) != Some("fire") {
+        let mv_type = body.mv.get("type").and_then(Value::as_str);
+        if mv_type == Some("pass") {
+            // Pass turn is a wasted shot: the turn moves on, nothing is fired.
+            movement = json!({"type":"pass","player":actor_slot,"text":"Passed the turn."});
+        } else if mv_type == Some("fire") {
+            let cell = body.mv.get("cell").and_then(Value::as_u64).filter(|v| *v < 100)
+                .ok_or_else(|| ApiError::bad_request("invalid_move"))? as usize;
+            let mut shots = public.get("shots").and_then(Value::as_array).cloned().unwrap_or_default();
+            if shots.iter().any(|shot| {
+                shot.get("by").and_then(Value::as_u64) == Some(actor_slot as u64)
+                    && shot.get("cell").and_then(Value::as_u64) == Some(cell as u64)
+            }) {
+                return Err(ApiError::conflict("already_fired"));
+            }
+            let enemy_secret: Value = sqlx::query_scalar(
+                "SELECT secret FROM game_secrets WHERE game_id=$1 AND couple_id=$2 AND user_id=$3 AND locked_at IS NOT NULL",
+            )
+            .bind(id)
+            .bind(couple_id)
+            .bind(partner)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| ApiError::conflict("setup_incomplete"))?;
+            let hit = cell_hit(&enemy_secret, cell);
+            let coordinate = format!("{}{}", (b'A' + (cell % 10) as u8) as char, cell / 10 + 1);
+            // Computed after this shot is in the list, so a sinking shot names
+            // its ship and an earlier one does not.
+            shots.push(json!({"by":actor_slot,"cell":cell,"hit":hit}));
+            let sunk = if hit { sunk_by_this_shot(&enemy_secret, &shots, actor_slot, cell) } else { None };
+            let text = match (hit, sunk) {
+                (true, Some(name)) => format!("Fired at {coordinate}: hit. Sank the {name}."),
+                (true, None) => format!("Fired at {coordinate}: hit."),
+                (false, _) => format!("Fired at {coordinate}: miss."),
+            };
+            movement = json!({"type":"fire","cell":cell,"hit":hit,"sunk":sunk,"text":text});
+            public["shots"] = json!(shots);
+            if all_sunk(&enemy_secret, &shots, actor_slot) {
+                winner = Some(auth.user_id);
+                finished = true;
+            }
+        } else {
             return Err(ApiError::bad_request("invalid_move"));
-        }
-        let cell = body.mv.get("cell").and_then(Value::as_u64).filter(|v| *v < 100)
-            .ok_or_else(|| ApiError::bad_request("invalid_move"))? as usize;
-        let mut shots = public.get("shots").and_then(Value::as_array).cloned().unwrap_or_default();
-        if shots.iter().any(|shot| {
-            shot.get("by").and_then(Value::as_u64) == Some(actor_slot as u64)
-                && shot.get("cell").and_then(Value::as_u64) == Some(cell as u64)
-        }) {
-            return Err(ApiError::conflict("already_fired"));
-        }
-        let enemy_secret: Value = sqlx::query_scalar(
-            "SELECT secret FROM game_secrets WHERE game_id=$1 AND couple_id=$2 AND user_id=$3 AND locked_at IS NOT NULL",
-        )
-        .bind(id)
-        .bind(couple_id)
-        .bind(partner)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::conflict("setup_incomplete"))?;
-        let hit = cell_hit(&enemy_secret, cell);
-        shots.push(json!({"by":actor_slot,"cell":cell,"hit":hit}));
-        let text = format!("Fired at {}{}: {}.", (b'A' + (cell % 10) as u8) as char, cell / 10 + 1, if hit { "hit" } else { "miss" });
-        movement = json!({"type":"fire","cell":cell,"hit":hit,"text":text});
-        public["shots"] = json!(shots);
-        if all_sunk(&enemy_secret, &shots, actor_slot) {
-            winner = Some(auth.user_id);
-            finished = true;
         }
     } else {
         if public["phase"] != "play" {
@@ -580,6 +658,19 @@ pub async fn turn(
                 if !valid_question(trait_name, value) {
                     return Err(ApiError::bad_request("invalid_question"));
                 }
+                // Asking the same thing twice would only waste an async turn;
+                // the spec blocks it and shows the answer already known.
+                let asked = public.get("actions").and_then(Value::as_array).is_some_and(|actions| {
+                    actions.iter().any(|a| {
+                        a.get("type").and_then(Value::as_str) == Some("ask")
+                            && a.get("player").and_then(Value::as_u64) == Some(actor_slot as u64)
+                            && a.get("trait").and_then(Value::as_str) == Some(trait_name)
+                            && a.get("value") == Some(value)
+                    })
+                });
+                if asked {
+                    return Err(ApiError::conflict("already_asked"));
+                }
                 let character = character_traits(&mut tx, &target_secret).await?;
                 let answer = guess_answer(&json!({"character":character}), trait_name, value);
                 let shown = value.as_str().map(str::to_owned).unwrap_or_else(|| if value.as_bool().unwrap_or(false) { "yes".into() } else { "no".into() });
@@ -591,6 +682,40 @@ pub async fn turn(
                 let mut actions = public.get("actions").and_then(Value::as_array).cloned().unwrap_or_default();
                 actions.push(json!({"type":"ask","player":actor_slot,"trait":trait_name,"value":value,"answer":answer}));
                 public["actions"] = json!(actions);
+                keep_turn = true;
+            }
+            Some("eliminate") => {
+                // Personal bookkeeping: reversible, untimed, never affects turn
+                // order. Two lists stay public so both boards can show counts.
+                let Some(list) = body.mv.get("eliminated").and_then(Value::as_array) else {
+                    return Err(ApiError::bad_request("invalid_move"));
+                };
+                let mut ids = Vec::with_capacity(list.len());
+                for raw in list {
+                    let some_id = raw.as_str().ok_or_else(|| ApiError::bad_request("invalid_move"))?;
+                    let exists: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM gw_characters WHERE id=$1)",
+                    )
+                    .bind(some_id)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    if !exists {
+                        return Err(ApiError::bad_request("invalid_move"));
+                    }
+                    ids.push(Value::from(some_id));
+                }
+                if ids.len() > 30 {
+                    return Err(ApiError::bad_request("invalid_move"));
+                }
+                let mut all = public.get("eliminated").and_then(Value::as_object).cloned()
+                    .unwrap_or_default();
+                all.insert(actor_slot.to_string(), json!(ids));
+                public["eliminated"] = Value::Object(all);
+                movement = json!({"type":"eliminate","player":actor_slot,"count":ids.len(),"text":"Updated the board."});
+                keep_turn = true;
+            }
+            Some("pass") => {
+                movement = json!({"type":"pass","player":actor_slot,"text":"Passed the turn."});
             }
             Some("guess") => {
                 let character_id = body.mv.get("character_id").and_then(Value::as_str)
@@ -616,6 +741,27 @@ pub async fn turn(
             _ => return Err(ApiError::bad_request("invalid_move")),
         }
     }
+    // Eliminations are not a turn: they are not logged as one and do not
+    // wake the partner. The cursor is echoed back so the client's move-log
+    // read stays where it was.
+    if bookkeeping {
+        sqlx::query("UPDATE games SET state=$2,version=version+1,updated_at=now() WHERE id=$1")
+            .bind(id)
+            .bind(&public)
+            .execute(&mut *tx)
+            .await?;
+        let seq: i32 = sqlx::query_scalar(
+            "SELECT coalesce(max(seq),0) FROM game_turns WHERE game_id=$1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let updated = load_game_row(&state, couple_id, id).await?;
+        let mut out = private_view(&state, couple_id, id, auth.user_id, game_json(&updated, auth.user_id)).await?;
+        out["seq"] = json!(seq);
+        return Ok(Json(out));
+    }
     let seq = record_turn(&mut tx, id, couple_id, auth.user_id, &movement).await?;
     if finished {
         let secrets = secrets_tx(&mut tx, couple_id, id).await?;
@@ -638,7 +784,13 @@ pub async fn turn(
         MAX_STATE_BYTES - REVEAL_RESERVE_BYTES
     };
     check_size(&public, max_state, "state_too_large")?;
-    let next_turn = if finished { None } else { Some(partner) };
+    let next_turn = if finished {
+        None
+    } else if keep_turn {
+        Some(auth.user_id)
+    } else {
+        Some(partner)
+    };
     let updated: GameRow = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE games SET state=$2,current_turn=$3,status=$4,winner_id=$5,
              finished_at=CASE WHEN $4='finished' THEN now() ELSE finished_at END,
@@ -652,10 +804,18 @@ pub async fn turn(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    state.notify_partner(couple_id, auth.user_id, if finished { "game_finished" } else { "game_turn" }, id.to_string());
-    crate::house::room_game(&state, couple_id, auth.user_id, id, if finished { "finished" } else { "turn" });
+    // A question or an elimination leaves the turn with the asker, so the
+    // partner is told only when the turn actually changes hands.
     if finished {
+        state.notify_partner(couple_id, auth.user_id, "game_finished", id.to_string());
+        crate::house::room_game(&state, couple_id, auth.user_id, id, "finished");
         finish_rewards(&state, &auth, couple_id, id, &row.1, winner, true).await?;
+    } else if !keep_turn {
+        state.notify_partner(couple_id, auth.user_id, "game_turn", id.to_string());
+        crate::house::room_game(&state, couple_id, auth.user_id, id, "turn");
+    } else {
+        // Still my turn: refresh the partner's board without a "your turn".
+        crate::house::room_game(&state, couple_id, auth.user_id, id, "turn");
     }
     let mut out = private_view(&state, couple_id, id, auth.user_id, game_json(&updated, auth.user_id)).await?;
     out["seq"] = json!(seq);

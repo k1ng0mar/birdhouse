@@ -73,6 +73,7 @@ class ApiException implements Exception {
     'invalid_question' => 'Choose a trait question from the board.',
     'invalid_guess' => 'Pick a character from the board.',
     'already_fired' => 'You already fired at that square.',
+    'already_asked' => 'You already asked that one. Pick a different question.',
     'setup_incomplete' => 'Both players must lock in before play starts.',
     'missing_secret' => 'Finish setup before inviting your partner.',
     'secret_too_large' => 'That private setup is too large.',

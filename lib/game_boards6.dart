@@ -13,7 +13,7 @@ const _ships = [
   (id: 'battleship', name: 'Battleship', length: 4),
   (id: 'cruiser', name: 'Cruiser', length: 3),
   (id: 'submarine', name: 'Submarine', length: 3),
-  (id: 'destroyer', name: 'Destroyer', length: 2),
+  (id: 'patrol_boat', name: 'Patrol boat', length: 2),
 ];
 
 class BattleshipPage extends StatefulWidget {
@@ -155,6 +155,15 @@ class _BattleshipState extends State<BattleshipPage> {
       setState(() => _busy = false);
       if (!locked && link.error != null) _say(link.error!);
     }
+  }
+
+  /// A wasted shot (build spec): the turn moves on without firing.
+  Future<void> _pass() async {
+    final link = _link;
+    if (_busy || link == null || !link.myTurn) return;
+    setState(() => _busy = true);
+    await link.move('Passed the turn.', link.state, action: {'type': 'pass'});
+    if (mounted) setState(() => _busy = false);
   }
 
   Future<void> _fire(int cell) async {
@@ -390,6 +399,10 @@ class _BattleshipState extends State<BattleshipPage> {
                     onTap: _busy ? null : _rematch,
                     busy: _busy,
                   ),
+                ] else if (link?.active == true && phase == 'battle' && link!.myTurn) ...[
+                  const SizedBox(height: 12),
+                  // A wasted shot (build spec): the turn moves on, nothing fires.
+                  _ActionButton(label: 'Pass turn', onTap: _busy ? null : _pass, busy: _busy),
                 ],
               ] else if (link != null && link.status == 'invited') ...[
                 const SizedBox(height: 20),
@@ -422,6 +435,11 @@ class _GuessWhoState extends State<GuessWhoPage> {
   List<GuessWhoCharacter> _characters = const [];
   String? _myCharacterId;
   String? _guessId;
+  /// True while the grid is picking a guess rather than crossing faces out.
+  bool _guessing = false;
+  /// Optimistic local copy of my elimination list while a change is in
+  /// flight; null when the server's copy is what to show.
+  Set<String>? _localEliminated;
   bool _busy = false;
   bool _loading = true;
   String? _loadError;
@@ -434,7 +452,8 @@ class _GuessWhoState extends State<GuessWhoPage> {
     'eyes': ['blue', 'green', 'brown', 'black'],
     'glasses': [true, false],
     'headwear': [true, false],
-    'facial_hair': ['none', 'moustache', 'beard'],
+    // None is not askable: the two positive values cover it (build spec).
+    'facial_hair': ['moustache', 'beard'],
     'earrings': [true, false],
   };
 
@@ -483,7 +502,11 @@ class _GuessWhoState extends State<GuessWhoPage> {
 
   void _changed() {
     if (!mounted) return;
-    setState(_syncSecret);
+    // A fresh server state supersedes any optimistic elimination list.
+    setState(() {
+      _localEliminated = null;
+      _syncSecret();
+    });
   }
 
   void _syncSecret() {
@@ -504,6 +527,8 @@ class _GuessWhoState extends State<GuessWhoPage> {
 
   bool get _pairedReady => api.configured && Couple.paired;
   int get _mySlot => _link?.isHost == true ? 0 : 1;
+  /// Faces still standing before eliminations, for the candidate counts.
+  int get _confirmed => _characters.length;
   String get _phase => _link?.state['phase'] as String? ?? 'setup';
   GuessWhoCharacter? get _myCharacter => _find(_myCharacterId);
   GuessWhoCharacter? _find(String? id) {
@@ -517,35 +542,37 @@ class _GuessWhoState extends State<GuessWhoPage> {
       _link == null ||
       (_link!.status == 'active' && _phase == 'setup' && _link!.privateSecret == null);
 
+  /// Personal bookkeeping, kept on the server and shown for both sides:
+  /// "the partner's board narrows" is half the tension (build spec, Board).
+  /// Tap a card to cross it out, tap again to restore; it never ends a turn.
   Set<String> get _eliminated {
-    final actions = _link?.state['actions'] as List? ?? const [];
-    final eliminated = <String>{};
-    for (final raw in actions) {
-      if (raw is! Map || raw['type'] != 'ask' || raw['player'] != _mySlot) continue;
-      final trait = raw['trait'];
-      final value = raw['value'];
-      final answer = raw['answer'] == true;
-      if (trait is! String) continue;
-      for (final character in _characters) {
-        final match = _trait(character, trait) == value;
-        if (answer ? !match : match) eliminated.add(character.id);
-      }
-    }
-    return eliminated;
+    if (_localEliminated != null) return _localEliminated!;
+    final lists = _link?.state['eliminated'] as Map? ?? const {};
+    final mine = lists['$_mySlot'] as List? ?? const [];
+    return {for (final id in mine) if (id is String) id};
   }
 
-  dynamic _trait(GuessWhoCharacter c, String trait) => switch (trait) {
-    'gender' => c.gender,
-    'skin' => c.skin,
-    'hair' => c.hair,
-    'hair_colour' => c.hairColour,
-    'eyes' => c.eyes,
-    'glasses' => c.glasses,
-    'headwear' => c.headwear,
-    'facial_hair' => c.facialHair,
-    'earrings' => c.earrings,
-    _ => null,
-  };
+  Set<String> get _partnerEliminated {
+    final lists = _link?.state['eliminated'] as Map? ?? const {};
+    final theirs = lists['${1 - _mySlot}'] as List? ?? const [];
+    return {for (final id in theirs) if (id is String) id};
+  }
+
+  /// Toggles one card and sends the whole list; the server keeps last write
+  /// per player, so a toggle made offline still lands on the next open.
+  Future<void> _toggleEliminated(String id) async {
+    final link = _link;
+    if (link == null || link.status != 'active') return;
+    final next = {..._eliminated};
+    if (!next.remove(id)) next.add(id);
+    setState(() => _localEliminated = next);
+    await link.move(
+      'Updated the board.',
+      link.state,
+      action: {'type': 'eliminate', 'eliminated': next.toList()},
+      bookkeeping: true,
+    );
+  }
 
   String get _statusText {
     final link = _link;
@@ -571,7 +598,11 @@ class _GuessWhoState extends State<GuessWhoPage> {
           ? 'Pick one character. The second pick starts the first turn.'
           : 'Your pick is sealed. Waiting for ${Couple.partnerName}.';
     }
-    return link.myTurn ? 'Your turn. Ask about a trait or guess.' : '${Couple.partnerName} is asking or guessing.';
+    return link.myTurn
+        ? 'Your turn. Ask about a trait, cross out faces, then Pass or guess. '
+              '${Couple.partnerName} has ${_confirmed - _partnerEliminated.length} left.'
+        : '${Couple.partnerName} is asking or guessing. '
+              '${_confirmed - _partnerEliminated.length} still possible for them.';
   }
 
   Future<void> _host() async {
@@ -615,6 +646,21 @@ class _GuessWhoState extends State<GuessWhoPage> {
       link.state,
       action: {'type': 'ask', 'trait': trait, 'value': value},
     );
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _guessId = null;
+      });
+    }
+  }
+
+  /// Guess Who's ask and eliminate steps stay inside the asker's turn; the
+  /// turn ends on Pass or a guess.
+  Future<void> _pass() async {
+    final link = _link;
+    if (link == null || _busy || !link.myTurn) return;
+    setState(() => _busy = true);
+    await link.move('Passed the turn.', link.state, action: {'type': 'pass'});
     if (mounted) {
       setState(() {
         _busy = false;
@@ -740,9 +786,30 @@ class _GuessWhoState extends State<GuessWhoPage> {
                       children: [
                         Expanded(child: _ActionButton(label: 'Ask a trait', onTap: _ask, busy: _busy)),
                         const SizedBox(width: 8),
-                        Expanded(child: _ActionButton(label: 'Guess selected', onTap: _guessId == null ? null : _guess, busy: _busy)),
+                        Expanded(
+                          child: _ActionButton(
+                            label: _guessing ? 'Cancel guess' : 'Guess',
+                            onTap: () => setState(() {
+                              _guessing = !_guessing;
+                              _guessId = null;
+                            }),
+                            busy: _busy,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(child: _ActionButton(label: 'Pass', onTap: _pass, busy: _busy)),
                       ],
                     ),
+                  if (canAct && _guessing) ...[
+                    const SizedBox(height: 8),
+                    _ActionButton(
+                      label: _guessId == null
+                          ? 'Tap a face to guess'
+                          : 'Guess ${_find(_guessId)?.name ?? ''}',
+                      onTap: _guessId == null ? null : _guess,
+                      busy: _busy,
+                    ),
+                  ],
                   if (canAct) const SizedBox(height: 10),
                 ],
                 _CharacterGrid(
@@ -752,14 +819,15 @@ class _GuessWhoState extends State<GuessWhoPage> {
                   showPick: _phase == 'setup',
                   enabled: _needsPick || canAct,
                   onTap: (character) {
-                    if (!_needsPick && eliminated.contains(character.id)) return;
-                    setState(() {
-                      if (_needsPick) {
-                        _myCharacterId = character.id;
-                      } else {
-                        _guessId = character.id;
-                      }
-                    });
+                    if (_needsPick) {
+                      setState(() => _myCharacterId = character.id);
+                    } else if (_guessing) {
+                      setState(() => _guessId = character.id);
+                    } else {
+                      // Not guessing: a tap is bookkeeping and comes back on
+                      // the next tap, never a turn.
+                      unawaited(_toggleEliminated(character.id));
+                    }
                   },
                 ),
                 if (_needsPick) ...[
