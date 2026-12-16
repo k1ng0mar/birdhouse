@@ -47,7 +47,7 @@ Swipe controls, no joysticks. Umar ruled joysticks out on 2026-12-16.
 - Chaser player: a swipe that starts on the left half steers ghost one. A swipe that starts on the right half steers ghost two. Both thumbs work at the same time, each swipe is tracked by pointer id so the halves never steal each other's input. No zone hint icons or divider on the game screen, Umar ruled those out on 2026-12-16. Teach the halves in How to play and the pre-round countdown, then keep the maze clean. A small double tap ability hint is the only control hint allowed in game.
 - Runner player: a swipe anywhere steers the runner.
 - A swipe sets a wanted direction, up, down, left or right. The character turns at the next valid grid intersection where that direction is open. Until then it keeps moving in its current direction. This is the Pac-Man cornering feel, queue the turn early and it happens at the corner.
-- Double tap triggers the special ability. Runner double tap is Dash. Chaser double tap on either half is Pulse. Double tap must not fight swipe detection: a swipe is a drag past a small threshold, a double tap is two short taps inside 300ms with little movement. Tune on a real device, this is feel work.
+- Double tap triggers the special ability. Runner double tap is Dash. Chaser double tap is Surge: double tap on the left half surges ghost one, double tap on the right half surges ghost two. Double tap must not fight swipe detection: a swipe is a drag past a small threshold, a double tap is two short taps inside 300ms with little movement. Tune on a real device, this is feel work.
 - Input sends wanted direction changes and ability triggers to the server. The client never sends positions.
 
 ## Movement
@@ -70,7 +70,7 @@ Contact starts a capture sequence, the round does not end on the same frame as t
 
 Rules:
 
-- Once capture begins the outcome cannot reverse. Dash, Pulse, cherry and exit all stop mattering.
+- Once capture begins the outcome cannot reverse. Dash, Surge, cherry and exit all stop mattering.
 - Duplicate contact events produce one result. The server moves the round out of the playing phase on first validated contact and ignores the rest.
 - Capture is disabled against a vulnerable ghost during Power Cherry mode. Contact then eats the ghost instead, see below.
 - A stunned ghost at the centre respawn cannot capture and cannot be eaten again until the stun ends.
@@ -85,18 +85,18 @@ Rules:
 
 ## Abilities
 
-Three abilities in Umar's plan. Ship Dash and Pulse first. Decoy follows once the core game is balanced.
+Three abilities. Ship Dash and Surge first. Decoy follows once the core game is balanced.
 
 | Character | Ability | Trigger | Effect |
 | --- | --- | --- | --- |
 | Runner | Dash | Double tap | Speed up for a short burst |
 | Runner | Decoy | Later | False position marker |
-| Chasers | Pulse | Double tap either half | Reveals runner heading and trail |
+| Chasers | Surge | Double tap that ghost's half | Speed burst for that ghost |
 
 Starting values, all adjustable during testing:
 
 - Dash: plus 45 percent speed for 1.6 seconds, cooldown 8 seconds. Cooldown ring bottom right on the runner screen, labelled double tap, as in the design.
-- Pulse: cooldown 12 seconds. The whole maze is visible, so a plain position reveal does nothing. Pulse instead draws rings on the runner and shows her current heading plus a fading trail of her last few cells for 2 seconds, on the chaser screen only. That tells the chaser player where she is going, which is the information that actually helps cut her off. The runner sees a small "Pulse" tell so she knows she was read, and can fake a direction.
+- Surge: plus 40 percent speed for 2 seconds for the one ghost whose half was double tapped, left half for ghost one and right half for ghost two. Shared cooldown 12 seconds across both ghosts, so surging one locks the other out until it ends. The surging ghost shows a speed trail so the runner can read which ghost is fast. A ghost cannot surge while vulnerable in power mode or while stunned at the centre respawn. Surge stacking with the cherry speed boost is capped: combined speed never exceeds plus 50 percent over base, whichever boost ends first drops away and the other continues.
 - Decoy, later: drops a false runner marker that lasts 3 seconds. Design it when it is built, do not guess now.
 - Ability triggers are validated server-side against cooldowns. A trigger inside cooldown is ignored, no error shown. Cooldown state is server-owned and sent in snapshots so both screens agree after a reconnect.
 
@@ -192,8 +192,8 @@ round_state {            // server memory during play, snapshot to clients
   exit_unlocked: bool,
   cherry: { state: waiting | spawned | eaten, cell, spawn_at_ms },
   power_mode_ends_at_tick | null,
-  cooldowns: { dash_ready_at_tick, pulse_ready_at_tick },
-  pulse_trail_until_tick | null
+  cooldowns: { dash_ready_at_tick, surge_ready_at_tick },
+  surge: { ghost_index, until_tick } | null
 }
 ```
 
@@ -213,7 +213,7 @@ All values are starting points for testing on real devices, not final. The runne
 | Ghost speed | 5.5 cells per second |
 | Vulnerable ghost speed | 75 percent of ghost speed |
 | Dash | plus 45 percent, 1.6 seconds, 8 second cooldown |
-| Pulse | 2 second heading and trail reveal, 12 second cooldown |
+| Surge | Plus 40 percent speed for 2 seconds, one ghost, 12 second shared cooldown |
 | Cherry spawns | 30s and 75s into the round |
 | Ghost cherry boost | plus 35 percent, 5 seconds, that ghost only |
 | Power mode | 6 seconds |
@@ -241,7 +241,7 @@ Tuning order if one side wins everything: ghost speed first in small steps, then
 1. Grid engine: map format, cell navigation, movement, wall collision, queued turns. Classic map only.
 2. Local prototype: runner swipe, ghost dual swipe on one device for feel, orbs, exit, timer, capture. Tune cornering here, it decides whether the game feels right.
 3. Server simulation: tick, inputs, snapshots, prediction and reconciliation, capture with latency grace.
-4. Abilities: Dash, Pulse with heading and trail.
+4. Abilities: Dash, Surge per ghost half.
 5. Power Cherry: contested spawn, ghost boost, power mode, eating ghosts, centre respawn and stun.
 6. Match flow: lobby, countdown, role swap, results, tiebreak, rematch, reconnection and pause rule.
 7. Crossroads and Deadlock maps, balance passes on real devices, sound, polish.
