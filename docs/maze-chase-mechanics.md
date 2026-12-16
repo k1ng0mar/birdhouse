@@ -44,7 +44,7 @@ Match those screens. Maya and Leo in the designs are demo data. Real names and c
 
 Swipe controls, no joysticks. Umar ruled joysticks out on 2026-12-16.
 
-- Chaser player: the screen splits down the middle with a dashed divider. A swipe that starts on the left half steers ghost one. A swipe that starts on the right half steers ghost two. Both thumbs work at the same time, each swipe is tracked by pointer id so the halves never steal each other's input. Zone hints with ghost icons sit in both bottom corners and fade after the first seconds of round one.
+- Chaser player: a swipe that starts on the left half steers ghost one. A swipe that starts on the right half steers ghost two. Both thumbs work at the same time, each swipe is tracked by pointer id so the halves never steal each other's input. No zone hint icons or divider on the game screen, Umar ruled those out on 2026-12-16. Teach the halves in How to play and the pre-round countdown, then keep the maze clean. A small double tap ability hint is the only control hint allowed in game.
 - Runner player: a swipe anywhere steers the runner.
 - A swipe sets a wanted direction, up, down, left or right. The character turns at the next valid grid intersection where that direction is open. Until then it keeps moving in its current direction. This is the Pac-Man cornering feel, queue the turn early and it happens at the corner.
 - Double tap triggers the special ability. Runner double tap is Dash. Chaser double tap on either half is Pulse. Double tap must not fight swipe detection: a swipe is a drag past a small threshold, a double tap is two short taps inside 300ms with little movement. Tune on a real device, this is feel work.
@@ -104,8 +104,8 @@ Starting values, all adjustable during testing:
 
 The cherry is contested. Either side can eat it, and what happens depends on who gets there first. Umar's ruling, 2026-12-16.
 
-- A cherry spawns at a fixed map point at 30 seconds into the round and again at 75 seconds. One cherry on the map at a time. If the first cherry is still uneaten at 75 seconds, it stays and no second one spawns. The spawn point is marked on the map definition per map, reachable by both sides, roughly fair distance from runner and ghost spawns.
-- Both players see the cherry the moment it spawns, with a short banner, "Cherry is contested". The design labels it that way on the chaser screen.
+- A cherry spawns at a fixed map point at 30 seconds into the round and again at 75 seconds. One cherry on the map at a time. If the first cherry is still uneaten at 75 seconds, it stays and no second one spawns. The spawn point is marked on the map definition per map, reachable by both sides, roughly fair distance from runner and ghost spawns. Draw it at orb scale, slightly larger than an orb only, Umar ruled the first design cherry too big.
+- Both players see the cherry the moment it spawns, with a short banner, "Cherry is contested". No label sits on the maze itself.
 - Whoever enters the cherry cell first eats it. The server decides ties by authoritative position and tick order. The loser sees the cherry vanish and a banner naming what happened.
 - If a ghost eats it: that ghost alone gets a speed boost, plus 35 percent for 5 seconds, with a red trail or glow so the runner can read which ghost is fast. The other ghost is unchanged. Capture rules stay normal.
 - If the runner eats it: power mode for 6 seconds. Both ghosts turn cobalt with scared faces and slow to 75 percent speed. Capture is disabled. The runner can eat a ghost by contact.
