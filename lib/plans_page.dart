@@ -1,69 +1,53 @@
+import 'dart:typed_data';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
-import 'demo_data.dart';
+import 'api_client.dart';
+import 'session.dart';
 import 'theme.dart';
 
-/// Plans, approved design shots/plans-v4 (05-plans, 09-date-ideas,
-/// 10-memories): next date, countdown, bucket list, memories row, with
-/// Date ideas and Memories as pushed pages in this file. Colour means a
-/// person: cobalt is you, tangerine is your partner, citron is the streak
-/// (the countdown sparkle is the one design exception).
+/// Plans, approved design shots/plans-v4: next date, countdown, bucket list,
+/// memories, and hand-written long-distance date ideas. Everything except
+/// the ideas comes from the server: /v1/plans, /v1/bucket and /v1/memories.
+/// Colour means a person: cobalt is you, tangerine is your partner.
 
-// Local demo values: not in demo_data.dart yet, move there when it grows
-// structured plan/memory data. Demo.nextPlanWhen carries the same facts
-// as one string for Home.
-const _nextDateWhen = 'Sat 20 Dec · 19:00';
-const _countdown = 'in 3 days';
-const _selfCity = 'Lagos';
-
-enum _By { self, partner, both }
-
-enum _Art { sunset, house, cook, milestone }
-
-final _bucket = [
-  (title: "Cook each other's favourite meal", trailing: 'Sat', by: _By.both),
-  (
-    title: '${Demo.partnerCity}, in person, no screens',
-    trailing: 'Mar',
-    by: _By.partner,
-  ),
-  (
-    title: 'Finish the 1,000-piece puzzle over calls',
-    trailing: '412 / 1,000',
-    by: _By.self,
-  ),
-  // Revealed by See all.
-  (title: 'Watch the same sunrise on call', trailing: 'Sun', by: _By.partner),
-  (title: 'Send each other a song a week', trailing: 'Weekly', by: _By.self),
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
-final _memories = [
-  (
-    kind: _Art.cook,
-    title: 'First jollof cook-off',
-    meta: '16 November · ${Demo.selfName} won, ${Demo.partnerName} disputes it',
-    tag: '6 photos',
-    tagBy: _By.self,
-    pill: '16 Nov',
-  ),
-  (
-    kind: _Art.house,
-    title: 'The house doodle',
-    meta: '2 November · drawn together, saved here',
-    tag: 'Drawing',
-    tagBy: _By.partner,
-    pill: '2 Nov',
-  ),
-  (
-    kind: _Art.milestone,
-    title: 'Day 100',
-    meta: '22 August · voice notes all day',
-    tag: 'Milestone',
-    tagBy: _By.both,
-    pill: '22 Aug',
-  ),
-];
+String _fmtWhen(DateTime d) {
+  final hh = d.hour.toString().padLeft(2, '0');
+  final mm = d.minute.toString().padLeft(2, '0');
+  return '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]} · $hh:$mm';
+}
+
+String _fmtDate(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+String _countdown(DateTime d) {
+  final today = DateTime.now();
+  final days = DateTime(
+    d.year,
+    d.month,
+    d.day,
+  ).difference(DateTime(today.year, today.month, today.day)).inDays;
+  if (days >= 1) return days == 1 ? 'tomorrow' : 'in $days days';
+  if (days == 0) return 'today';
+  return 'passed';
+}
 
 class PlansPage extends StatefulWidget {
   const PlansPage({super.key});
@@ -73,396 +57,480 @@ class PlansPage extends StatefulWidget {
 }
 
 class _PlansPageState extends State<PlansPage> {
-  int _chip = 0;
-  bool _bucketExpanded = false;
-  final _done = <int>{};
+  List<Plan>? _plans;
+  List<BucketItem>? _bucket;
+  List<MemoryItem>? _memories;
+  String? _error;
+  bool _busy = false;
 
-  void _push(Widget page) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  @override
+  void initState() {
+    super.initState();
+    Session.revision.addListener(_reload);
+    if (api.configured) _load();
+  }
+
+  @override
+  void dispose() {
+    Session.revision.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    if (mounted) setState(() {});
+    if (api.configured) _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final plans = await api.plans();
+      if (mounted) {
+        setState(() {
+          _plans = plans;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error =
+            e is ApiException ? e.message : 'Could not load plans.');
+      }
+    }
+    try {
+      final bucket = await api.bucket();
+      if (mounted) setState(() => _bucket = bucket);
+    } catch (_) {
+      // Leave the section empty rather than faking entries.
+    }
+    try {
+      final memories = await api.memories();
+      if (mounted) setState(() => _memories = memories);
+    } catch (_) {
+      // Same.
+    }
+  }
+
+  Future<bool> _guard(Future<void> Function() action) async {
+    if (_busy) return false;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+      await _load();
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _error = e is ApiException ? e.message : 'Something went wrong.',
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _addPlan() async {
+    final draft = await showDialog<Object>(
+      context: context,
+      builder: (_) => const _PlanDialog(),
+    );
+    if (draft is! _PlanDraft || !mounted) return;
+    await _guard(() async {
+      await api.createPlan(
+        title: draft.title,
+        notes: draft.notes,
+        location: draft.location,
+        startsAt: draft.startsAt,
+      );
+      await Session.publishWidgets();
+    });
+  }
+
+  Future<void> _editPlan(Plan plan) async {
+    final result = await showDialog<Object>(
+      context: context,
+      builder: (_) => _PlanDialog(plan: plan),
+    );
+    if (result == null || !mounted) return;
+    if (result == 'delete') {
+      await _guard(() async {
+        await api.deletePlan(plan.id);
+        await Session.publishWidgets();
+      });
+      return;
+    }
+    if (result is! _PlanDraft) return;
+    await _guard(() async {
+      await api.replacePlan(
+        plan.id,
+        title: result.title,
+        notes: result.notes,
+        location: result.location,
+        startsAt: result.startsAt,
+        status: result.status,
+      );
+      await Session.publishWidgets();
+    });
+  }
+
+  Future<void> _addBucketItem() async {
+    final draft = await showDialog<_BucketDraft>(
+      context: context,
+      builder: (_) => const _BucketDialog(),
+    );
+    if (draft == null || !mounted) return;
+    await _guard(() async {
+      await api.createBucketItem(
+        title: draft.title,
+        targetDate: draft.targetDate,
+      );
+    });
+  }
+
+  Future<void> _toggleBucket(BucketItem item) async {
+    await _guard(() async {
+      await api.replaceBucketItem(
+        item.id,
+        title: item.title,
+        notes: item.notes,
+        targetDate: item.targetDate,
+        done: !item.done,
+      );
+    });
+  }
+
+  Future<void> _deleteBucket(BucketItem item) async {
+    await _guard(() => api.deleteBucketItem(item.id));
+  }
+
+  Future<void> _addMemory() async {
+    final draft = await showDialog<_MemoryDraft>(
+      context: context,
+      builder: (_) => const _MemoryDialog(),
+    );
+    if (draft == null || !mounted) return;
+    await _guard(() async {
+      final mediaIds = <String>[];
+      final photo = draft.photo;
+      if (photo != null) {
+        final media = await api.uploadMedia(photo.bytes, photo.type);
+        mediaIds.add(media.id);
+      }
+      await api.createMemory(
+        title: draft.title,
+        body: draft.body,
+        happenedOn: isoDate(draft.date),
+        mediaIds: mediaIds,
+      );
+      await Session.publishWidgets();
+    });
+  }
+
+  Future<void> _deleteMemory(MemoryItem memory) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete this memory?'),
+        content: const Text('The entry goes for both of you.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _guard(() async {
+      await api.deleteMemory(memory.id);
+      await Session.publishWidgets();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    final bucket = _bucketExpanded ? _bucket : _bucket.take(3).toList();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-      children: [
-        Row(
-          children: [
-            Text(
-              'Plans',
-              style: Nest.display(
-                40,
-                44,
-                FontWeight.w800,
-                color: colors.foreground,
-              ),
-            ),
-            const Spacer(),
-            // shortcut: add-plan flow lands with sync; button is a stub.
-            GestureDetector(
-              onTap: () {},
-              child: Semantics(
-                button: true,
-                label: 'Add a plan',
-                child: Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: colors.border, width: 1.5),
-                  ),
-                  child: Icon(Icons.add, size: 24, color: colors.foreground),
+    final configured = api.configured;
+    final plans = _plans ?? const <Plan>[];
+    final upcoming = plans.where((p) => p.status == 'planned').toList()
+      ..sort(
+        (a, b) => (a.startsAt ?? DateTime(0)).compareTo(b.startsAt ?? DateTime(0)),
+      );
+    final past = plans.where((p) => p.status != 'planned').toList()
+      ..sort(
+        (a, b) =>
+            (b.startsAt ?? DateTime(0)).compareTo(a.startsAt ?? DateTime(0)),
+      );
+    final next = upcoming.isEmpty ? null : upcoming.first;
+    final bucket = _bucket ?? const <BucketItem>[];
+    final memories = _memories ?? const <MemoryItem>[];
+
+    return RefreshIndicator(
+      onRefresh: Session.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+        children: [
+          Row(
+            children: [
+              Text(
+                'Plans',
+                style: Nest.display(
+                  40,
+                  44,
+                  FontWeight.w800,
+                  color: colors.foreground,
                 ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        _NextDateCard(colors: colors),
-        const SizedBox(height: 14),
-        _CountdownStrip(colors: colors),
-        const SizedBox(height: 18),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _Chip(
-                label: 'Date ideas',
-                selected: _chip == 0,
-                onTap: () {
-                  setState(() => _chip = 0);
-                  _push(const _DateIdeasPage());
-                },
-              ),
-              const SizedBox(width: 10),
-              // shortcut: no calendar page yet; chip only selects.
-              _Chip(
-                label: 'Calendar',
-                selected: _chip == 1,
-                onTap: () => setState(() => _chip = 1),
-              ),
-              const SizedBox(width: 10),
-              _Chip(
-                label: 'Long distance',
-                selected: _chip == 2,
-                onTap: () {
-                  setState(() => _chip = 2);
-                  _push(const _DateIdeasPage());
-                },
+              const Spacer(),
+              GestureDetector(
+                onTap: configured && !_busy ? _addPlan : null,
+                child: Semantics(
+                  button: true,
+                  label: 'Add a plan',
+                  child: Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: colors.border, width: 1.5),
+                    ),
+                    child: Icon(
+                      Icons.add,
+                      size: 24,
+                      color: configured
+                          ? colors.foreground
+                          : colors.mutedForeground,
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 30),
-        _SectionHeader(
-          title: 'Bucket list',
-          colors: colors,
-          onSeeAll: () => setState(() => _bucketExpanded = !_bucketExpanded),
-          seeAllLabel: _bucketExpanded ? 'Show less' : 'See all',
-        ),
-        for (var i = 0; i < bucket.length; i++) ...[
-          if (i > 0) Divider(height: 1, color: colors.border),
-          _BucketRow(
-            item: bucket[i],
-            done: _done.contains(i),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                _error!,
+                style: Nest.ui(
+                  15,
+                  20,
+                  FontWeight.w500,
+                  color: colors.destructive,
+                ),
+              ),
+            ),
+          const SizedBox(height: 20),
+          if (!configured)
+            Text(
+              'Demo mode: plans, the bucket list and memories need a server '
+              'address built in with --dart-define=BIRDHOUSE_SERVER.',
+              style: Nest.ui(
+                14,
+                20,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            )
+          else ...[
+            _NextPlanCard(
+              plan: next,
+              colors: colors,
+              onTap: next == null ? _addPlan : () => _editPlan(next),
+            ),
+            const SizedBox(height: 14),
+            if (plans.isEmpty && _plans != null)
+              Text(
+                'No plans yet. Tap + to add a date, call or trip.',
+                style: Nest.ui(
+                  15,
+                  21,
+                  FontWeight.w500,
+                  color: colors.mutedForeground,
+                ),
+              ),
+            for (final plan in [...upcoming.skip(1), ...past]) ...[
+              _PlanRow(
+                plan: plan,
+                colors: colors,
+                onTap: () => _editPlan(plan),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+          const SizedBox(height: 22),
+          _SectionHeader(
+            title: 'Bucket list',
             colors: colors,
-            onToggle: () => setState(
-              () => _done.contains(i) ? _done.remove(i) : _done.add(i),
+            actionLabel: configured ? 'Add' : null,
+            onAction: configured && !_busy ? _addBucketItem : null,
+          ),
+          const SizedBox(height: 6),
+          if (!configured)
+            Text(
+              'Not available in demo mode.',
+              style: Nest.ui(
+                15,
+                21,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            )
+          else if (bucket.isEmpty && _bucket != null)
+            Text(
+              'Nothing on the list yet. Add something to try together.',
+              style: Nest.ui(
+                15,
+                21,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            )
+          else
+            for (final item in bucket) ...[
+              _BucketRow(
+                item: item,
+                colors: colors,
+                onToggle: _busy ? null : () => _toggleBucket(item),
+                onDelete: _busy ? null : () => _deleteBucket(item),
+              ),
+              Divider(height: 1, color: colors.border),
+            ],
+          const SizedBox(height: 26),
+          _SectionHeader(
+            title: 'Memories',
+            colors: colors,
+            actionLabel: configured ? 'Add' : null,
+            onAction: configured && !_busy ? _addMemory : null,
+          ),
+          const SizedBox(height: 12),
+          if (!configured)
+            Text(
+              'Not available in demo mode.',
+              style: Nest.ui(
+                15,
+                21,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            )
+          else if (memories.isEmpty && _memories != null)
+            Text(
+              'No memories yet. Add a moment you want to keep.',
+              style: Nest.ui(
+                15,
+                21,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            )
+          else
+            for (final memory in memories) ...[
+              _MemoryRow(
+                memory: memory,
+                colors: colors,
+                onDelete: _busy ? null : () => _deleteMemory(memory),
+              ),
+              const SizedBox(height: 14),
+            ],
+          const SizedBox(height: 26),
+          _SectionHeader(title: 'Date ideas', colors: colors),
+          const SizedBox(height: 10),
+          Text(
+            'Hand-written ideas for two people in different places. Nothing '
+            'here is shared or swiped.',
+            style: Nest.ui(
+              14,
+              20,
+              FontWeight.w500,
+              color: colors.mutedForeground,
             ),
           ),
-        ],
-        const SizedBox(height: 26),
-        _SectionHeader(
-          title: 'Memories',
-          colors: colors,
-          onSeeAll: () => _push(const _MemoriesPage()),
-        ),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: _MemoryThumb(
-                kind: _Art.sunset,
-                pill: '30 Nov',
-                onTap: () => _push(const _MemoriesPage()),
+          const SizedBox(height: 10),
+          for (final idea in _ideas) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: colors.muted,
+                borderRadius: BorderRadius.circular(20),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _MemoryThumb(
-                kind: _Art.house,
-                pill: '2 Nov',
-                pillLight: true,
-                onTap: () => _push(const _MemoriesPage()),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _MemoryThumb(
-                kind: _Art.milestone,
-                pill: '22 Aug',
-                onTap: () => _push(const _MemoriesPage()),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    idea.$1.toUpperCase(),
+                    style: Nest.ui(
+                      12,
+                      16,
+                      FontWeight.w700,
+                      color: colors.mutedForeground,
+                    ).copyWith(letterSpacing: 1.1),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    idea.$2,
+                    style: Nest.ui(
+                      16,
+                      22,
+                      FontWeight.w600,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
-        ),
-      ],
-    );
-  }
-}
-
-class _NextDateCard extends StatelessWidget {
-  final FColors colors;
-  const _NextDateCard({required this.colors});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colors.background,
-        border: Border.all(color: colors.border),
-        borderRadius: BorderRadius.circular(32),
-      ),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: const CustomPaint(
-              size: Size(124, 124),
-              painter: _SkylinePainter(),
-            ),
-          ),
-          const SizedBox(width: 18),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _Dot(color: Nest.partnerA(context)),
-                    const SizedBox(width: 5),
-                    _Dot(color: Nest.partnerB(context)),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Our next date',
-                      style: Nest.ui(
-                        14,
-                        18,
-                        FontWeight.w600,
-                        color: colors.mutedForeground,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  Demo.nextPlanTitle,
-                  style: Nest.display(
-                    25,
-                    30,
-                    FontWeight.w800,
-                    color: colors.foreground,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.calendar_today_outlined,
-                      size: 16,
-                      color: colors.mutedForeground,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      _nextDateWhen,
-                      style: Nest.ui(
-                        14,
-                        18,
-                        FontWeight.w600,
-                        color: colors.mutedForeground,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          Icon(Icons.chevron_right, color: colors.mutedForeground),
         ],
       ),
     );
   }
 }
 
-/// Night skyline standing in for date artwork: navy sky, citron moon,
-/// lit windows, tangerine wave along the bottom.
-class _SkylinePainter extends CustomPainter {
-  const _SkylinePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final sky = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Nest.cobaltDeep, Nest.n900],
-      ).createShader(Offset.zero & size);
-    canvas.drawRect(Offset.zero & size, sky);
-    canvas.drawCircle(
-      Offset(size.width * 0.78, size.height * 0.2),
-      size.width * 0.11,
-      Paint()..color = Nest.citron,
-    );
-    final building = Paint()..color = Nest.n950;
-    // (left, width, top) as fractions of the tile.
-    const blocks = [
-      (0.06, 0.16, 0.52),
-      (0.24, 0.15, 0.38),
-      (0.41, 0.16, 0.58),
-      (0.59, 0.2, 0.26),
-      (0.81, 0.15, 0.46),
-    ];
-    final window = Paint()..color = Nest.citron.withValues(alpha: 0.85);
-    for (final (left, width, top) in blocks) {
-      canvas.drawRect(
-        Rect.fromLTRB(
-          size.width * left,
-          size.height * top,
-          size.width * (left + width),
-          size.height,
-        ),
-        building,
-      );
-      for (var i = 0; i < 3; i++) {
-        final y = size.height * (top + 0.12 + i * 0.16);
-        if (y > size.height * 0.88) break;
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(size.width * (left + width / 2) - 4, y, 8, 3.5),
-            const Radius.circular(2),
-          ),
-          window,
-        );
-      }
-    }
-    // Spire on the tallest block.
-    final spire = Path()
-      ..moveTo(size.width * 0.65, size.height * 0.26)
-      ..lineTo(size.width * 0.69, size.height * 0.1)
-      ..lineTo(size.width * 0.73, size.height * 0.26)
-      ..close();
-    canvas.drawPath(spire, building);
-    final wave = Path()
-      ..moveTo(0, size.height * 0.93)
-      ..quadraticBezierTo(
-        size.width * 0.25,
-        size.height * 0.86,
-        size.width * 0.5,
-        size.height * 0.93,
-      )
-      ..quadraticBezierTo(
-        size.width * 0.75,
-        size.height,
-        size.width,
-        size.height * 0.93,
-      );
-    canvas.drawPath(
-      wave,
-      Paint()
-        ..color = Nest.tangerineBase
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_SkylinePainter old) => false;
-}
-
-class _CountdownStrip extends StatelessWidget {
-  final FColors colors;
-  const _CountdownStrip({required this.colors});
-
-  @override
-  Widget build(BuildContext context) {
-    final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-      decoration: BoxDecoration(
-        color: colors.muted,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.auto_awesome,
-            size: 20,
-            color: dark ? Nest.citronDark : Nest.citronDeep,
-          ),
-          const SizedBox(width: 12),
-          Text(
-            'Countdown',
-            style: Nest.ui(17, 22, FontWeight.w700, color: colors.foreground),
-          ),
-          const Spacer(),
-          Text(
-            _countdown,
-            style: Nest.ui(17, 22, FontWeight.w700, color: colors.foreground),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Chip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  const _Chip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.theme.colors;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-        decoration: BoxDecoration(
-          color: selected ? colors.foreground : colors.muted,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: Nest.ui(
-            15,
-            19,
-            FontWeight.w600,
-            color: selected ? colors.background : colors.mutedForeground,
-          ),
-        ),
-      ),
-    );
-  }
-}
+/// Hand-written long-distance ideas (spec §9 allows a list rather than an
+/// AI service for the first version).
+const _ideas = <(String, String)>[
+  (
+    'From anywhere · 2 hours',
+    'Cook the same recipe, cameras on, the loser washes up on call.',
+  ),
+  (
+    'From anywhere · one evening',
+    'Same film, press play on three. Stay on call, no pausing without asking.',
+  ),
+  (
+    'From anywhere · 1 hour',
+    'One of you walks, the other picks every turn. End where the road decides.',
+  ),
+  (
+    'From anywhere · 20 minutes',
+    'Show each other one street, one market or one view on video, narrated '
+        'like a tour only you get.',
+  ),
+  (
+    'From anywhere · a week',
+    'Send each other a song a week and listen together on call once.',
+  ),
+];
 
 class _SectionHeader extends StatelessWidget {
   final String title;
   final FColors colors;
-  final VoidCallback onSeeAll;
-  final String seeAllLabel;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
   const _SectionHeader({
     required this.title,
     required this.colors,
-    required this.onSeeAll,
-    this.seeAllLabel = 'See all',
+    this.actionLabel,
+    this.onAction,
   });
 
   @override
@@ -479,96 +547,207 @@ class _SectionHeader extends StatelessWidget {
           ),
         ),
         const Spacer(),
-        GestureDetector(
-          onTap: onSeeAll,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-              '$seeAllLabel →',
-              style: Nest.ui(
-                14,
-                18,
-                FontWeight.w600,
-                color: colors.mutedForeground,
+        if (actionLabel != null)
+          GestureDetector(
+            onTap: onAction,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(
+                '$actionLabel →',
+                style: Nest.ui(
+                  14,
+                  18,
+                  FontWeight.w600,
+                  color: onAction == null
+                      ? colors.mutedForeground.withValues(alpha: 0.45)
+                      : colors.mutedForeground,
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
 }
 
-class _Dot extends StatelessWidget {
-  final Color color;
-  const _Dot({required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 14,
-      height: 14,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
-  }
-}
-
-/// Who added it, in their colour: the signature attribution.
-class _Attribution extends StatelessWidget {
-  final _By by;
+class _NextPlanCard extends StatelessWidget {
+  final Plan? plan;
   final FColors colors;
-  const _Attribution({required this.by, required this.colors});
+  final VoidCallback? onTap;
+
+  const _NextPlanCard({required this.plan, required this.colors, this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final (dots, label) = switch (by) {
-      _By.self => ([Nest.partnerA(context)], Demo.selfName),
-      _By.partner => ([Nest.partnerB(context)], Demo.partnerName),
-      _By.both => (
-        [Nest.partnerA(context), Nest.partnerB(context)],
-        '${Demo.selfName} + ${Demo.partnerName}',
-      ),
-    };
-    return Row(
-      children: [
-        for (final dot in dots) ...[
-          Container(
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 4),
-        ],
-        Text(
-          label,
-          style: Nest.ui(
-            12,
-            16,
-            FontWeight.w600,
-            color: colors.mutedForeground,
-          ),
+    final p = plan;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: colors.background,
+          border: Border.all(color: colors.border),
+          borderRadius: BorderRadius.circular(28),
         ),
-      ],
+        child: Row(
+          children: [
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: colors.foreground,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Icon(
+                Icons.calendar_today_outlined,
+                size: 22,
+                color: colors.background,
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'OUR NEXT DATE',
+                    style: Nest.ui(
+                      12,
+                      16,
+                      FontWeight.w700,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    p?.title ?? 'No plan yet',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Nest.display(
+                      22,
+                      27,
+                      FontWeight.w800,
+                      color: colors.foreground,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    p == null
+                        ? 'Tap to add one'
+                        : '${_fmtWhen(p.startsAt!)} · ${_countdown(p.startsAt!)}',
+                    style: Nest.ui(
+                      14,
+                      19,
+                      FontWeight.w600,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: colors.mutedForeground),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlanRow extends StatelessWidget {
+  final Plan plan;
+  final FColors colors;
+  final VoidCallback onTap;
+
+  const _PlanRow({
+    required this.plan,
+    required this.colors,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final done = plan.status == 'done';
+    final cancelled = plan.status == 'cancelled';
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: colors.muted,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    plan.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Nest.ui(
+                      16,
+                      22,
+                      FontWeight.w600,
+                      color: cancelled
+                          ? colors.mutedForeground
+                          : colors.foreground,
+                    ).copyWith(
+                      decoration: cancelled || done
+                          ? TextDecoration.lineThrough
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (plan.startsAt != null) _fmtWhen(plan.startsAt!),
+                      if (plan.location != null && plan.location!.isNotEmpty)
+                        plan.location!,
+                      if (done)
+                        'done'
+                      else if (cancelled)
+                        'cancelled',
+                    ].join(' · '),
+                    style: Nest.ui(
+                      13,
+                      18,
+                      FontWeight.w500,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: colors.mutedForeground),
+          ],
+        ),
+      ),
     );
   }
 }
 
 class _BucketRow extends StatelessWidget {
-  final ({String title, String trailing, _By by}) item;
-  final bool done;
+  final BucketItem item;
   final FColors colors;
-  final VoidCallback onToggle;
+  final VoidCallback? onToggle;
+  final VoidCallback? onDelete;
+
   const _BucketRow({
     required this.item,
-    required this.done,
     required this.colors,
-    required this.onToggle,
+    this.onToggle,
+    this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -579,13 +758,13 @@ class _BucketRow extends StatelessWidget {
               height: 30,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: done ? colors.foreground : null,
+                color: item.done ? colors.foreground : null,
                 border: Border.all(
-                  color: done ? colors.foreground : colors.border,
+                  color: item.done ? colors.foreground : colors.border,
                   width: 2,
                 ),
               ),
-              child: done
+              child: item.done
                   ? Icon(Icons.check, size: 18, color: colors.background)
                   : null,
             ),
@@ -602,689 +781,83 @@ class _BucketRow extends StatelessWidget {
                         16,
                         21,
                         FontWeight.w500,
-                        color: done
+                        color: item.done
                             ? colors.mutedForeground
                             : colors.foreground,
                       ).copyWith(
-                        decoration: done ? TextDecoration.lineThrough : null,
+                        decoration: item.done
+                            ? TextDecoration.lineThrough
+                            : null,
                       ),
                 ),
-                const SizedBox(height: 5),
-                _Attribution(by: item.by, colors: colors),
+                if (item.targetDate != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    item.targetDate!,
+                    style: Nest.ui(
+                      13,
+                      17,
+                      FontWeight.w500,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          Text(
-            item.trailing,
-            textAlign: TextAlign.right,
-            style: Nest.ui(
-              14,
-              19,
-              FontWeight.w500,
-              color: colors.mutedForeground,
+          if (onDelete != null)
+            GestureDetector(
+              onTap: onDelete,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(
+                  Icons.delete_outline,
+                  size: 20,
+                  color: colors.mutedForeground,
+                ),
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-/// Illustrated thumbnail standing in for a memory photo.
-class _MemoryThumb extends StatelessWidget {
-  final _Art kind;
-  final String? pill;
-  final bool pillLight;
-  final double height;
-  final VoidCallback? onTap;
-  const _MemoryThumb({
-    required this.kind,
-    this.pill,
-    this.pillLight = false,
-    this.height = 116,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: SizedBox(
-          height: height,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              CustomPaint(painter: _ArtPainter(kind)),
-              if (kind == _Art.milestone)
-                Positioned(
-                  left: 14,
-                  top: 12,
-                  child: Text(
-                    '100',
-                    style: Nest.display(
-                      34,
-                      38,
-                      FontWeight.w800,
-                      color: Nest.n900,
-                    ),
-                  ),
-                ),
-              if (pill != null)
-                Positioned(
-                  left: 10,
-                  bottom: 10,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: pillLight ? Nest.n0 : Nest.n900,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      pill!,
-                      style: Nest.ui(
-                        12,
-                        15,
-                        FontWeight.w700,
-                        color: pillLight ? Nest.n900 : Nest.n0,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ArtPainter extends CustomPainter {
-  final _Art kind;
-  const _ArtPainter(this.kind);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    switch (kind) {
-      case _Art.sunset:
-        canvas.drawRect(
-          Offset.zero & size,
-          Paint()..color = Nest.tangerineBase,
-        );
-        canvas.drawCircle(
-          Offset(w * 0.72, h * 0.34),
-          h * 0.24,
-          Paint()..color = Nest.citron,
-        );
-        _wave(canvas, size, h * 0.66, Nest.n900, 4);
-      case _Art.house:
-        canvas.drawRect(Offset.zero & size, Paint()..color = Nest.n900);
-        canvas.drawCircle(
-          Offset(w * 0.76, h * 0.28),
-          h * 0.17,
-          Paint()
-            ..color = Nest.cobalt
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 5,
-        );
-        final roof = Path()
-          ..moveTo(w * 0.18, h * 0.88)
-          ..lineTo(w * 0.5, h * 0.42)
-          ..lineTo(w * 0.82, h * 0.88)
-          ..moveTo(w * 0.34, h * 0.88)
-          ..lineTo(w * 0.34, h * 0.66)
-          ..moveTo(w * 0.66, h * 0.88)
-          ..lineTo(w * 0.66, h * 0.66);
-        canvas.drawPath(
-          roof,
-          Paint()
-            ..color = Nest.tangerineBase
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 5
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
-        );
-      case _Art.cook:
-        canvas.drawRect(Offset.zero & size, Paint()..color = Nest.cobalt);
-        canvas.drawCircle(
-          Offset(w * 0.5, h * 0.42),
-          h * 0.24,
-          Paint()
-            ..color = Nest.n0
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 6,
-        );
-        _wave(canvas, size, h * 0.82, Nest.n0, 5);
-      case _Art.milestone:
-        canvas.drawRect(Offset.zero & size, Paint()..color = Nest.citron);
-    }
-  }
-
-  void _wave(Canvas canvas, Size size, double y, Color color, double width) {
-    final path = Path()
-      ..moveTo(size.width * 0.06, y)
-      ..quadraticBezierTo(
-        size.width * 0.3,
-        y - size.height * 0.12,
-        size.width * 0.52,
-        y,
-      )
-      ..quadraticBezierTo(
-        size.width * 0.74,
-        y + size.height * 0.12,
-        size.width * 0.94,
-        y,
-      );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ArtPainter old) => kind != old.kind;
-}
-
-class _BackToPlans extends StatelessWidget {
-  final FColors colors;
-  const _BackToPlans({required this.colors});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => Navigator.of(context).pop(),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.chevron_left, size: 20, color: colors.mutedForeground),
-            Text(
-              'Plans',
-              style: Nest.ui(
-                15,
-                19,
-                FontWeight.w600,
-                color: colors.mutedForeground,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// Date ideas ---------------------------------------------------------------
-
-final _ideas = [
-  (
-    filter: 0,
-    eyebrow: 'FROM ANYWHERE · 2 HOURS',
-    title: 'Cook the same recipe, cameras on, loser washes up on call',
-    body:
-        'Pick a dish neither of you has made. Same ingredients list, same '
-        'start time. ${Demo.partnerName} already liked this one.',
-    partnerLiked: true,
-  ),
-  (
-    filter: 0,
-    eyebrow: 'FROM ANYWHERE · ONE EVENING',
-    title: 'Same film, press play on three',
-    body:
-        'Pick something neither of you has seen. Stay on call, snacks '
-        'ready, no pausing without asking.',
-    partnerLiked: false,
-  ),
-  (
-    filter: 1,
-    eyebrow: 'NEAR ${Demo.selfName.toUpperCase()} · 1 HOUR',
-    title: "Walk ${Demo.selfName}'s neighbourhood on call",
-    body:
-        '${Demo.selfName} walks, ${Demo.partnerName} picks every turn. '
-        'End wherever the road decides.',
-    partnerLiked: true,
-  ),
-  (
-    filter: 2,
-    eyebrow:
-        'NEAR ${Demo.partnerName.toUpperCase()} · ${Demo.partnerCity.toUpperCase()}',
-    title: "${Demo.partnerName} shows you ${Demo.partnerCity} live",
-    body:
-        'One street, one market, one favourite corner, narrated like a '
-        'tour only you get.',
-    partnerLiked: false,
-  ),
-];
-
-class _DateIdeasPage extends StatefulWidget {
-  const _DateIdeasPage();
-
-  @override
-  State<_DateIdeasPage> createState() => _DateIdeasPageState();
-}
-
-class _DateIdeasPageState extends State<_DateIdeasPage> {
-  int _filter = 0;
-  int _index = 0;
-
-  List<
-    ({int filter, String eyebrow, String title, String body, bool partnerLiked})
-  >
-  get _shown => _ideas.where((idea) => idea.filter == _filter).toList();
-
-  void _advance({required bool liked}) {
-    final idea = _shown[_index];
-    if (liked && idea.partnerLiked) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Match. You can plan it together.')),
-      );
-    }
-    setState(() => _index = (_index + 1) % _shown.length);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.theme.colors;
-    final shown = _shown;
-    final idea = shown[_index];
-    final onCard = colors.background;
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _BackToPlans(colors: colors),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              'Date ideas',
-              style: Nest.display(
-                38,
-                42,
-                FontWeight.w800,
-                color: colors.foreground,
-              ),
-            ),
-            const SizedBox(height: 18),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final (i, label) in [
-                    'Long distance',
-                    'Near ${Demo.selfName}',
-                    'Near ${Demo.partnerName}',
-                  ].indexed) ...[
-                    if (i > 0) const SizedBox(width: 10),
-                    _Chip(
-                      label: label,
-                      selected: _filter == i,
-                      onTap: () => setState(() {
-                        _filter = i;
-                        _index = 0;
-                      }),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            GestureDetector(
-              onHorizontalDragEnd: (details) {
-                final velocity = details.primaryVelocity ?? 0;
-                if (velocity > 250) _advance(liked: true);
-                if (velocity < -250) _advance(liked: false);
-              },
-              child: Container(
-                padding: const EdgeInsets.all(26),
-                decoration: BoxDecoration(
-                  color: colors.foreground,
-                  borderRadius: BorderRadius.circular(32),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      idea.eyebrow,
-                      style: Nest.ui(
-                        12,
-                        16,
-                        FontWeight.w700,
-                        color: onCard.withValues(alpha: 0.6),
-                      ).copyWith(letterSpacing: 1.2),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      idea.title,
-                      style: Nest.display(
-                        34,
-                        40,
-                        FontWeight.w800,
-                        color: onCard,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      idea.body,
-                      style: Nest.ui(
-                        16,
-                        24,
-                        FontWeight.w500,
-                        color: onCard.withValues(alpha: 0.72),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    Row(
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: Nest.partnerB(context),
-                            shape: BoxShape.circle,
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            Demo.partnerName[0],
-                            style: Nest.ui(
-                              17,
-                              20,
-                              FontWeight.w700,
-                              color: Nest.n900,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            idea.partnerLiked
-                                ? '${Demo.partnerName} liked it'
-                                : '${Demo.partnerName} has not seen it yet',
-                            style: Nest.ui(
-                              16,
-                              20,
-                              FontWeight.w700,
-                              color: onCard,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '${_index + 1} of ${shown.length}',
-                          style: Nest.ui(
-                            14,
-                            18,
-                            FontWeight.w600,
-                            color: onCard.withValues(alpha: 0.6),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: _PillButton(
-                    label: '✕ Pass',
-                    background: colors.muted,
-                    foreground: colors.foreground,
-                    onTap: () => _advance(liked: false),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _PillButton(
-                    label: 'Like',
-                    background: colors.foreground,
-                    foreground: colors.background,
-                    onTap: () => _advance(liked: true),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Text(
-              'You both like it, it becomes a match you can plan.',
-              textAlign: TextAlign.center,
-              style: Nest.ui(
-                14,
-                20,
-                FontWeight.w500,
-                color: colors.mutedForeground,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PillButton extends StatelessWidget {
-  final String label;
-  final Color background;
-  final Color foreground;
-  final VoidCallback onTap;
-  const _PillButton({
-    required this.label,
-    required this.background,
-    required this.foreground,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 58,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: Nest.ui(16, 20, FontWeight.w700, color: foreground),
-        ),
-      ),
-    );
-  }
-}
-
-// Memories -----------------------------------------------------------------
-
-class _MemoriesPage extends StatelessWidget {
-  const _MemoriesPage();
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.theme.colors;
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _BackToPlans(colors: colors),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Memories',
-                        style: Nest.display(
-                          38,
-                          42,
-                          FontWeight.w800,
-                          color: colors.foreground,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${Demo.daysTogether} days, kept properly',
-                        style: Nest.ui(
-                          15,
-                          20,
-                          FontWeight.w500,
-                          color: colors.mutedForeground,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // shortcut: add-memory flow lands with sync; stub for now.
-                GestureDetector(
-                  onTap: () {},
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 13,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.foreground,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '+ Add',
-                      style: Nest.ui(
-                        15,
-                        19,
-                        FontWeight.w700,
-                        color: colors.background,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 22),
-            const _LatestMemory(),
-            const SizedBox(height: 24),
-            for (var i = 0; i < _memories.length; i++) ...[
-              if (i > 0) ...[
-                const SizedBox(height: 20),
-                Divider(height: 1, color: colors.border),
-                const SizedBox(height: 20),
-              ],
-              _MemoryRow(memory: _memories[i], colors: colors),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LatestMemory extends StatelessWidget {
-  const _LatestMemory();
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(32),
-      child: SizedBox(
-        height: 248,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            const CustomPaint(painter: _ArtPainter(_Art.sunset)),
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Spacer(),
-                  Text(
-                    'LATEST · 30 NOVEMBER',
-                    style: Nest.ui(
-                      12,
-                      16,
-                      FontWeight.w700,
-                      color: Nest.n900.withValues(alpha: 0.65),
-                    ).copyWith(letterSpacing: 1.2),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Same sunset, two cities',
-                    style: Nest.display(
-                      30,
-                      34,
-                      FontWeight.w800,
-                      color: Nest.n900,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '$_selfCity 18:24 · ${Demo.partnerCity} 17:41. '
-                    '${Demo.partnerName} counted down.',
-                    style: Nest.ui(
-                      15,
-                      20,
-                      FontWeight.w600,
-                      color: Nest.n900.withValues(alpha: 0.75),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _MemoryRow extends StatelessWidget {
-  final ({
-    _Art kind,
-    String title,
-    String meta,
-    String tag,
-    _By tagBy,
-    String pill,
-  })
-  memory;
+  final MemoryItem memory;
   final FColors colors;
-  const _MemoryRow({required this.memory, required this.colors});
+  final VoidCallback? onDelete;
+
+  const _MemoryRow({
+    required this.memory,
+    required this.colors,
+    this.onDelete,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final tagColor = switch (memory.tagBy) {
-      _By.self => Nest.partnerAText(context),
-      _By.partner => Nest.partnerBText(context),
-      _By.both => colors.foreground,
-    };
+    final url = memory.media.isEmpty ? null : memory.media.first.downloadUrl;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 92, child: _MemoryThumb(kind: memory.kind, height: 92)),
-        const SizedBox(width: 16),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: SizedBox(
+            width: 88,
+            height: 88,
+            child: url == null
+                ? Container(
+                    color: colors.muted,
+                    child: Icon(
+                      Icons.photo_outlined,
+                      color: colors.mutedForeground,
+                    ),
+                  )
+                : Image.network(url, fit: BoxFit.cover),
+          ),
+        ),
+        const SizedBox(width: 14),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1292,29 +865,435 @@ class _MemoryRow extends StatelessWidget {
               Text(
                 memory.title,
                 style: Nest.display(
-                  20,
-                  24,
+                  19,
+                  23,
                   FontWeight.w700,
                   color: colors.foreground,
                 ),
               ),
-              const SizedBox(height: 5),
+              const SizedBox(height: 4),
               Text(
-                memory.meta,
+                memory.happenedOn,
                 style: Nest.ui(
                   14,
-                  20,
+                  19,
                   FontWeight.w500,
                   color: colors.mutedForeground,
                 ),
               ),
-              const SizedBox(height: 7),
-              Text(
-                memory.tag,
-                style: Nest.ui(14, 18, FontWeight.w700, color: tagColor),
-              ),
+              if (memory.body != null && memory.body!.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  memory.body!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: Nest.ui(
+                    14,
+                    20,
+                    FontWeight.w500,
+                    color: colors.foreground,
+                  ),
+                ),
+              ],
             ],
           ),
+        ),
+        if (onDelete != null)
+          GestureDetector(
+            onTap: onDelete,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                Icons.delete_outline,
+                size: 20,
+                color: colors.mutedForeground,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+// --- dialogs ---------------------------------------------------------------
+
+class _PlanDraft {
+  final String title;
+  final String? notes;
+  final String? location;
+  final DateTime startsAt;
+  final String? status;
+
+  const _PlanDraft({
+    required this.title,
+    required this.notes,
+    required this.location,
+    required this.startsAt,
+    this.status,
+  });
+}
+
+class _PlanDialog extends StatefulWidget {
+  final Plan? plan;
+  const _PlanDialog({this.plan});
+
+  @override
+  State<_PlanDialog> createState() => _PlanDialogState();
+}
+
+class _PlanDialogState extends State<_PlanDialog> {
+  late final TextEditingController _title = TextEditingController(
+    text: widget.plan?.title ?? '',
+  );
+  late final TextEditingController _notes = TextEditingController(
+    text: widget.plan?.notes ?? '',
+  );
+  late final TextEditingController _location = TextEditingController(
+    text: widget.plan?.location ?? '',
+  );
+  late DateTime _when =
+      widget.plan?.startsAt ?? DateTime.now().add(const Duration(days: 1));
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _notes.dispose();
+    _location.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickWhen() async {
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _when,
+      firstDate: DateTime.now().subtract(const Duration(days: 365 * 5)),
+      lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_when),
+    );
+    if (time == null || !mounted) return;
+    setState(() {
+      _when = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    });
+  }
+
+  _PlanDraft _draftWith(String? status) => _PlanDraft(
+    title: _title.text.trim(),
+    notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+    location: _location.text.trim().isEmpty ? null : _location.text.trim(),
+    startsAt: _when,
+    status: status,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final editing = widget.plan != null;
+    final status = widget.plan?.status ?? 'planned';
+    return AlertDialog(
+      title: Text(editing ? 'Plan' : 'New plan'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _title,
+              autofocus: true,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                hintText: 'What is it? A call, a trip, a film',
+                counterText: '',
+              ),
+            ),
+            TextField(
+              controller: _location,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                hintText: 'Where (optional)',
+                counterText: '',
+              ),
+            ),
+            TextField(
+              controller: _notes,
+              maxLength: 2000,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                hintText: 'Notes (optional)',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: _pickWhen,
+              icon: const Icon(Icons.calendar_today_outlined, size: 18),
+              label: Text(_fmtWhen(_when)),
+            ),
+            if (editing && status == 'planned')
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: () =>
+                        Navigator.pop(context, _draftWith('done')),
+                    child: const Text('Mark done'),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        Navigator.pop(context, _draftWith('cancelled')),
+                    child: const Text('Cancel plan'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        if (editing)
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'delete'),
+            child: const Text('Delete'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_title.text.trim().isEmpty) return;
+            Navigator.pop(context, _draftWith(null));
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+class _BucketDraft {
+  final String title;
+  final String? targetDate;
+  const _BucketDraft(this.title, this.targetDate);
+}
+
+class _BucketDialog extends StatefulWidget {
+  const _BucketDialog();
+
+  @override
+  State<_BucketDialog> createState() => _BucketDialogState();
+}
+
+class _BucketDialogState extends State<_BucketDialog> {
+  final _title = TextEditingController();
+  DateTime? _date;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _date ?? now,
+      firstDate: now.subtract(const Duration(days: 365)),
+      lastDate: now.add(const Duration(days: 365 * 10)),
+    );
+    if (date != null && mounted) setState(() => _date = date);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Bucket list'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _title,
+            autofocus: true,
+            maxLength: 200,
+            decoration: const InputDecoration(
+              hintText: 'Something to try together',
+              counterText: '',
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _pickDate,
+            icon: const Icon(Icons.calendar_today_outlined, size: 18),
+            label: Text(_date == null ? 'Optional date' : _fmtDate(_date!)),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final title = _title.text.trim();
+            if (title.isEmpty) return;
+            Navigator.pop(
+              context,
+              _BucketDraft(title, _date == null ? null : isoDate(_date!)),
+            );
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PickedPhoto {
+  final Uint8List bytes;
+  final String type;
+  const _PickedPhoto(this.bytes, this.type);
+}
+
+class _MemoryDraft {
+  final String title;
+  final String? body;
+  final DateTime date;
+  final _PickedPhoto? photo;
+
+  const _MemoryDraft(this.title, this.body, this.date, this.photo);
+}
+
+class _MemoryDialog extends StatefulWidget {
+  const _MemoryDialog();
+
+  @override
+  State<_MemoryDialog> createState() => _MemoryDialogState();
+}
+
+class _MemoryDialogState extends State<_MemoryDialog> {
+  final _title = TextEditingController();
+  final _body = TextEditingController();
+  DateTime _date = DateTime.now();
+  _PickedPhoto? _photo;
+  String? _error;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _body.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPhoto() async {
+    try {
+      final file = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 2000,
+        imageQuality: 85,
+      );
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      final type = _typeOf(file.name);
+      if (mounted) setState(() => _photo = _PickedPhoto(bytes, type));
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not open the photo.');
+    }
+  }
+
+  String _typeOf(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.heic')) return 'image/heic';
+    if (lower.endsWith('.heif')) return 'image/heif';
+    return 'image/jpeg';
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: now.subtract(const Duration(days: 365 * 20)),
+      lastDate: now.add(const Duration(days: 1)),
+    );
+    if (date != null && mounted) setState(() => _date = date);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('New memory'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _title,
+              autofocus: true,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                hintText: 'What happened?',
+                counterText: '',
+              ),
+            ),
+            TextField(
+              controller: _body,
+              maxLength: 5000,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                hintText: 'Notes (optional)',
+                counterText: '',
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _pickDate,
+              icon: const Icon(Icons.calendar_today_outlined, size: 18),
+              label: Text(_fmtDate(_date)),
+            ),
+            TextButton.icon(
+              onPressed: _pickPhoto,
+              icon: const Icon(Icons.photo_outlined, size: 18),
+              label: Text(_photo == null ? 'Add a photo' : 'Photo picked'),
+            ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: Nest.ui(
+                  13,
+                  18,
+                  FontWeight.w500,
+                  color: const Color(0xFFD92D43),
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final title = _title.text.trim();
+            if (title.isEmpty) return;
+            Navigator.pop(
+              context,
+              _MemoryDraft(
+                title,
+                _body.text.trim().isEmpty ? null : _body.text.trim(),
+                _date,
+                _photo,
+              ),
+            );
+          },
+          child: const Text('Save'),
         ),
       ],
     );

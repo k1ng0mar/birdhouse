@@ -1,4 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The release manifest is the only one that ships: the debug and
+         profile manifests add INTERNET for the Flutter tool alone. Without
+         this line a release APK has no network at all. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Foreground location only, asked in context from the Profile toggle,
+         and only while Location sharing is on (audit M4). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <!-- Android 13+: asked when the Notifications toggle is switched on. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="Birdhouse"
         android:name="${applicationName}"
@@ -28,6 +38,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Home-screen widget taps: birdhouse://widget/<kind>, routed in
+                 lib/main.dart to the tab the widget is about. Also the URI a
+                 link opens with, e.g. adb shell am start -d birdhouse://widget/canvas -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="birdhouse" android:host="widget"/>
             </intent-filter>
         </activity>
         <!-- Home-screen widgets (Jetpack Glance, data via home_widget).
@@ -99,6 +117,50 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_mega" />
+        </receiver>
+        <receiver
+            android:name=".widgets.PlansCountdownReceiver"
+            android:label="@string/widget_plans_countdown"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_plans_countdown" />
+        </receiver>
+        <receiver
+            android:name=".widgets.LiveDistanceReceiver"
+            android:label="@string/widget_live_distance"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_live_distance" />
+        </receiver>
+        <receiver
+            android:name=".widgets.MemoriesReceiver"
+            android:label="@string/widget_memories"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_memories" />
+        </receiver>
+        <receiver
+            android:name=".widgets.DaysCompactReceiver"
+            android:label="@string/widget_days_compact"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_days_compact" />
         </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

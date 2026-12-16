@@ -4,8 +4,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
-import 'demo_data.dart';
 import 'game_boards.dart';
+import 'session.dart';
 import 'theme.dart';
 
 /// Game boards batch 3: Pairfall, Charades, Word Connect, Darts 301.
@@ -70,8 +70,9 @@ class PairfallPage extends StatefulWidget {
 }
 
 class _PairfallState extends State<PairfallPage> {
-  static const _cols = 8;
-  static const _rows = 12;
+  // A bigger well than the classic 8 by 12: ten wide, fourteen deep.
+  static const _cols = 10;
+  static const _rows = 14;
   // Tetrominoes as (row, col) cells, normalised to the top-left.
   static const _shapes = <List<(int, int)>>[
     [(0, 0), (0, 1), (0, 2), (0, 3)], // I
@@ -375,7 +376,7 @@ class _PairfallState extends State<PairfallPage> {
       context,
       LayoutBuilder(
         builder: (context, constraints) {
-          const gap = 5.0;
+          const gap = 4.0;
           final cell = math.min(
             (constraints.maxWidth - gap * (_cols - 1)) / _cols,
             (constraints.maxHeight - gap * (_rows - 1)) / _rows,
@@ -994,6 +995,7 @@ class WordConnectPage extends StatefulWidget {
 
 class _WordConnectState extends State<WordConnectPage> {
   static const _puzzles = <_Puzzle>[
+    // Ten words on a 10 by 9 crossword: the wheel keeps the six letters.
     _Puzzle(
       'HOMEST',
       [
@@ -1003,9 +1005,14 @@ class _WordConnectState extends State<WordConnectPage> {
         ('MESH', 2, 2, false),
         ('SHOT', 4, 2, true),
         ('THEM', 4, 5, false),
+        ('HOMES', 5, 2, false),
+        ('HEM', 5, 5, true),
+        ('MOST', 7, 5, true),
+        ('STEM', 9, 2, true),
       ],
       ['THOSE', 'MOTH', 'SHOE', 'SET', 'MET'],
     ),
+    // Nine words on a 9 by 10 crossword.
     _Puzzle(
       'GARDEN',
       [
@@ -1014,9 +1021,14 @@ class _WordConnectState extends State<WordConnectPage> {
         ('ANGER', 2, 0, true),
         ('RANGE', 2, 4, false),
         ('DEAR', 3, 0, true),
+        ('NEAR', 0, 5, false),
+        ('GEAR', 5, 4, true),
+        ('AGED', 5, 6, false),
+        ('DARE', 8, 6, true),
       ],
-      ['DANGER', 'GEAR', 'READ', 'NEAR', 'END'],
+      ['DANGER', 'READ', 'END'],
     ),
+    // Ten words on a 10 by 9 crossword.
     _Puzzle(
       'STREAM',
       [
@@ -1025,8 +1037,13 @@ class _WordConnectState extends State<WordConnectPage> {
         ('MASTER', 0, 5, false),
         ('RATE', 0, 2, false),
         ('TEARS', 4, 0, true),
+        ('REAM', 4, 3, false),
+        ('REST', 5, 5, true),
+        ('TEAM', 5, 8, false),
+        ('ARMS', 6, 3, true),
+        ('SEAT', 6, 6, false),
       ],
-      ['MEAT', 'SEAT', 'REST', 'MATES', 'TEAR'],
+      ['MEAT', 'MATES', 'TEAR'],
     ),
   ];
 
@@ -1149,8 +1166,8 @@ class _WordConnectState extends State<WordConnectPage> {
           'Bonus words count too. Clear the whole crossword together.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} words', '${_wordsFor(0)}'),
-        ('${Demo.partnerName} words', '${_wordsFor(1)}'),
+        ('${Couple.selfName} words', '${_wordsFor(0)}'),
+        ('${Couple.partnerName} words', '${_wordsFor(1)}'),
         ('Left', '$_left'),
       ],
       bannerPlayer: _player,
@@ -1215,7 +1232,7 @@ class _WordConnectState extends State<WordConnectPage> {
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        const gap = 5.0;
+        const gap = 4.0;
         final cell = math.min(
           (constraints.maxWidth - gap * (puzzle.cols - 1)) / puzzle.cols,
           (constraints.maxHeight - gap * (puzzle.rows - 1)) / puzzle.rows,
@@ -1328,9 +1345,15 @@ class _WordConnectState extends State<WordConnectPage> {
 
   Widget _wheelWidget(BuildContext context) {
     final colors = context.theme.colors;
-    const size = 196.0;
-    const letterSize = 56.0;
+    const size = 168.0;
     final count = _wheel.length;
+    // Bigger crosswords take the room: the wheel is smaller than it was and
+    // its tiles shrink with the letter count, so a longer wheel never
+    // overlaps itself.
+    final letterSize = math.min(
+      46.0,
+      2 * math.pi * (size / 2 - 14) / (count * 1.15),
+    );
     return Center(
       child: SizedBox(
         width: size,
@@ -1376,8 +1399,8 @@ class _WordConnectState extends State<WordConnectPage> {
                       child: Text(
                         _puzzle.letters[_wheel[pos]],
                         style: Nest.display(
-                          24,
-                          28,
+                          letterSize * 0.5,
+                          letterSize * 0.58,
                           FontWeight.w800,
                           color: _picked.contains(pos)
                               ? _onPartner(_player)
@@ -1601,8 +1624,8 @@ class _Darts301State extends State<Darts301Page>
           'busts back to where it started.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} left', '${_left[0]}'),
-        ('${Demo.partnerName} left', '${_left[1]}'),
+        ('${Couple.selfName} left', '${_left[0]}'),
+        ('${Couple.partnerName} left', '${_left[1]}'),
         ('Darts', '$_dartsLeft'),
       ],
       bannerPlayer: _over ? (_winner ?? _player) : _player,

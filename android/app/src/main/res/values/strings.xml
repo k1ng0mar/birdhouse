@@ -13,4 +13,12 @@
     <string name="widget_daily_spark_desc">Today\'s Spark question and whose turn it is.</string>
     <string name="widget_mega">Mega</string>
     <string name="widget_mega_desc">Days, streak, latest note, and quick actions in one widget.</string>
+    <string name="widget_plans_countdown">Plans Countdown</string>
+    <string name="widget_plans_countdown_desc">Time until your next plan.</string>
+    <string name="widget_live_distance">Live Distance</string>
+    <string name="widget_live_distance_desc">How far apart you are, and when your partner was last seen.</string>
+    <string name="widget_memories">Memories</string>
+    <string name="widget_memories_desc">Your latest memory and its photo.</string>
+    <string name="widget_days_compact">Days Compact</string>
+    <string name="widget_days_compact_desc">A small day count for a 1x1 spot on the home screen.</string>
 </resources>

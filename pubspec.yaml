@@ -1,5 +1,5 @@
 name: birdhouse
-description: "A new Flutter project."
+description: "Birdhouse — a private shared app for two people."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -45,6 +45,17 @@ dependencies:
   http: ^1.7.0
   flutter_secure_storage: ^11.2.0
   web_socket_channel: ^3.0.3
+
+  # Wrap-up additions: timezone (couple day), photos, widget image files,
+  # location sharing, share sheet, and push notifications.
+  flutter_timezone: ^4.1.0
+  image_picker: ^1.1.2
+  path_provider: ^2.1.5
+  geolocator: ^13.0.1
+  share_plus: ^10.1.4
+  firebase_core: ^3.8.0
+  firebase_messaging: ^15.1.5
+  flutter_local_notifications: ^18.0.1
 
 dev_dependencies:
   flutter_test:

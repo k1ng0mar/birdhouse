@@ -33,7 +33,7 @@ class MegaWidget : BirdhouseWidget("mega") {
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
         val noteFrom = data.noteFrom.ifBlank { data.partnerName }
-        WidgetShell(Nest.paper, { openApp(context) }) {
+        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoStyle) {
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Vertical.Top,
@@ -44,12 +44,12 @@ class MegaWidget : BirdhouseWidget("mega") {
                     Column {
                         WidgetLabel(
                             "${data.selfName} + ${data.partnerName}",
-                            Nest.mutedOnLight,
+                            data.fg(Nest.mutedOnLight),
                         )
                         Text(
                             "${data.daysTogether} days",
                             style = TextStyle(
-                                color = ColorProvider(Nest.ink),
+                                color = ColorProvider(data.fg(Nest.ink)),
                                 fontSize = 44.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
@@ -69,14 +69,14 @@ class MegaWidget : BirdhouseWidget("mega") {
             Text(
                 noteBody,
                 style = TextStyle(
-                    color = ColorProvider(Nest.ink),
+                    color = ColorProvider(data.fg(Nest.ink)),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 3,
             )
             Spacer(GlanceModifier.height(4.dp))
-            WidgetSub("Note from $noteFrom", Nest.mutedOnLight)
+            WidgetSub("Note from $noteFrom", data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
             Row(modifier = GlanceModifier.fillMaxWidth()) {
                 ActionPill(

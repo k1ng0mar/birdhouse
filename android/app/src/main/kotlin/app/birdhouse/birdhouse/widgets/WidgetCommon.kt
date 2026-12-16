@@ -9,10 +9,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.ImageProvider
+import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.cornerRadius
@@ -23,6 +26,7 @@ import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.ColumnScope
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
@@ -33,6 +37,7 @@ import app.birdhouse.birdhouse.MainActivity
 import es.antonborri.home_widget.actionStartActivity
 import java.io.File
 import java.util.Calendar
+import java.util.Locale
 
 // Nest tokens (lib/theme.dart). Widgets are fixed-colour brand cards in both
 // system themes, per the approved widget design; colour marks who acted.
@@ -44,12 +49,18 @@ internal object Nest {
     val cobalt = Color(0xFF2F55F5) // self
     val tangerine = Color(0xFFFF6A2B) // partner
     val citron = Color(0xFFF2DC1D) // streak only
+    // Paid Widget Studio looks (style ids 6-9): deep tokens with paper text.
+    val n950 = Color(0xFF0C0C0E)
+    val cobaltDeep = Color(0xFF1B37B0)
+    val tangerineDeep = Color(0xFFA83A08)
+    val citronDeep = Color(0xFF6B6000)
 }
 
 /**
  * Snapshot of the home_widget shared prefs, written by lib/widget_bridge.dart.
  * Keep the keys in sync with that file. Nothing secret ever lands here
- * (security audit 2026-12-15, M3): no tokens, no location.
+ * (security audit 2026-12-15, M3): no tokens, no raw location; only the
+ * distance in km while both partners share a location.
  */
 data class WidgetData(
     val paired: Boolean,
@@ -67,32 +78,57 @@ data class WidgetData(
     val canvasImagePath: String,
     val canvasCaption: String,
     val canvasFrom: String,
+    val canvasAtMs: Long,
+    val nextPlanTitle: String,
+    val nextPlanAtMs: Long,
+    val distanceKm: Double,
+    val partnerSeenAtMs: Long,
+    val memoryTitle: String,
+    val memoryPath: String,
+    val memoryAtMs: Long,
+    val bgStyle: Int,
+    val photoStyle: String,
     val hideText: Boolean,
 ) {
     /** Inclusive count: the day you got together is day 1. */
     val daysTogether: Int
         get() {
             if (togetherSinceMs <= 0L) return 0
-            val start = startOfDay(togetherSinceMs)
-            val today = startOfDay(System.currentTimeMillis())
+            val start = startOfDayMs(togetherSinceMs)
+            val today = startOfDayMs(System.currentTimeMillis())
             val diffDays = (today - start) / MILLIS_PER_DAY
             return (diffDays + 1).toInt().coerceAtLeast(1)
         }
 
-    companion object {
-        private const val MILLIS_PER_DAY = 86_400_000L
-
-        private fun startOfDay(ms: Long): Long {
-            val cal = Calendar.getInstance()
-            cal.timeInMillis = ms
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            return cal.timeInMillis
+    /** Null = keep the widget's own card colour (Widget Studio, 0 = default). */
+    val customBackground: Color?
+        get() = when (bgStyle) {
+            1 -> Nest.paper
+            2 -> Nest.ink
+            3 -> Nest.citron
+            4 -> Nest.cobalt
+            5 -> Nest.tangerine
+            6 -> Nest.n950 // Midnight
+            7 -> Nest.cobaltDeep // Tide
+            8 -> Nest.tangerineDeep // Ember
+            9 -> Nest.citronDeep // Grove
+            else -> null
         }
 
-        fun from(prefs: SharedPreferences): WidgetData {
+    /** Card colour: the studio choice, or the widget's own when unset. */
+    fun background(default: Color): Color = customBackground ?: default
+
+    /** Text colour that stays readable on the chosen card. */
+    fun fg(default: Color): Color = when {
+        customBackground == null -> default
+        bgStyle == 2 || bgStyle == 4 || bgStyle in 6..9 -> Nest.paper
+        else -> Nest.ink
+    }
+
+    companion object {
+        const val MILLIS_PER_DAY = 86_400_000L
+
+        fun from(prefs: SharedPreferences, kind: String): WidgetData {
             // Read through the raw map and coerce Numbers, so an Int/Long
             // width change on the Dart side can never crash a widget render
             // with a ClassCastException.
@@ -101,6 +137,7 @@ data class WidgetData(
             fun bool(key: String): Boolean = all[key] as? Boolean ?: false
             fun long(key: String): Long = (all[key] as? Number)?.toLong() ?: 0L
             fun int(key: String): Int = (all[key] as? Number)?.toInt() ?: 0
+            fun double(key: String): Double = (all[key] as? Number)?.toDouble() ?: -1.0
             return WidgetData(
                 paired = bool("bh_paired"),
                 selfName = string("bh_self_name").ifBlank { "You" },
@@ -117,10 +154,30 @@ data class WidgetData(
                 canvasImagePath = string("bh_canvas_image_path"),
                 canvasCaption = string("bh_canvas_caption"),
                 canvasFrom = string("bh_canvas_from"),
+                canvasAtMs = long("bh_canvas_at_ms"),
+                nextPlanTitle = string("bh_next_plan_title"),
+                nextPlanAtMs = long("bh_next_plan_at_ms"),
+                distanceKm = double("bh_distance_km"),
+                partnerSeenAtMs = long("bh_partner_seen_at_ms"),
+                memoryTitle = string("bh_memory_title"),
+                memoryPath = string("bh_memory_path"),
+                memoryAtMs = long("bh_memory_at_ms"),
+                bgStyle = int("bh_style_${kind}_bg"),
+                photoStyle = string("bh_style_${kind}_photo"),
                 hideText = bool("bh_hide_text"),
             )
         }
     }
+}
+
+internal fun startOfDayMs(ms: Long): Long {
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = ms
+    cal.set(Calendar.HOUR_OF_DAY, 0)
+    cal.set(Calendar.MINUTE, 0)
+    cal.set(Calendar.SECOND, 0)
+    cal.set(Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
 }
 
 /** "just now", "22 min ago", "3 h ago", "yesterday", "4 days ago". */
@@ -136,7 +193,28 @@ internal fun relativeTime(atMs: Long): String {
     }
 }
 
-/** Decode a doodle PNG from app-private storage, capped for RemoteViews. */
+/** "in 3 days" / "tomorrow" / "today" / "passed"; blank when no plan. */
+internal fun daysUntil(atMs: Long): String {
+    if (atMs <= 0L) return ""
+    val start = startOfDayMs(atMs)
+    val today = startOfDayMs(System.currentTimeMillis())
+    val days = ((start - today) / WidgetData.MILLIS_PER_DAY).toInt()
+    return when {
+        days > 1 -> "in $days days"
+        days == 1 -> "tomorrow"
+        days == 0 -> "today"
+        else -> "just passed"
+    }
+}
+
+/** "412 km", "1,204 km", "<1 km"; "—" when not sharing. */
+internal fun formatDistance(km: Double): String {
+    if (km < 0) return "—"
+    if (km < 1.0) return "<1 km"
+    return String.format(Locale.US, "%,.0f km", km)
+}
+
+/** Decode a PNG/JPEG from app-private storage, capped for RemoteViews. */
 internal fun loadCanvasBitmap(path: String): Bitmap? {
     if (path.isBlank() || !File(path).isFile) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -154,12 +232,13 @@ internal fun loadCanvasBitmap(path: String): Bitmap? {
  * prefs (HomeWidgetGlanceState), taps open the app with a
  * birdhouse://widget/<kind> URI for routing.
  */
-abstract class BirdhouseWidget(private val kind: String) : GlanceAppWidget() {
+abstract class BirdhouseWidget(internal val kind: String) : GlanceAppWidget() {
     override val stateDefinition = HomeWidgetGlanceStateDefinition()
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
-            val data = WidgetData.from(currentState<HomeWidgetGlanceState>().preferences)
+            val prefs = currentState<HomeWidgetGlanceState>().preferences
+            val data = WidgetData.from(prefs, kind)
             Content(context, data)
         }
     }
@@ -171,22 +250,41 @@ abstract class BirdhouseWidget(private val kind: String) : GlanceAppWidget() {
         actionStartActivity<MainActivity>(context, Uri.parse("birdhouse://widget/$target"))
 }
 
-/** Rounded card shell shared by all widgets. */
+/** Rounded card shell shared by all widgets: photo background from Widget
+ * Studio when set, otherwise the solid brand card colour. */
 @Composable
 internal fun WidgetShell(
     background: Color,
-    onClick: () -> androidx.glance.action.Action,
+    onClick: () -> Action,
+    photoPath: String = "",
+    padding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(background)
-            .cornerRadius(26.dp)
-            .clickable(onClick())
-            .padding(16.dp),
-    ) {
-        Column(modifier = GlanceModifier.fillMaxSize(), content = content)
+    val photo = if (photoPath.isBlank()) null else loadCanvasBitmap(photoPath)
+    if (photo != null) {
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(26.dp)
+                .clickable(onClick())
+                .background(ImageProvider(photo), contentScale = ContentScale.Crop),
+        ) {
+            Column(
+                modifier = GlanceModifier.fillMaxSize().padding(padding),
+                content = content,
+            )
+        }
+    } else {
+        Box(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .background(background)
+                .cornerRadius(26.dp)
+                .clickable(onClick())
+                .padding(padding),
+        ) {
+            Column(modifier = GlanceModifier.fillMaxSize(), content = content)
+        }
     }
 }
 
@@ -239,4 +337,3 @@ internal fun SetupPlaceholder(context: Context, widget: BirdhouseWidget) {
         }
     }
 }
-

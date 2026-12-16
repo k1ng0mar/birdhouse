@@ -1,6 +1,8 @@
 #![allow(clippy::type_complexity)] // sqlx row tuples
 
+pub mod economy;
 pub mod error;
+pub mod games1819;
 pub mod handlers;
 pub mod house;
 pub mod media;
@@ -175,11 +177,14 @@ pub fn router(state: AppState) -> Router {
             "/v1/auth/recovery/regenerate",
             post(handlers::regenerate_recovery),
         )
-        .route("/v1/me", get(handlers::me))
+        .route("/v1/auth/password", post(handlers::change_password))
+        .route("/v1/me", get(handlers::me).delete(handlers::delete_me))
         .route("/v1/me/timezone", put(handlers::set_timezone))
+        .route("/v1/me/anniversary", put(handlers::set_anniversary))
         .route("/v1/pairing/create", post(handlers::pairing_create))
         .route("/v1/pairing/join", post(handlers::pairing_join))
         .route("/v1/pairing/regenerate", post(handlers::pairing_regenerate))
+        .route("/v1/pairing/unlink", post(handlers::pairing_unlink))
         .route("/v1/content/version", get(handlers::content_version))
         .route(
             "/v1/spark/today",
@@ -192,7 +197,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/streak", get(handlers::streak_get))
         .route("/v1/streak/repair", post(handlers::streak_repair))
-        .route("/v1/push/register", post(handlers::push_register))
+        .route(
+            "/v1/push/register",
+            post(handlers::push_register).delete(handlers::push_unregister),
+        )
         // House features. Every handler derives couple_id from the
         // session (AuthUser), never from the payload (audit H4).
         .route(
@@ -239,12 +247,25 @@ pub fn router(state: AppState) -> Router {
             get(house::media_get).delete(house::media_delete),
         )
         .route(
+            "/v1/location",
+            get(house::location_get)
+                .put(house::location_put)
+                .delete(house::location_clear),
+        )
+        .route(
+            "/v1/drawings",
+            get(house::drawings_list).post(house::drawings_create),
+        )
+        .route("/v1/drawings/{id}", delete(house::drawings_delete))
+        .route(
             "/v1/games",
             get(house::games_list).post(house::games_create),
         )
+        .route("/v1/games/characters", get(games1819::characters))
         .route("/v1/games/summary", get(house::games_summary))
         .route("/v1/games/{id}", get(house::games_get))
         .route("/v1/games/{id}/turns", get(house::games_turns))
+        .route("/v1/games/{id}/lock", post(games1819::lock_secret))
         .route("/v1/games/{id}/accept", post(house::games_accept))
         .route("/v1/games/{id}/decline", post(house::games_decline))
         .route("/v1/games/{id}/cancel", post(house::games_cancel))
@@ -252,6 +273,22 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/games/{id}/resign", post(house::games_resign))
         .route("/v1/games/{id}/finish", post(house::games_finish))
         .route("/v1/ws", get(ws::ws_handler))
+        // Love Coins economy. GETs never write; awards happen on the
+        // qualifying writes and in economy::reconcile_loop.
+        .route("/v1/economy", get(economy::economy_summary))
+        .route("/v1/economy/ledger", get(economy::economy_ledger))
+        .route("/v1/economy/jar", post(economy::economy_jar))
+        .route("/v1/pip", put(economy::pip_equip))
+        .route("/v1/shop", get(economy::shop_list))
+        .route("/v1/shop/buy", post(economy::shop_buy))
+        .route("/v1/shop/custom", post(economy::shop_custom_create))
+        .route(
+            "/v1/shop/custom/{id}",
+            delete(economy::shop_custom_delete),
+        )
+        .route("/v1/shop/custom/{id}/buy", post(economy::shop_custom_buy))
+        .route("/v1/promises", get(economy::promises_list))
+        .route("/v1/promises/{id}", post(economy::promises_act))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }

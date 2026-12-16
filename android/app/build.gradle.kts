@@ -36,6 +36,10 @@ plugins {
     // (android/.../widgets). Must come after the Kotlin plugin, which the
     // Flutter plugin applies.
     id("org.jetbrains.kotlin.plugin.compose")
+    // Firebase Cloud Messaging. Needs android/app/google-services.json
+    // from your Firebase project (see README.md); without it this plugin
+    // stops the build with a message naming the missing file.
+    id("com.google.gms.google-services")
 }
 
 android {

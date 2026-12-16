@@ -1,0 +1,291 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import 'api_client.dart';
+
+/// One game played from two phones: the server owns the board state, whose
+/// turn it is and the version a turn must name. A board holds one link,
+/// sends each turn with the whole new state, and redraws from [state] when
+/// the partner's turn lands.
+/// shortcut: no offline queue, a turn needs both phones reachable. The push
+/// wakes a closed app; this socket catches up an app that is open.
+class GameLink extends ChangeNotifier {
+  GameLink._(
+    this.id,
+    this.kind,
+    this.isHost,
+    this._status,
+    this._myTurn,
+    this._version,
+    this._state, {
+    required bool isDraw,
+    required bool iWon,
+    Map<String, dynamic>? privateSecret,
+  }) : _isDraw = isDraw,
+       _iWon = iWon,
+       _privateSecret = privateSecret {
+    _open.add(this);
+    _listen();
+  }
+
+  static final Set<GameLink> _open = {};
+
+  /// Hosts a new game with [state] and invites the partner.
+  static Future<GameLink> host(
+    String kind,
+    Map<String, dynamic> state, {
+    String firstTurn = 'me',
+    Map<String, dynamic>? secret,
+  }) async {
+    final g = await api.gameCreate(
+      kind,
+      state,
+      firstTurn: firstTurn,
+      secret: secret,
+    );
+    return _wrap(g, host: true);
+  }
+
+  /// Accepts the partner's invite and loads the board.
+  static Future<GameLink> join(String id) async =>
+      _wrap(await api.gameAccept(id));
+
+  /// Reopens an active game this phone was already in.
+  static Future<GameLink> open(String id) async =>
+      _wrap(await api.gameGet(id));
+
+  static GameLink _wrap(GameInfo g, {bool? host}) => GameLink._(
+    g.id,
+    g.kind,
+    host ?? g.mine,
+    g.status,
+    g.myTurn,
+    g.version,
+    g.state,
+    isDraw: g.isDraw,
+    iWon: g.iWon,
+    privateSecret: g.privateSecret,
+  );
+
+  /// Closes every link (sign-out, unlink): the socket is released and the
+  /// timers stop, so nothing of the house keeps running.
+  static void closeAll() {
+    for (final link in [..._open]) {
+      link.close();
+    }
+  }
+
+  /// The server's game id; it changes on a rematch.
+  String id;
+
+  /// The server's kind (GAME_KINDS in server/src/house.rs).
+  final String kind;
+
+  /// True when this phone made the game: it is index 0 in the board state.
+  final bool isHost;
+
+  String _status;
+  bool _myTurn;
+  int _version;
+  Map<String, dynamic> _state;
+  bool _isDraw;
+  bool _iWon;
+  Map<String, dynamic>? _privateSecret;
+
+  /// The move log as lines ("Leo dropped in column 4"), oldest first.
+  final List<String> recent = [];
+
+  String? error;
+  int _seq = 0; // last turn this phone has logged
+  bool _syncing = false;
+  bool _closed = false;
+  StreamSubscription<Map<String, dynamic>>? _ws;
+  Timer? _poll;
+
+  String get status => _status;
+  bool get myTurn => _myTurn && _status == 'active';
+  int get version => _version;
+  Map<String, dynamic> get state => _state;
+  Map<String, dynamic>? get privateSecret => _privateSecret;
+  bool get isDraw => _isDraw;
+  bool get iWon => _iWon;
+
+  bool get invited => _status == 'invited';
+  bool get active => _status == 'active';
+  bool get over =>
+      _status == 'finished' ||
+      _status == 'declined' ||
+      _status == 'cancelled';
+
+  void _adopt(GameInfo g) {
+    _status = g.status;
+    _myTurn = g.myTurn;
+    _version = g.version;
+    _state = g.state;
+    _privateSecret = g.privateSecret;
+    _isDraw = g.isDraw;
+    _iWon = g.iWon;
+    error = null;
+    notifyListeners();
+  }
+
+  void _listen() {
+    _ws = api.wsEvents().listen((msg) {
+      if (msg['type'] != 'game') return;
+      final payload = msg['payload'] as Map<String, dynamic>? ?? const {};
+      if (payload['game_id'] != id) return;
+      unawaited(sync());
+    });
+    // The socket covers an open app; this catches anything it missed while
+    // the phone slept, and idles once the game is mine or over.
+    _poll = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_closed && !over && !myTurn) unawaited(sync());
+    });
+    unawaited(_pullTurns());
+  }
+
+  /// Sends one turn: [text] for the move log and [next], the whole board
+  /// after the move. Returns true when the partner has it; a conflict (the
+  /// board already moved on) re-syncs instead of failing.
+  Future<bool> move(
+    String text,
+    Map<String, dynamic> next, {
+    Map<String, dynamic>? action,
+  }) async {
+    if (!myTurn) return false;
+    try {
+      final res = await api.gameTurn(
+        id,
+        action ?? {'text': text},
+        next,
+        _version,
+      );
+      _seq = res.seq;
+      recent.add(text);
+      _adopt(res.game);
+      return true;
+    } on ApiException catch (e) {
+      if (e.code == 'version_conflict' || e.code == 'not_your_turn') {
+        await sync();
+        return false;
+      }
+      error = e.message;
+      notifyListeners();
+      await sync();
+      return false;
+    }
+  }
+
+  /// Locks the private setup once; the server starts play when both partners
+  /// have locked and gives the second locker the first turn.
+  Future<bool> lockSecret(Map<String, dynamic> secret) async {
+    try {
+      _adopt(await api.gameLockSecret(id, secret));
+      return true;
+    } on ApiException catch (e) {
+      error = e.message;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Finishes the game: 'me', 'partner' or 'draw'. The server pays the
+  /// arcade reward when the game met its thresholds.
+  Future<void> finish(String winner, Map<String, dynamic> state) =>
+      _act(() => api.gameFinish(id, winner, state: state));
+
+  Future<void> resign() => _act(() => api.gameResign(id));
+
+  /// The recipient turns the invite down.
+  Future<void> decline() => _act(() => api.gameDecline(id));
+
+  /// The sender takes the invite back before it is accepted.
+  Future<void> cancel() => _act(() => api.gameCancel(id));
+
+  Future<void> _act(Future<GameInfo> Function() call) async {
+    try {
+      _adopt(await call());
+    } on ApiException catch (e) {
+      if (e.code != 'invalid_state') {
+        error = e.message;
+        notifyListeners();
+      }
+      await sync();
+    }
+  }
+
+  /// A fresh board from the same two phones: a new invite, so the partner
+  /// accepts it from Games. This link follows the new game.
+  Future<void> rematch(
+    Map<String, dynamic> state, {
+    String firstTurn = 'me',
+    Map<String, dynamic>? secret,
+  }) async {
+    final g = await api.gameCreate(
+      kind,
+      state,
+      firstTurn: firstTurn,
+      secret: secret,
+    );
+    id = g.id;
+    _seq = 0;
+    recent.clear();
+    _adopt(g);
+  }
+
+  /// Re-reads the game and catches up the move log. The socket and the poll
+  /// timer call this; a sync that finds nothing new changes nothing.
+  Future<void> sync() async {
+    if (_syncing || _closed || over) return;
+    _syncing = true;
+    try {
+      final g = await api.gameGet(id);
+      if (g.version != _version || g.status != _status) {
+        _adopt(g);
+        await _pullTurns();
+      }
+    } on ApiException catch (e) {
+      if (e.code != 'offline') {
+        error = e.message;
+        notifyListeners();
+      }
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  /// Logs the turns after the last one seen as lines.
+  Future<void> _pullTurns() async {
+    try {
+      final turns = await api.gameTurns(id, afterSeq: _seq);
+      if (turns.isEmpty) return;
+      for (final turn in turns) {
+        _seq = turn.seq;
+        final text = turn.move['text'];
+        if (text is String && text.isNotEmpty) recent.add(text);
+      }
+      notifyListeners();
+    } on ApiException {
+      // The next sync catches up.
+    }
+  }
+
+  /// Leaves the game screen: the socket is released and the timers stop.
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _open.remove(this);
+    _poll?.cancel();
+    _poll = null;
+    _ws?.cancel();
+    _ws = null;
+    api.releaseWs();
+  }
+
+  @override
+  void dispose() {
+    close();
+    super.dispose();
+  }
+}

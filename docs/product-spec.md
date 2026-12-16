@@ -15,9 +15,9 @@ It is modelled on what Lovio publicly describes (store listings, website, releas
 
 | Tab | Contains |
 |---|---|
-| Home | Days together, streak, Daily Spark, partner status, Arcade, shortcuts |
+| Home | Days together, streak, Daily Spark, partner status, note, next plan, game strip |
 | Draw | Canvas, love notes, saved drawings |
-| Talk | Quizzes and discussions |
+| Games | Quiz packs (played as "Talk" in the Lovio model) and the arcade boards |
 | Plans | Date ideas, plans, bucket list, memories |
 | Profile | Partner, widgets, settings, account |
 

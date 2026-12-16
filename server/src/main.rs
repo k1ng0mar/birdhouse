@@ -43,6 +43,14 @@ async fn main() {
             std::process::exit(1);
         });
     let state = AppState::new(pool, config); // logs push/media status
+    // Economy reconciler: expiring promises, idle games and weekly goal
+    // catch-up run here, never inside a GET handler.
+    {
+        let economy_state = state.clone();
+        tokio::spawn(async move {
+            birdhouse_server::economy::reconcile_loop(economy_state).await;
+        });
+    }
     println!("birdhouse-server listening on {addr}");
     axum::serve(
         listener,

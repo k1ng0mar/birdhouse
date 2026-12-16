@@ -7,8 +7,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'demo_data.dart';
 import 'game_boards.dart';
+import 'session.dart';
 import 'theme.dart';
 
 /// Game boards batch 4: Crushwords, Sling Puck, Table Tennis, Chess.
@@ -745,8 +745,8 @@ class _CrushwordsState extends State<CrushwordsPage> {
           'be refused. Hand the phone over after your turn.',
       recentTurns: _recent,
       scores: [
-        (Demo.selfName, '${_scores[0]}'),
-        (Demo.partnerName, '${_scores[1]}'),
+        (Couple.selfName, '${_scores[0]}'),
+        (Couple.partnerName, '${_scores[1]}'),
         ('Tiles left', '${_bag.length}'),
       ],
       bannerPlayer: _winner ?? _turn,
@@ -1263,8 +1263,8 @@ class _SlingPuckState extends State<SlingPuckPage>
           'the round, first to $_roundsToWin rounds takes the match.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} rounds', '${_rounds[0]}'),
-        ('${Demo.partnerName} rounds', '${_rounds[1]}'),
+        ('${Couple.selfName} rounds', '${_rounds[0]}'),
+        ('${Couple.partnerName} rounds', '${_rounds[1]}'),
         ('On your side', '$_bottomCount'),
       ],
       bannerPlayer: _winner ?? _roundWinner ?? 0,
@@ -1274,7 +1274,7 @@ class _SlingPuckState extends State<SlingPuckPage>
           : _roundWinner != null
           ? '${_name(_roundWinner!)} cleared their side. Re-racking.'
           : 'Pull back and release to sling. '
-                '${Demo.partnerName} plays from the top.',
+                '${Couple.partnerName} plays from the top.',
       gameOver: _over,
       onPlayAgain: () => setState(() {
         _rounds[0] = 0;
@@ -1295,9 +1295,9 @@ class _SlingPuckState extends State<SlingPuckPage>
         _roundTimer?.cancel();
         setState(() {
           _winner = 1;
-          _recent.add('${Demo.selfName} resigned.');
+          _recent.add('${Couple.selfName} resigned.');
         });
-        return 'Match resigned. ${Demo.partnerName} takes this one.';
+        return 'Match resigned. ${Couple.partnerName} takes this one.';
       },
       board: LayoutBuilder(
         builder: (context, constraints) {
@@ -1334,12 +1334,12 @@ class _SlingPuckState extends State<SlingPuckPage>
                     Positioned(
                       top: 12,
                       left: 14,
-                      child: _endLabel(Demo.partnerName),
+                      child: _endLabel(Couple.partnerName),
                     ),
                     Positioned(
                       bottom: 12,
                       left: 14,
-                      child: _endLabel(Demo.selfName),
+                      child: _endLabel(Couple.selfName),
                     ),
                     Positioned(top: 12, right: 14, child: _endLabel('LIVE')),
                   ],
@@ -1662,8 +1662,8 @@ class _TableTennisState extends State<TableTennisPage>
           'swaps every two points. First to 11, clear by two.',
       recentTurns: _recent,
       scores: [
-        (Demo.selfName, '${_points[0]}'),
-        (Demo.partnerName, '${_points[1]}'),
+        (Couple.selfName, '${_points[0]}'),
+        (Couple.partnerName, '${_points[1]}'),
         ('Serve', _name(_server)),
       ],
       bannerPlayer: _winner ?? _server,
@@ -1672,7 +1672,7 @@ class _TableTennisState extends State<TableTennisPage>
                 '${_points[1 - _winner!]}.'
           : _waiting
           ? '${_name(_server)} serves. Drag your paddle, '
-                '${_server == 0 ? Demo.partnerName : Demo.selfName}, get ready.'
+                '${_server == 0 ? Couple.partnerName : Couple.selfName}, get ready.'
           : 'Rally on. Do not let it past your end.',
       gameOver: _over,
       onPlayAgain: () => setState(() {
@@ -1694,9 +1694,9 @@ class _TableTennisState extends State<TableTennisPage>
         _serveTimer?.cancel();
         setState(() {
           _winner = 1;
-          _recent.add('${Demo.selfName} resigned.');
+          _recent.add('${Couple.selfName} resigned.');
         });
-        return 'Match resigned. ${Demo.partnerName} takes this one.';
+        return 'Match resigned. ${Couple.partnerName} takes this one.';
       },
       board: LayoutBuilder(
         builder: (context, constraints) {
@@ -1735,12 +1735,12 @@ class _TableTennisState extends State<TableTennisPage>
                     Positioned(
                       top: 12,
                       left: 14,
-                      child: _endLabel(Demo.partnerName),
+                      child: _endLabel(Couple.partnerName),
                     ),
                     Positioned(
                       bottom: 12,
                       left: 14,
-                      child: _endLabel(Demo.selfName),
+                      child: _endLabel(Couple.selfName),
                     ),
                     Positioned(top: 12, right: 14, child: _endLabel('LIVE')),
                   ],
@@ -1902,7 +1902,7 @@ class _ChessState extends State<ChessPage> {
       fen: _position.fen,
       lastMove: _lastMove,
       // Local pass-and-play: whoever is to move may move. White is
-      // Demo.selfName, black is Demo.partnerName.
+      // Couple.selfName, black is Couple.partnerName.
       playerSide: _over ? cg.PlayerSide.none : cg.PlayerSide.both,
       validMoves: dc.makeLegalMoves(_position),
       sideToMove: _position.turn,
@@ -1952,7 +1952,7 @@ class _ChessState extends State<ChessPage> {
       _endNote = null;
       _drawOfferedBy = null;
       _orientation = dc.Side.white;
-      _recent.add('New game. ${Demo.selfName} has White.');
+      _recent.add('New game. ${Couple.selfName} has White.');
     });
     _controller.updatePosition(_gameData(), animate: false, resetPremove: true);
   }
@@ -2008,7 +2008,7 @@ class _ChessState extends State<ChessPage> {
       title: 'Chess',
       subtitle: 'Versus. One move at a time, no clock.',
       howToPlay:
-          '${Demo.selfName} plays White, ${Demo.partnerName} plays '
+          '${Couple.selfName} plays White, ${Couple.partnerName} plays '
           'Black, on this screen. Tap a piece to see where it can go, '
           'or drag it. Castling, en passant and promotion all work; '
           'promotion asks which piece you want. Flip the board when '
@@ -2016,8 +2016,8 @@ class _ChessState extends State<ChessPage> {
           'accepts or just moves.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} took', _capturedBy(0)),
-        ('${Demo.partnerName} took', _capturedBy(1)),
+        ('${Couple.selfName} took', _capturedBy(0)),
+        ('${Couple.partnerName} took', _capturedBy(1)),
         ('Move', '$_moveNumber'),
       ],
       bannerPlayer: _winner ?? _turn,

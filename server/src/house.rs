@@ -6,7 +6,7 @@
 //! id only, audit M2).
 use crate::error::{ApiError, ApiResult};
 use crate::media;
-use crate::{AppState, AuthUser};
+use crate::{AppState, AuthUser, WsEnvelope};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -111,6 +111,14 @@ pub async fn notes_create(
     .fetch_one(&state.pool)
     .await?;
     state.notify_partner(couple_id, auth.user_id, "note", id.to_string());
+    crate::economy::on_note(
+        &state,
+        couple_id,
+        auth.user_id,
+        id,
+        auth.today(&state.config),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(note_json(&row, auth.user_id))))
 }
 
@@ -313,6 +321,12 @@ pub async fn plans_replace(
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
     let (title, notes, location, status) = validate_plan(&body)?;
+    let prev: Option<(String,)> =
+        sqlx::query_as("SELECT status FROM plans WHERE id=$1 AND couple_id=$2")
+            .bind(id)
+            .bind(couple_id)
+            .fetch_optional(&state.pool)
+            .await?;
     let row: Option<PlanRow> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE plans SET title=$3, notes=$4, location=$5, starts_at=$6, ends_at=$7,
                 status=coalesce($8, status), updated_at=now()
@@ -328,8 +342,22 @@ pub async fn plans_replace(
     .bind(&status)
     .fetch_optional(&state.pool)
     .await?;
-    row.map(|r| Json(plan_json(&r, auth.user_id)))
-        .ok_or_else(ApiError::not_found)
+    let row = row.ok_or_else(ApiError::not_found)?;
+    let previous = prev.map(|p| p.0).unwrap_or_default();
+    if previous != row.7 {
+        crate::economy::on_plan_status(&state, couple_id, id, &previous, &row.7).await?;
+        if row.7 == "done" {
+            crate::economy::on_plan_done(
+                &state,
+                couple_id,
+                id,
+                auth.user_id,
+                auth.today(&state.config),
+            )
+            .await?;
+        }
+    }
+    Ok(Json(plan_json(&row, auth.user_id)))
 }
 
 pub async fn plans_delete(
@@ -339,6 +367,7 @@ pub async fn plans_delete(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
+    crate::economy::on_plan_deleted(&state, couple_id, id).await?;
     let deleted = sqlx::query("DELETE FROM plans WHERE id = $1 AND couple_id = $2")
         .bind(id)
         .bind(couple_id)
@@ -777,7 +806,17 @@ async fn memory_media_json(
     if memory_ids.is_empty() {
         return Ok(map);
     }
-    let rows: Vec<(Uuid, MediaRow)> = sqlx::query_as(
+    let rows: Vec<(
+        Uuid,
+        Uuid,
+        Uuid,
+        String,
+        String,
+        i64,
+        String,
+        DateTime<Utc>,
+        Option<DateTime<Utc>>,
+    )> = sqlx::query_as(
         "SELECT mm.memory_id, m.id, m.uploader_id, m.object_key, m.content_type,
                 m.content_length, m.status, m.created_at, m.ready_at
          FROM memory_media mm JOIN media_objects m ON m.id = mm.media_id
@@ -785,25 +824,10 @@ async fn memory_media_json(
     )
     .bind(memory_ids)
     .fetch_all(&state.pool)
-    .await
-    .map(
-        |rows: Vec<(
-            Uuid,
-            Uuid,
-            Uuid,
-            String,
-            String,
-            i64,
-            String,
-            DateTime<Utc>,
-            Option<DateTime<Utc>>,
-        )>| {
-            rows.into_iter()
-                .map(|r| (r.0, (r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8)))
-                .collect()
-        },
-    )?;
-    for (memory_id, media) in rows {
+    .await?;
+    for r in rows {
+        let memory_id = r.0;
+        let media: MediaRow = (r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8);
         map.entry(memory_id)
             .or_default()
             .push(media_json(state, &media, me));
@@ -854,6 +878,14 @@ pub async fn memories_create(
     tx.commit().await?;
     let mut media = memory_media_json(&state, &[id], auth.user_id).await?;
     state.notify_partner(couple_id, auth.user_id, "memory", id.to_string());
+    crate::economy::on_memory(
+        &state,
+        couple_id,
+        auth.user_id,
+        id,
+        auth.today(&state.config),
+    )
+    .await?;
     Ok((
         StatusCode::CREATED,
         Json(memory_json(
@@ -1001,6 +1033,9 @@ pub const GAME_KINDS: &[&str] = &[
     "table_tennis",
     "darts_301",
     "word_connect",
+    "shikaku",
+    "battleship",
+    "guess_who",
 ];
 
 const MAX_STATE_BYTES: usize = 32 * 1024;
@@ -1025,13 +1060,31 @@ const GAME_COLS: &str = "id, kind, status, created_by, current_turn, state, vers
                          winner_id, is_draw, created_at, updated_at, finished_at";
 
 fn game_json(r: &GameRow, me: Uuid) -> Value {
+    let my_turn = r.2 == "active"
+        && (r.4 == Some(me)
+            || (r.4.is_none() && !crate::games1819::is_kind(&r.1)));
     json!({
         "id": r.0, "kind": r.1, "status": r.2, "created_by": r.3,
         "mine": r.3 == me, "current_turn": r.4,
-        "my_turn": r.2 == "active" && (r.4 == Some(me) || r.4.is_none()),
+        "my_turn": my_turn,
         "state": r.5, "version": r.6, "winner_id": r.7, "is_draw": r.8,
+        "i_won": r.7 == Some(me),
         "created_at": r.9, "updated_at": r.10, "finished_at": r.11,
     })
+}
+
+/// Tell the partner's open app that a game changed: an invite to accept, a
+/// turn to play or a result to show. The room forwards to every listener
+/// but the sender, so the mover does not get an echo; notify_partner above
+/// stays the wake-up when the app is closed.
+pub(crate) fn room_game(state: &AppState, couple_id: Uuid, from: Uuid, id: Uuid, event: &str) {
+    let _ = state.room(couple_id).send(WsEnvelope {
+        from,
+        msg: json!({
+            "type": "game",
+            "payload": { "event": event, "game_id": id },
+        }),
+    });
 }
 
 fn check_json_size(v: &Value, max: usize, code: &'static str) -> ApiResult<()> {
@@ -1057,6 +1110,8 @@ async fn load_game(state: &AppState, couple_id: Uuid, id: Uuid) -> ApiResult<Gam
 pub struct GameCreateBody {
     pub kind: String,
     pub state: Option<Value>,
+    /// Private setup data for Battleship and Guess Who; never stored in games.state.
+    pub secret: Option<Value>,
     /// "me" (default) or "partner": who moves first after accept.
     pub first_turn: Option<String>,
 }
@@ -1070,6 +1125,12 @@ pub async fn games_create(
     state.rate_limit(&format!("games:{}", auth.user_id), 30, 3600)?;
     if !GAME_KINDS.contains(&body.kind.as_str()) {
         return Err(ApiError::bad_request("invalid_kind"));
+    }
+    if crate::games1819::is_kind(&body.kind) {
+        return crate::games1819::create(&state, &auth, &body).await;
+    }
+    if body.secret.is_some() {
+        return Err(ApiError::bad_request("invalid_secret"));
     }
     let game_state = body.state.clone().unwrap_or_else(|| json!({}));
     check_json_size(&game_state, MAX_STATE_BYTES, "state_too_large")?;
@@ -1094,6 +1155,7 @@ pub async fn games_create(
     .fetch_one(&state.pool)
     .await?;
     state.notify_partner(couple_id, auth.user_id, "game_invite", id.to_string());
+    room_game(&state, couple_id, auth.user_id, id, "invited");
     Ok((StatusCode::CREATED, Json(game_json(&row, auth.user_id))))
 }
 
@@ -1145,6 +1207,9 @@ pub async fn games_get(
         .fetch_one(&state.pool)
         .await?;
     let mut out = game_json(&row, auth.user_id);
+    if crate::games1819::is_kind(&row.1) {
+        out = crate::games1819::private_view(&state, couple_id, id, auth.user_id, out).await?;
+    }
     out["turn_count"] = json!(turns);
     Ok(Json(out))
 }
@@ -1244,6 +1309,13 @@ where
         query = query.bind(b);
     }
     let updated = query.fetch_one(&mut *tx).await?;
+    if matches!(updated.2.as_str(), "declined" | "cancelled") {
+        sqlx::query("DELETE FROM game_secrets WHERE game_id=$1 AND couple_id=$2")
+            .bind(id)
+            .bind(couple_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(updated)
 }
@@ -1276,6 +1348,7 @@ pub async fn games_accept(
     )
     .await?;
     state.notify_partner(couple_id, auth.user_id, "game_accepted", id.to_string());
+    room_game(&state, couple_id, auth.user_id, id, "accepted");
     Ok(Json(game_json(&row, auth.user_id)))
 }
 
@@ -1302,6 +1375,7 @@ pub async fn games_decline(
         vec![],
     )
     .await?;
+    room_game(&state, couple_id, auth.user_id, id, "declined");
     Ok(Json(game_json(&row, auth.user_id)))
 }
 
@@ -1328,6 +1402,7 @@ pub async fn games_cancel(
         vec![],
     )
     .await?;
+    room_game(&state, couple_id, auth.user_id, id, "cancelled");
     Ok(Json(game_json(&row, auth.user_id)))
 }
 
@@ -1338,6 +1413,9 @@ pub async fn games_resign(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
+    if crate::games1819::is_kind(&load_game(&state, couple_id, id).await?.1) {
+        return crate::games1819::resign(State(state), auth, Path(id.to_string())).await;
+    }
     let partner = partner_id(&state, couple_id, auth.user_id)
         .await?
         .ok_or_else(|| ApiError::bad_request("no_partner"))?;
@@ -1357,6 +1435,32 @@ pub async fn games_resign(
     )
     .await?;
     state.notify_partner(couple_id, auth.user_id, "game_finished", id.to_string());
+    room_game(&state, couple_id, auth.user_id, id, "finished");
+    // Resignation pays the participation reward only when the game already
+    // met the thresholds, and never the winner bonus.
+    let users = crate::economy::members(&state, couple_id).await?;
+    let duration_secs: i64 =
+        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM (now() - created_at))::bigint FROM games WHERE id=$1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM game_turns WHERE game_id=$1")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    crate::economy::award_game(
+        &state,
+        couple_id,
+        id,
+        &row.1,
+        None,
+        false,
+        turns,
+        duration_secs,
+        &users,
+        auth.today(&state.config),
+    )
+    .await?;
     Ok(Json(game_json(&row, auth.user_id)))
 }
 
@@ -1376,6 +1480,9 @@ pub async fn games_finish(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
+    if crate::games1819::is_kind(&load_game(&state, couple_id, id).await?.1) {
+        return Err(ApiError::conflict("server_managed_game"));
+    }
     if let Some(s) = &body.state {
         check_json_size(s, MAX_STATE_BYTES, "state_too_large")?;
     }
@@ -1418,6 +1525,33 @@ pub async fn games_finish(
     .await?;
     tx.commit().await?;
     state.notify_partner(couple_id, auth.user_id, "game_finished", id.to_string());
+    room_game(&state, couple_id, auth.user_id, id, "finished");
+    // Arcade participation reward (Phase 4 of the economy): both partners
+    // are paid only when the session lasted and genuinely progressed, and
+    // the winner bonus only on a natural finish. Abandoned games pay 0.
+    let users = crate::economy::members(&state, couple_id).await?;
+    let duration_secs: i64 =
+        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM (now() - created_at))::bigint FROM games WHERE id=$1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM game_turns WHERE game_id=$1")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    crate::economy::award_game(
+        &state,
+        couple_id,
+        id,
+        &updated.1,
+        if updated.8 { None } else { updated.7 },
+        true,
+        turns,
+        duration_secs,
+        &users,
+        auth.today(&state.config),
+    )
+    .await?;
     Ok(Json(game_json(&updated, auth.user_id)))
 }
 
@@ -1444,6 +1578,11 @@ pub async fn games_turn(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
+    if crate::games1819::is_kind(&load_game(&state, couple_id, id).await?.1) {
+        return crate::games1819::turn(
+            State(state), auth, Path(id.to_string()), Json(body),
+        ).await;
+    }
     check_json_size(&body.mv, MAX_MOVE_BYTES, "move_too_large")?;
     check_json_size(&body.state, MAX_STATE_BYTES, "state_too_large")?;
     let partner = partner_id(&state, couple_id, auth.user_id).await?;
@@ -1503,8 +1642,278 @@ pub async fn games_turn(
     tx.commit().await?;
     if next_turn != Some(auth.user_id) {
         state.notify_partner(couple_id, auth.user_id, "game_turn", id.to_string());
+        room_game(&state, couple_id, auth.user_id, id, "turn");
     }
     let mut out = game_json(&updated, auth.user_id);
     out["seq"] = json!(seq);
     Ok(Json(out))
+}
+
+
+// ---------- location ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocationBody {
+    pub lat: f64,
+    pub lng: f64,
+}
+
+/// Latest point only (audit M4): one row per partner, overwritten.
+pub async fn location_put(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<LocationBody>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    if !body.lat.is_finite()
+        || !body.lng.is_finite()
+        || !(-90.0..=90.0).contains(&body.lat)
+        || !(-180.0..=180.0).contains(&body.lng)
+    {
+        return Err(ApiError::bad_request("invalid_location"));
+    }
+    state.rate_limit(&format!("location:{}", auth.user_id), 240, 3600)?;
+    sqlx::query(
+        "INSERT INTO locations (couple_id, user_id, lat, lng, updated_at)
+         VALUES ($1,$2,$3,$4,now())
+         ON CONFLICT (couple_id, user_id)
+         DO UPDATE SET lat=EXCLUDED.lat, lng=EXCLUDED.lng, updated_at=now()",
+    )
+    .bind(couple_id)
+    .bind(auth.user_id)
+    .bind(body.lat)
+    .bind(body.lng)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Sharing switched off: the stored point is deleted, not just hidden.
+pub async fn location_clear(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    sqlx::query("DELETE FROM locations WHERE couple_id=$1 AND user_id=$2")
+        .bind(couple_id)
+        .bind(auth.user_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The partner's latest point, if they share one.
+pub async fn location_get(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let row: Option<(f64, f64, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT lat, lng, updated_at FROM locations
+         WHERE couple_id=$1 AND user_id <> $2",
+    )
+    .bind(couple_id)
+    .bind(auth.user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let partner = row.map(|(lat, lng, at)| {
+        json!({ "lat": lat, "lng": lng, "updated_at": at })
+    });
+    Ok(Json(json!({ "partner": partner })))
+}
+
+// ---------- drawings ----------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrawingBody {
+    pub media_id: Uuid,
+    pub caption: Option<String>,
+}
+
+// A drawing joined with its media row, flat: drawing id, author id, caption,
+// created_at, then the MediaRow columns (12 columns in total; sqlx maps
+// flat tuples only).
+type DrawingRow = (
+    Uuid,
+    Uuid,
+    Option<String>,
+    DateTime<Utc>,
+    Uuid,
+    Uuid,
+    String,
+    String,
+    i64,
+    String,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+);
+
+const DRAWING_SELECT: &str =
+    "SELECT d.id, d.author_id, d.caption, d.created_at,
+            m.id, m.uploader_id, m.object_key, m.content_type, m.content_length,
+            m.status, m.created_at, m.ready_at
+     FROM drawings d JOIN media_objects m ON m.id = d.media_id";
+
+fn drawing_json(state: &AppState, r: &DrawingRow, me: Uuid) -> Value {
+    let media: MediaRow = (r.4, r.5, r.6, r.7, r.8, r.9, r.10, r.11);
+    json!({
+        "id": r.0, "author_id": r.1, "mine": r.1 == me,
+        "caption": r.2, "created_at": r.3,
+        "media": media_json(state, &media, me),
+    })
+}
+
+/// Save a drawing: the uploaded PNG's media id plus an optional caption.
+pub async fn drawings_create(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<DrawingBody>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let couple_id = auth.require_couple()?;
+    let caption = opt_text(&body.caption, 200, "invalid_drawing")?;
+    let media = load_media(&state, couple_id, body.media_id).await?;
+    if media.5 != "ready" || media.1 != auth.user_id {
+        return Err(ApiError::bad_request("invalid_media"));
+    }
+    let id = Uuid::new_v4();
+    let created: DateTime<Utc> = sqlx::query_scalar(
+        "INSERT INTO drawings (id, couple_id, author_id, media_id, caption)
+         VALUES ($1,$2,$3,$4,$5) RETURNING created_at",
+    )
+    .bind(id)
+    .bind(couple_id)
+    .bind(auth.user_id)
+    .bind(body.media_id)
+    .bind(&caption)
+    .fetch_one(&state.pool)
+    .await?;
+    state.notify_partner(couple_id, auth.user_id, "drawing", id.to_string());
+    crate::economy::on_drawing(
+        &state,
+        couple_id,
+        auth.user_id,
+        id,
+        auth.today(&state.config),
+    )
+    .await?;
+    let row: DrawingRow = (
+        id,
+        auth.user_id,
+        caption,
+        created,
+        media.0,
+        media.1,
+        media.2,
+        media.3,
+        media.4,
+        media.5,
+        media.6,
+        media.7,
+    );
+    Ok((StatusCode::CREATED, Json(drawing_json(&state, &row, auth.user_id))))
+}
+
+/// Newest first, both partners' drawings.
+pub async fn drawings_list(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let rows: Vec<DrawingRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "{DRAWING_SELECT} WHERE d.couple_id = $1
+         ORDER BY d.created_at DESC LIMIT $2"
+    )))
+    .bind(couple_id)
+    .bind(limit(&q, 30, 100))
+    .fetch_all(&state.pool)
+    .await?;
+    let drawings: Vec<Value> = rows
+        .iter()
+        .map(|r| drawing_json(&state, r, auth.user_id))
+        .collect();
+    Ok(Json(json!({ "drawings": drawings })))
+}
+
+/// Only the author deletes their drawing; its media row and R2 object go too.
+pub async fn drawings_delete(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let id = parse_id(&id)?;
+    let deleted: Option<(Uuid,)> = sqlx::query_as(
+        "DELETE FROM drawings WHERE id=$1 AND couple_id=$2 AND author_id=$3
+         RETURNING media_id",
+    )
+    .bind(id)
+    .bind(couple_id)
+    .bind(auth.user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((media_id,)) = deleted else {
+        return Err(ApiError::not_found());
+    };
+    let media = load_media(&state, couple_id, media_id).await;
+    sqlx::query("DELETE FROM media_objects WHERE id=$1 AND couple_id=$2")
+        .bind(media_id)
+        .bind(couple_id)
+        .execute(&state.pool)
+        .await?;
+    if let (Ok(row), Some(cfg)) = (media, state.media.clone()) {
+        object_delete(cfg, row.2).await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- unlink ----------
+
+/// Deletes the house and everything shared in it (unlink). Uploaded media
+/// goes from R2 best-effort first; every row goes in one transaction.
+pub async fn wipe_house(state: &AppState, couple_id: Uuid) -> ApiResult<()> {
+    let keys: Vec<String> =
+        sqlx::query_scalar("SELECT object_key FROM media_objects WHERE couple_id=$1")
+            .bind(couple_id)
+            .fetch_all(&state.pool)
+            .await?;
+    if let Some(cfg) = state.media.clone() {
+        for key in keys {
+            object_delete(cfg.clone(), key).await;
+        }
+    }
+    let mut tx = state.pool.begin().await?;
+    for sql in [
+        "DELETE FROM promises WHERE couple_id=$1",
+        "DELETE FROM custom_rewards WHERE couple_id=$1",
+        "DELETE FROM house_items WHERE couple_id=$1",
+        "DELETE FROM user_items WHERE couple_id=$1",
+        "DELETE FROM economy_requests WHERE couple_id=$1",
+        "DELETE FROM coin_ledger WHERE couple_id=$1",
+        "DELETE FROM affection_xp WHERE couple_id=$1",
+        "DELETE FROM memories WHERE couple_id=$1",
+        "DELETE FROM drawings WHERE couple_id=$1",
+        "DELETE FROM media_objects WHERE couple_id=$1",
+        "DELETE FROM locations WHERE couple_id=$1",
+        "DELETE FROM love_notes WHERE couple_id=$1",
+        "DELETE FROM plans WHERE couple_id=$1",
+        "DELETE FROM bucket_items WHERE couple_id=$1",
+        "DELETE FROM game_turns WHERE couple_id=$1",
+        "DELETE FROM games WHERE couple_id=$1",
+        "DELETE FROM canvas_events WHERE couple_id=$1",
+        "DELETE FROM spark_answers WHERE couple_id=$1",
+        "DELETE FROM quiz_answers WHERE couple_id=$1",
+        "DELETE FROM pairing_codes WHERE couple_id=$1",
+        "DELETE FROM couple_members WHERE couple_id=$1",
+        "DELETE FROM couples WHERE id=$1",
+    ] {
+        sqlx::query(sql)
+            .bind(couple_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }

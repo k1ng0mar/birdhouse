@@ -1,0 +1,162 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+import 'api_client.dart';
+import 'session.dart';
+
+/// FCM wake-ups (audit M2: type + opaque id only, never content). The
+/// notification text is composed here from the type; the app fetches the
+/// real content from our own server after waking.
+///
+/// Needs a Firebase project: android/app/google-services.json at build
+/// time and FCM_SERVICE_ACCOUNT_FILE on the server. Without it [enable]
+/// returns false and the Profile toggle stays off.
+@pragma('vm:entry-point')
+Future<void> _onBackgroundMessage(RemoteMessage message) async {
+  // Data-only wake-ups while killed: the OS wakes the app; fresh content
+  // arrives on next open or resume.
+}
+
+abstract final class PushService {
+  static bool _ready = false;
+  static final _local = FlutterLocalNotificationsPlugin();
+
+  /// Set by main.dart: opens the tab that suits a push [type].
+  static void Function(String type)? onOpen;
+
+  static Future<bool> init() async {
+    if (_ready) return true;
+    try {
+      await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(_onBackgroundMessage);
+      const android = AndroidInitializationSettings('@mipmap/ic_launcher');
+      await _local.initialize(
+        const InitializationSettings(android: android),
+        onDidReceiveNotificationResponse: (response) {
+          final type = response.payload;
+          if (type != null) onOpen?.call(type);
+        },
+      );
+      const channel = AndroidNotificationChannel(
+        'birdhouse',
+        'Birdhouse',
+        description: 'Notes, Spark answers, plans, drawings and games.',
+        importance: Importance.high,
+      );
+      await _local
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.createNotificationChannel(channel);
+      FirebaseMessaging.onMessage.listen(_onForeground);
+      FirebaseMessaging.onMessageOpenedApp.listen((m) {
+        onOpen?.call(m.data['type'] as String? ?? '');
+      });
+      final initial = await FirebaseMessaging.instance.getInitialMessage();
+      if (initial != null) onOpen?.call(initial.data['type'] as String? ?? '');
+      _ready = true;
+      return true;
+    } catch (_) {
+      // No google-services.json in this build, or no Play services.
+      return false;
+    }
+  }
+
+  /// Asks for notification permission and registers this device's token.
+  /// Returns false when push is unavailable or refused.
+  static Future<bool> enable() async {
+    if (!await init()) return false;
+    try {
+      final settings = await FirebaseMessaging.instance.requestPermission();
+      if (settings.authorizationStatus == AuthorizationStatus.denied) {
+        return false;
+      }
+      await registerToken();
+      FirebaseMessaging.instance.onTokenRefresh.listen((token) async {
+        if (!api.configured) return;
+        try {
+          await api.registerPush(token);
+        } catch (_) {
+          // Next open registers it again.
+        }
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sends the current FCM token to the server (no-op when unavailable).
+  static Future<void> registerToken() async {
+    if (!api.configured) return;
+    try {
+      await init();
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token == null) return;
+      await api.registerPush(token);
+    } catch (_) {
+      // Push stays unregistered; the app still works.
+    }
+  }
+
+  /// Sign out: forget the token on the server and on this phone.
+  static Future<void> disable() async {
+    try {
+      await api.unregisterPush();
+    } catch (_) {
+      // Offline sign out still clears locally.
+    }
+    try {
+      await FirebaseMessaging.instance.deleteToken();
+    } catch (_) {
+      // Firebase not in this build.
+    }
+  }
+
+  static Future<void> _onForeground(RemoteMessage message) async {
+    final type = message.data['type'] as String? ?? '';
+    // Refresh what is on screen and on the widgets while we are here.
+    await Session.refresh();
+    try {
+      await _local.show(
+        DateTime.now().millisecondsSinceEpoch ~/ 1000,
+        'Birdhouse',
+        _copy(type),
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'birdhouse',
+            'Birdhouse',
+            channelDescription:
+                'Notes, Spark answers, plans, drawings and games.',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+        ),
+        payload: type,
+      );
+    } catch (_) {
+      // A notification that cannot show is not worth failing over.
+    }
+  }
+
+  /// Never content: the text is composed from the type alone.
+  static String _copy(String type) => switch (type) {
+    'note' => '${Couple.partnerName} left you a note.',
+    'spark' => '${Couple.partnerName} answered the Daily Spark.',
+    'quiz' => '${Couple.partnerName} finished a quiz.',
+    'drawing' => '${Couple.partnerName} sent a drawing.',
+    'plan' => '${Couple.partnerName} added a plan.',
+    'bucket' => '${Couple.partnerName} added a bucket list idea.',
+    'memory' => '${Couple.partnerName} added a memory.',
+    'gift' => '${Couple.partnerName} sent you something.',
+    'promise' => 'A promise moved forward.',
+    'pairing' => '${Couple.partnerName} is here.',
+    'unlink' => '${Couple.partnerName} unlinked the house.',
+    'game_invite' => '${Couple.partnerName} invited you to a game.',
+    'game_accepted' => '${Couple.partnerName} accepted the game.',
+    'game_turn' => 'Your move in a game.',
+    'game_finished' => 'A game finished.',
+    _ => 'New from ${Couple.partnerName}.',
+  };
+}

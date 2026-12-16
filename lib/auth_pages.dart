@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'api_client.dart';
 import 'app_config.dart';
-import 'demo_data.dart';
 import 'theme.dart';
 
 /// Auth: username + password is the whole account. No email, no PIN.
@@ -15,8 +16,8 @@ import 'theme.dart';
 /// (step 1), recovery code (step 2), pairing invite (step 3), and the
 /// new-device restore variant of sign in.
 ///
-/// Integration point (main.dart `_Gate`, replacing PairingPage):
-///   return AuthFlow(onComplete: () => setState(() => _paired = true));
+/// Integration point (main.dart `_Gate`): `AuthFlow(onComplete: ...)`, with
+/// `startAtPairing` when a restored session has no partner yet.
 /// Individual pages are public too, if the gate ever needs one alone.
 ///
 /// Wired to the server via api_client.dart when AppConfig.serverUrl is
@@ -32,8 +33,8 @@ class AuthFlow extends StatefulWidget {
   /// skipped for later.
   final VoidCallback onComplete;
 
-  /// Start on the new-device restore screen instead of sign in.
-  final bool newDevice;
+  /// Start on the pair-up step: a restored session that has no partner yet.
+  final bool startAtPairing;
 
   /// Extra hook after a successful sign in / account creation.
   final void Function(String username, String password)? onSignIn;
@@ -53,7 +54,7 @@ class AuthFlow extends StatefulWidget {
   const AuthFlow({
     super.key,
     required this.onComplete,
-    this.newDevice = false,
+    this.startAtPairing = false,
     this.onSignIn,
     this.onCreateAccount,
     this.checkUsernameAvailability,
@@ -66,19 +67,38 @@ class AuthFlow extends StatefulWidget {
   State<AuthFlow> createState() => _AuthFlowState();
 }
 
-enum _Step { signIn, create, recovery, pairing, newDevice }
+enum _Step { signIn, create, recovery, pairing, recover }
 
 class _AuthFlowState extends State<AuthFlow> {
-  late _Step _step = widget.newDevice ? _Step.newDevice : _Step.signIn;
-  String _username = Demo.selfName.toLowerCase();
+  late _Step _step = widget.startAtPairing ? _Step.pairing : _Step.signIn;
+  String _username = '';
   late String _recoveryCode = widget.recoveryCode;
   late String _inviteCode = api.configured ? '' : widget.inviteCode;
   int _placeholderCodes = 0;
   bool _busy = false;
   String? _error;
 
+  @override
+  void initState() {
+    super.initState();
+    // Restored session with no partner: show whatever the server can give
+    // this account, which is the "make a new code" affordance.
+    if (widget.startAtPairing && api.configured) _loadInviteCode();
+  }
+
   String _message(Object e) =>
       e is ApiException ? e.message : 'Something went wrong. Try again.';
+
+  /// The device's IANA timezone, or null when it cannot be read.
+  static Future<String?> deviceTimezone() async {
+    try {
+      final dynamic tz = await FlutterTimezone.getLocalTimezone();
+      final name = tz is String ? tz : tz.identifier as String;
+      return name.isEmpty ? null : name;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> _signedIn(String username, String password) async {
     if (_busy) return;
@@ -94,6 +114,14 @@ class _AuthFlowState extends State<AuthFlow> {
     try {
       await api.login(username, password);
       widget.onSignIn?.call(username, password);
+      final tz = await deviceTimezone();
+      if (tz != null) {
+        try {
+          await api.setTimezone(tz);
+        } catch (_) {
+          // The server's fallback offset still applies until next resume.
+        }
+      }
       final me = await api.me();
       if (!mounted) return;
       if (me.paired) {
@@ -129,7 +157,11 @@ class _AuthFlowState extends State<AuthFlow> {
       _error = null;
     });
     try {
-      _recoveryCode = await api.register(username, password);
+      _recoveryCode = await api.register(
+        username,
+        password,
+        timezone: await deviceTimezone(),
+      );
       widget.onCreateAccount?.call(username, password);
       if (mounted) {
         setState(() {
@@ -145,8 +177,11 @@ class _AuthFlowState extends State<AuthFlow> {
   }
 
   /// Invite code for the pairing step. The server stores only a hash, so
-  /// an existing house cannot re-show its code: regenerate is the only
-  /// way to display one, and the previous code goes inert.
+  /// an existing house cannot re-show its code. It is not regenerated here
+  /// either: regenerating marks the old code inert and deactivates both
+  /// members, which would silently kill a code already sent to the partner
+  /// every time this account signed in. The page offers "New code" instead,
+  /// with the consequences spelled out.
   Future<void> _loadInviteCode() async {
     try {
       final code = await api.pairingCreate();
@@ -156,12 +191,32 @@ class _AuthFlowState extends State<AuthFlow> {
         if (mounted) setState(() => _error = e.message);
         return;
       }
-      try {
-        final code = await api.pairingRegenerate();
-        if (mounted) setState(() => _inviteCode = code);
-      } catch (e) {
-        if (mounted) setState(() => _error = _message(e));
+      if (mounted) setState(() => _inviteCode = '');
+    }
+  }
+
+  /// After a successful recovery: this phone is signed in already, so go to
+  /// the house when paired, or to the pair-up step when not.
+  Future<void> _recovered(String username) async {
+    if (!api.configured) {
+      widget.onComplete();
+      return;
+    }
+    try {
+      final me = await api.me();
+      if (!mounted) return;
+      if (me.paired) {
+        widget.onComplete();
+      } else {
+        setState(() {
+          _username = username;
+          _error = null;
+          _step = _Step.pairing;
+        });
+        await _loadInviteCode();
       }
+    } catch (e) {
+      if (mounted) setState(() => _error = _message(e));
     }
   }
 
@@ -191,6 +246,10 @@ class _AuthFlowState extends State<AuthFlow> {
       _Step.signIn => SignInPage(
         errorText: _error,
         onSignIn: _signedIn,
+        onForgotPassword: () => setState(() {
+          _error = null;
+          _step = _Step.recover;
+        }),
         onCreateAccount: () => setState(() => _step = _Step.create),
       ),
       _Step.create => CreateAccountPage(
@@ -215,7 +274,12 @@ class _AuthFlowState extends State<AuthFlow> {
       _Step.pairing => PairingInvitePage(
         inviteCode: _inviteCode,
         errorText: _error,
-        onBack: () => setState(() => _step = _Step.recovery),
+        backLabel: widget.startAtPairing ? 'Sign in' : 'Recovery code',
+        onBack: () => setState(() {
+          _error = null;
+          // A restored session has no recovery step behind it.
+          _step = widget.startAtPairing ? _Step.signIn : _Step.recovery;
+        }),
         onPair: _pair,
         onSkip: widget.onComplete,
         onRegenerateCode: () async {
@@ -223,8 +287,9 @@ class _AuthFlowState extends State<AuthFlow> {
           if (next != null && next.isNotEmpty) return next;
           if (api.configured) {
             try {
-              _inviteCode = await api.pairingRegenerate();
-              return _inviteCode;
+              final code = await api.pairingRegenerate();
+              if (mounted) setState(() => _inviteCode = code);
+              return code;
             } catch (e) {
               if (mounted) setState(() => _error = _message(e));
               return null;
@@ -232,14 +297,19 @@ class _AuthFlowState extends State<AuthFlow> {
           }
           // shortcut: demo mode cycles placeholder codes.
           const placeholders = ['R4T8WN2K', 'P3X6KD9Q', 'W9Q2HT7M'];
-          _inviteCode = placeholders[_placeholderCodes++ % placeholders.length];
+          if (mounted) {
+            _inviteCode = placeholders[_placeholderCodes++ % placeholders.length];
+          }
           return _inviteCode;
         },
       ),
-      _Step.newDevice => NewDeviceSignInPage(
+      _Step.recover => RecoverPasswordPage(
         initialUsername: _username,
-        errorText: _error,
-        onSignIn: _signedIn,
+        onRecovered: _recovered,
+        onBack: () => setState(() {
+          _error = null;
+          _step = _Step.signIn;
+        }),
       ),
     };
   }
@@ -783,12 +853,13 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
                 label: 'Save code',
                 ghost: true,
                 icon: Icons.file_download_outlined,
-                // shortcut: no file/share wiring yet; copy is the path.
                 onTap:
                     widget.onSaveCode ??
-                    () => _snack(
-                      context,
-                      'Saving to a file is not wired up yet. Copy the code instead.',
+                    () => Share.share(
+                      'Birdhouse recovery code for ${widget.username}: '
+                      '${widget.recoveryCode}\n\n'
+                      'Keep it somewhere safe: it is the only way back in if '
+                      'you forget your password.',
                     ),
               ),
             ),
@@ -898,6 +969,10 @@ class PairingInvitePage extends StatefulWidget {
   final FutureOr<String?> Function()? onRegenerateCode;
   final String? errorText;
 
+  /// What the back link says: a restored session came from sign in, not
+  /// from the recovery code.
+  final String backLabel;
+
   const PairingInvitePage({
     super.key,
     required this.inviteCode,
@@ -907,6 +982,7 @@ class PairingInvitePage extends StatefulWidget {
     this.onShareCode,
     this.onRegenerateCode,
     this.errorText,
+    this.backLabel = 'Recovery code',
   });
 
   @override
@@ -935,15 +1011,19 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
   }
 
   Future<void> _share() async {
+    if (_inviteCode.isEmpty) {
+      _snack(context, 'Make a new code first, then send it.');
+      return;
+    }
     if (widget.onShareCode != null) {
       widget.onShareCode!(_inviteCode);
       return;
     }
-    // shortcut: clipboard until a share sheet is wired in.
-    await Clipboard.setData(ClipboardData(text: _inviteCode));
-    if (mounted) {
-      _snack(context, 'Invite code copied. Send it to your partner.');
-    }
+    // Share sheet; the code is the whole invite (single use, 24h).
+    await Share.share(
+      'Join my Birdhouse house. Open Birdhouse, sign in, and enter this '
+      'invite code: $_inviteCode',
+    );
   }
 
   Future<void> _regenerate() async {
@@ -984,7 +1064,7 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
     return _Page(
       children: [
         if (widget.onBack != null)
-          _BackLink('Recovery code', onTap: widget.onBack!),
+          _BackLink(widget.backLabel, onTap: widget.onBack!),
         const _Steps(step: 3, label: 'Pair up'),
         const SizedBox(height: 24),
         _Headline(AppConfig.tagline),
@@ -1000,11 +1080,18 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
         const SizedBox(height: 13),
         Row(
           children: [
-            Icon(Icons.schedule, size: 18, color: colors.mutedForeground),
+            Icon(
+              _inviteCode.isEmpty ? Icons.info_outline : Icons.schedule,
+              size: 18,
+              color: colors.mutedForeground,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Expires in 24 hours · works once',
+                // A code cannot be shown twice: only its hash is stored.
+                _inviteCode.isEmpty
+                    ? 'No live code. Make a new one for your partner.'
+                    : 'Expires in 24 hours · works once',
                 style: Nest.ui(
                   14,
                   19,
@@ -1107,100 +1194,152 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
   }
 }
 
-/// 05 New-device sign in: same username + password, house restores, the
-/// other device is signed out (server revokes its session).
-class NewDeviceSignInPage extends StatefulWidget {
-  final void Function(String username, String password) onSignIn;
+/// 05 Forgot password: username + recovery code + new password. There is
+/// no email reset, so the recovery code is the only way back. On success
+/// the server issues a fresh code (shown once) and signs this phone in.
+class RecoverPasswordPage extends StatefulWidget {
   final String initialUsername;
-  final VoidCallback? onUseRecoveryCode;
-  final String? errorText;
+  final void Function(String username) onRecovered;
+  final VoidCallback onBack;
 
-  const NewDeviceSignInPage({
+  const RecoverPasswordPage({
     super.key,
-    required this.onSignIn,
-    this.initialUsername = '',
-    this.onUseRecoveryCode,
-    this.errorText,
+    required this.initialUsername,
+    required this.onRecovered,
+    required this.onBack,
   });
 
   @override
-  State<NewDeviceSignInPage> createState() => _NewDeviceSignInPageState();
+  State<RecoverPasswordPage> createState() => _RecoverPasswordPageState();
 }
 
-class _NewDeviceSignInPageState extends State<NewDeviceSignInPage> {
-  late final _username = TextEditingController(
-    // shortcut: demo name until the gate passes the known username.
-    text: widget.initialUsername.isEmpty
-        ? Demo.selfName.toLowerCase()
-        : widget.initialUsername,
-  );
+class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
+  late final _username = TextEditingController(text: widget.initialUsername);
+  final _code = TextEditingController();
   final _password = TextEditingController();
+  bool _busy = false;
+  String? _error;
+  String? _newCode;
+  String _recoveredUser = '';
 
   bool get _ready =>
-      _username.text.trim().isNotEmpty && _password.text.isNotEmpty;
+      _username.text.trim().isNotEmpty &&
+      _code.text.trim().isNotEmpty &&
+      _password.text.length >= 10;
 
   @override
   void dispose() {
     _username.dispose();
+    _code.dispose();
     _password.dispose();
     super.dispose();
   }
 
-  void _submit() {
-    if (_ready) widget.onSignIn(_username.text.trim(), _password.text);
+  Future<void> _submit() async {
+    if (!_ready || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final username = _username.text.trim();
+      final code = await api.recover(
+        username,
+        _code.text.trim(),
+        _password.text,
+      );
+      if (!mounted) return;
+      setState(() {
+        _newCode = code;
+        _recoveredUser = username;
+        _busy = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e is ApiException
+              ? e.message
+              : 'Could not recover. Try again.';
+        });
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final code = _newCode;
+    if (code != null) {
+      return _Page(
+        children: [
+          const SizedBox(height: 14),
+          const _Headline('Your new\nrecovery code'),
+          const SizedBox(height: 8),
+          const _Sub(
+            'Your password is changed and this phone is signed in. The old '
+            'recovery code is dead. Save this one somewhere safe.',
+          ),
+          const SizedBox(height: 22),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+            decoration: BoxDecoration(
+              color: colors.foreground,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'RECOVERY CODE',
+                  style: Nest.ui(
+                    12,
+                    16,
+                    FontWeight.w700,
+                    color: colors.background.withValues(alpha: 0.7),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SelectableText(
+                  code,
+                  style: Nest.display(
+                    24,
+                    29,
+                    FontWeight.w800,
+                    color: colors.background,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _Button(
+            label: 'Copy code',
+            ghost: true,
+            icon: Icons.content_copy_outlined,
+            onTap: () async {
+              await Clipboard.setData(ClipboardData(text: code));
+              if (mounted) _snack(context, 'Recovery code copied.');
+            },
+          ),
+          const Spacer(),
+          _Button(
+            label: 'Continue',
+            onTap: () => widget.onRecovered(_recoveredUser),
+          ),
+        ],
+      );
+    }
     return _Page(
       children: [
-        Row(
-          children: [
-            const BirdhouseMark(size: 44),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Wordmark(size: 24),
-                  Text(
-                    AppConfig.tagline,
-                    style: Nest.ui(
-                      14,
-                      18,
-                      FontWeight.w500,
-                      color: colors.mutedForeground,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: Nest.partnerA(context).withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                'New device',
-                style: Nest.ui(
-                  13,
-                  17,
-                  FontWeight.w700,
-                  color: Nest.partnerAText(context),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 34),
-        const _Headline('New phone,\nsame house'),
+        const SizedBox(height: 14),
+        const _Headline('Use your\nrecovery code'),
         const SizedBox(height: 8),
         const _Sub(
-          'Sign in and your house restores from your server. Drawings, '
-          'notes, plans and your streak all come back with you.',
+          'There is no email reset. Enter the recovery code you saved at '
+          'setup and choose a new password. You will get a fresh recovery '
+          'code afterwards.',
         ),
         const SizedBox(height: 26),
         _Field(
@@ -1212,61 +1351,40 @@ class _NewDeviceSignInPageState extends State<NewDeviceSignInPage> {
         ),
         const SizedBox(height: 18),
         _Field(
-          label: 'Password',
+          label: 'Recovery code',
+          controller: _code,
+          hint: 'XXXX-XXXX-XXXX-XXXX',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 18),
+        _Field(
+          label: 'New password',
           controller: _password,
-          hint: 'Your password',
+          hint: 'At least 10 characters',
           password: true,
-          autofillHints: const [AutofillHints.password],
+          autofillHints: const [AutofillHints.newPassword],
           textInputAction: TextInputAction.done,
           onChanged: (_) => setState(() {}),
           onSubmitted: (_) => _submit(),
         ),
-        const SizedBox(height: 24),
-        const _NoteCard(
-          icon: Icons.smartphone_outlined,
-          title: 'One device at a time',
-          body:
-              'Signing in here signs out your other device. Your partner '
-              'stays signed in on theirs.',
-        ),
-        if (widget.errorText != null) ...[
+        if (_error != null) ...[
           const SizedBox(height: 14),
-          _ErrorText(widget.errorText!),
+          _ErrorText(_error!),
         ],
         const Spacer(),
         const SizedBox(height: 16),
-        _Button(label: 'Sign in and restore', onTap: _ready ? _submit : null),
-        const SizedBox(height: 16),
-        Center(
-          child: Text.rich(
-            TextSpan(
-              text: 'Forgot your password? ',
-              children: [
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: _Link(
-                    'Use your recovery code',
-                    onTap:
-                        widget.onUseRecoveryCode ??
-                        () => _recoveryHelp(context),
-                  ),
-                ),
-              ],
-            ),
-            style: Nest.ui(
-              14,
-              19,
-              FontWeight.w500,
-              color: colors.mutedForeground,
-            ),
-          ),
+        _Button(
+          label: _busy ? 'Checking…' : 'Set new password',
+          onTap: _ready && !_busy ? _submit : null,
         ),
+        const SizedBox(height: 12),
+        Center(child: _Link('Back to sign in', onTap: widget.onBack)),
       ],
     );
   }
 }
 
-// Shared pieces, matching login.html and pairing_page.dart.
+// Shared pieces, matching login.html.
 
 void _snack(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(
@@ -1275,18 +1393,17 @@ void _snack(BuildContext context, String message) {
 }
 
 /// There is no email reset; the recovery code is the only way back.
-/// shortcut: explanation only; the recover endpoint exists but has no
-/// screen yet (username + recovery code + new password).
-void _recoveryHelp(BuildContext context) {
-  showDialog<void>(
+/// (Sign-in links to [RecoverPasswordPage] through `onForgotPassword`.)
+Future<void> _recoveryHelp(BuildContext context) async {
+  await showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Use your recovery code'),
       content: const Text(
         'There is no email reset. The recovery code you saved at setup is '
         'the only way back into your house if you forget your password.\n\n'
-        'If you are still signed in on another device, you can make a new '
-        'recovery code in Profile.',
+        'If you are still signed in, you can make a new recovery code in '
+        'Profile.',
       ),
       actions: [
         TextButton(

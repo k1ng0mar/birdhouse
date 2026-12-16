@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
 import 'demo_data.dart';
+import 'drawings_page.dart';
+import 'session.dart';
 import 'theme.dart';
 
 /// Draw: one shared canvas, both partners. Tools, colours and pen sizes per
@@ -13,9 +17,10 @@ import 'theme.dart';
 /// game). Love notes compose from here and land on the partner's widget.
 /// With a server configured, strokes and text relay live over the canvas
 /// WebSocket and the partner's arrive the same way; presence is real.
+/// Sending a drawing renders the canvas to a PNG, uploads it and saves it as
+/// a drawing on the server; the partner's Canvas widget shows it.
 /// shortcut: no server configured means demo mode, local-only canvas with
-/// the seeded doodle. Love notes have no server endpoint yet, so sending
-/// one is still a local confirmation in both modes.
+/// the seeded doodle; nothing is uploaded or sent.
 class DrawPage extends StatefulWidget {
   /// True while fullscreen, so the shell can drop its nav bar.
   final ValueChanged<bool>? onFullscreenChanged;
@@ -160,6 +165,7 @@ class _DrawPageState extends State<DrawPage> {
   Color _color = Nest.cobalt;
   double _width = 6;
   bool _fullscreen = false;
+  bool _sending = false;
 
   static const _palette = [
     Nest.cobalt,
@@ -251,23 +257,83 @@ class _DrawPageState extends State<DrawPage> {
     _resyncAll();
   }
 
-  void _sent(String what) {
+  void _toast(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          api.configured && what == 'Drawing'
-              ? 'Already shared live on your canvas'
-              : '$what sent to ${Demo.partnerName}\'s widget',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
+  }
+
+  /// Clears the canvas for both partners (the server relays a clear).
+  void _clear() {
+    if (_items.isEmpty) return;
+    setState(() {
+      _items.clear();
+      _undone.clear();
+    });
+    if (api.configured) api.sendCanvas('clear', {});
   }
 
   Future<void> _composeNote() async {
     final sent = await Navigator.of(context)
         .push<bool>(MaterialPageRoute(builder: (_) => const LoveNotePage()));
-    if (sent == true && mounted) _sent('Love note');
+    if (sent == true && mounted) {
+      _toast('Love note sent to ${Couple.partnerName}\'s widget.');
+    }
+  }
+
+  void _openDrawings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const DrawingsPage()),
+    );
+  }
+
+  /// Renders the canvas to a square PNG for the widget and the gallery.
+  Future<Uint8List?> _renderPng() async {
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    const size = Size(1024, 1024);
+    _CanvasPainter(
+      items: _items,
+      background: Nest.n0,
+      partnerColor: Nest.tangerineBase,
+      selfColor: Nest.cobalt,
+      caption: '',
+      captionColor: Nest.n900,
+      showSeed: false,
+    ).paint(canvas, size);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(1024, 1024);
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    return data?.buffer.asUint8List();
+  }
+
+  /// Uploads the canvas as a PNG and saves it as a drawing for both.
+  Future<void> _sendDrawing() async {
+    if (_items.isEmpty) {
+      _toast('Draw something first.');
+      return;
+    }
+    if (!api.configured) {
+      _toast('Add a server to send drawings to the widget.');
+      return;
+    }
+    if (_sending) return;
+    setState(() => _sending = true);
+    try {
+      final bytes = await _renderPng();
+      if (bytes == null) throw const ApiException('invalid_drawing');
+      final media = await api.uploadMedia(bytes, 'image/png');
+      await api.createDrawing(media.id);
+      await Session.publishWidgets();
+      if (mounted) _toast('Sent to ${Couple.partnerName}\'s widget.');
+    } catch (e) {
+      if (mounted) {
+        _toast(e is ApiException ? e.message : 'Could not send the drawing.');
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -309,7 +375,7 @@ class _DrawPageState extends State<DrawPage> {
                 ),
               ),
               _Avatar(
-                initial: Demo.partnerName[0],
+                initial: Couple.partnerName[0],
                 color: Nest.partnerB(context),
                 size: 44,
               ),
@@ -331,13 +397,16 @@ class _DrawPageState extends State<DrawPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                'Saved drawings',
-                style: Nest.ui(
-                  14,
-                  18,
-                  FontWeight.w500,
-                  color: colors.mutedForeground,
+              GestureDetector(
+                onTap: _openDrawings,
+                child: Text(
+                  'Saved drawings',
+                  style: Nest.ui(
+                    14,
+                    18,
+                    FontWeight.w700,
+                    color: colors.foreground,
+                  ),
                 ),
               ),
               Text(
@@ -392,7 +461,7 @@ class _DrawPageState extends State<DrawPage> {
     return Row(
       children: [
         _Avatar(
-          initial: Demo.partnerName[0],
+          initial: Couple.partnerName[0],
           color: Nest.partnerB(context),
           size: 34,
         ),
@@ -400,11 +469,34 @@ class _DrawPageState extends State<DrawPage> {
         Expanded(
           child: Text(
             !api.configured
-                ? '${Demo.partnerName} is drawing now'
+                ? '${Couple.partnerName} is drawing now'
                 : _partnerOnline
-                ? '${Demo.partnerName} is here now'
-                : '${Demo.partnerName} is not here right now',
+                ? '${Couple.partnerName} is here now'
+                : '${Couple.partnerName} is not here right now',
             style: Nest.ui(16, 20, FontWeight.w700, color: colors.foreground),
+          ),
+        ),
+        GestureDetector(
+          onTap: _items.isEmpty ? null : _clear,
+          child: Text(
+            'Clear',
+            style: Nest.ui(
+              15,
+              20,
+              FontWeight.w600,
+              color: _items.isEmpty
+                  ? colors.mutedForeground.withValues(alpha: 0.45)
+                  : colors.mutedForeground,
+            ),
+          ),
+        ),
+        Text(
+          '  ·  ',
+          style: Nest.ui(
+            15,
+            20,
+            FontWeight.w600,
+            color: colors.mutedForeground,
           ),
         ),
         GestureDetector(
@@ -622,7 +714,6 @@ class _DrawPageState extends State<DrawPage> {
               color: colors.background,
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.add, size: 20, color: colors.mutedForeground),
           ),
         ],
       ),
@@ -663,11 +754,12 @@ class _DrawPageState extends State<DrawPage> {
 
   Widget _sendButton(FColors colors) {
     return FilledButton(
-      onPressed: () => _sent('Drawing'),
+      onPressed: _sending ? null : _sendDrawing,
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(56),
         backgroundColor: colors.foreground,
         foregroundColor: colors.background,
+        disabledBackgroundColor: colors.muted,
         shape: const StadiumBorder(),
       ),
       child: Row(
@@ -676,7 +768,9 @@ class _DrawPageState extends State<DrawPage> {
           const Icon(Icons.send, size: 18),
           const SizedBox(width: 10),
           Text(
-            'Send to ${Demo.partnerName}\'s widget',
+            _sending
+                ? 'Sending…'
+                : 'Send to ${Couple.partnerName}\'s widget',
             style: Nest.ui(16, 20, FontWeight.w600),
           ),
         ],
@@ -910,12 +1004,59 @@ class LoveNotePage extends StatefulWidget {
 
 class _LoveNotePageState extends State<LoveNotePage> {
   final _controller = TextEditingController();
+  bool _sending = false;
+  String? _error;
+  String? _latestNote;
 
   static const _prompts = [
     'thinking of you',
     'proud of you today',
     'counting down to Saturday',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    if (api.configured) _loadLatest();
+  }
+
+  Future<void> _loadLatest() async {
+    try {
+      final notes = await api.notes();
+      final theirs = notes.where((n) => !n.mine).toList();
+      if (mounted) {
+        setState(() => _latestNote = theirs.isEmpty ? null : theirs.first.body);
+      }
+    } catch (_) {
+      // Leave the last-note line as it is; the send still works.
+    }
+  }
+
+  Future<void> _send() async {
+    final body = _controller.text.trim();
+    if (body.isEmpty || _sending) return;
+    if (!api.configured) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      await api.createNote(body);
+      await Session.publishWidgets();
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _error = e is ApiException ? e.message : 'Could not send the note.';
+        });
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -959,7 +1100,7 @@ class _LoveNotePageState extends State<LoveNotePage> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Short and sweet. It lands on ${Demo.partnerName}\'s widget.',
+                'Short and sweet. It lands on ${Couple.partnerName}\'s widget.',
                 style: Nest.ui(
                   15,
                   20,
@@ -981,13 +1122,13 @@ class _LoveNotePageState extends State<LoveNotePage> {
                     Row(
                       children: [
                         _Avatar(
-                          initial: Demo.selfName[0],
+                          initial: Couple.selfName[0],
                           color: Nest.partnerA(context),
                           size: 30,
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          'from ${Demo.selfName}',
+                          'from ${Couple.selfName}',
                           style: Nest.ui(
                             13,
                             16,
@@ -1075,7 +1216,7 @@ class _LoveNotePageState extends State<LoveNotePage> {
                 child: Row(
                   children: [
                     _Avatar(
-                      initial: Demo.partnerName[0],
+                      initial: Couple.partnerName[0],
                       color: Nest.partnerB(context),
                       size: 34,
                     ),
@@ -1085,7 +1226,8 @@ class _LoveNotePageState extends State<LoveNotePage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            Demo.partnerNote,
+                            _latestNote ??
+                                'No note from ${Couple.partnerName} yet.',
                             style: Nest.ui(
                               16,
                               20,
@@ -1094,7 +1236,7 @@ class _LoveNotePageState extends State<LoveNotePage> {
                             ),
                           ),
                           Text(
-                            'last note from ${Demo.partnerName}',
+                            'last note from ${Couple.partnerName}',
                             style: Nest.ui(
                               13,
                               17,
@@ -1109,10 +1251,21 @@ class _LoveNotePageState extends State<LoveNotePage> {
                 ),
               ),
               const SizedBox(height: 16),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    _error!,
+                    style: Nest.ui(
+                      14,
+                      19,
+                      FontWeight.w500,
+                      color: colors.destructive,
+                    ),
+                  ),
+                ),
               FilledButton(
-                onPressed: text.isEmpty
-                    ? null
-                    : () => Navigator.of(context).pop(true),
+                onPressed: text.isEmpty || _sending ? null : _send,
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(56),
                   backgroundColor: colors.foreground,
@@ -1126,7 +1279,9 @@ class _LoveNotePageState extends State<LoveNotePage> {
                     const Icon(Icons.send, size: 18),
                     const SizedBox(width: 10),
                     Text(
-                      'Send to ${Demo.partnerName}\'s widget',
+                      _sending
+                          ? 'Sending…'
+                          : 'Send to ${Couple.partnerName}\'s widget',
                       style: Nest.ui(16, 20, FontWeight.w600),
                     ),
                   ],

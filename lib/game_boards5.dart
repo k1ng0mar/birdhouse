@@ -3,8 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
-import 'demo_data.dart';
 import 'game_boards.dart';
+import 'session.dart';
 import 'shikaku_logic.dart';
 import 'theme.dart';
 
@@ -13,19 +13,32 @@ import 'theme.dart';
 /// around a numbered clue, its area must equal the clue, together the
 /// rectangles cover the board exactly. Rectangles keep the colour of
 /// whoever placed them. Same shell, standard menu, no nav in game.
+/// Boards grow in both directions rather than staying square: Easy 5×6,
+/// Medium 7×8, Hard 8×9.
 /// shortcut: local pass-and-play on one device, wire to the Rust
 /// realtime backend so partners solve from their own phones.
 
 enum _Difficulty {
-  easy('Easy', 5, 8, 4),
-  medium('Medium', 7, 12, 6),
-  hard('Hard', 9, 18, 9);
+  easy('Easy', 5, 6, 8, 4),
+  medium('Medium', 7, 8, 12, 6),
+  hard('Hard', 8, 9, 16, 8);
 
   final String label;
-  final int size;
+
+  /// Board cells across and down; not square, so each board keeps cells
+  /// the same size on both axes.
+  final int width;
+  final int height;
+
   final int maxArea;
   final int averageArea;
-  const _Difficulty(this.label, this.size, this.maxArea, this.averageArea);
+  const _Difficulty(
+    this.label,
+    this.width,
+    this.height,
+    this.maxArea,
+    this.averageArea,
+  );
 }
 
 class _Placed {
@@ -64,7 +77,8 @@ class _ShikakuState extends State<ShikakuPage> {
   void _newPuzzle(_Difficulty difficulty) {
     _difficulty = difficulty;
     _puzzle = generateShikaku(
-      difficulty.size,
+      difficulty.width,
+      difficulty.height,
       difficulty.maxArea,
       difficulty.averageArea,
       _random,
@@ -82,7 +96,8 @@ class _ShikakuState extends State<ShikakuPage> {
   bool get _solved => isShikakuSolved(
     [for (final p in _placed) p.rect],
     _puzzle.clues,
-    _puzzle.size,
+    _puzzle.width,
+    _puzzle.height,
   );
 
   int _placedBy(int player) => _placed.where((p) => p.player == player).length;
@@ -101,12 +116,13 @@ class _ShikakuState extends State<ShikakuPage> {
     );
   }
 
-  (int, int) _cellAt(Offset local, double boardSize) {
-    final pad = _boardPad(boardSize);
-    final cell = (boardSize - pad * 2) / _puzzle.size;
+  (int, int) _cellAt(Offset local, Size board) {
+    final pad = _boardPad(board.shortestSide);
+    final cellX = (board.width - pad * 2) / _puzzle.width;
+    final cellY = (board.height - pad * 2) / _puzzle.height;
     return (
-      ((local.dx - pad) / cell).floor().clamp(0, _puzzle.size - 1),
-      ((local.dy - pad) / cell).floor().clamp(0, _puzzle.size - 1),
+      ((local.dx - pad) / cellX).floor().clamp(0, _puzzle.width - 1),
+      ((local.dy - pad) / cellY).floor().clamp(0, _puzzle.height - 1),
     );
   }
 
@@ -188,13 +204,13 @@ class _ShikakuState extends State<ShikakuPage> {
       recentTurns: _turns,
       scores: [
         ('Placed', '${_placed.length} of ${_puzzle.clues.length}'),
-        (Demo.selfName, '${_placedBy(0)}'),
-        (Demo.partnerName, '${_placedBy(1)}'),
+        (Couple.selfName, '${_placedBy(0)}'),
+        (Couple.partnerName, '${_placedBy(1)}'),
       ],
       bannerPlayer: _player,
       bannerText: solved
           ? 'Solved together${_hints == 0 ? ', no hints' : ', $_hints hint${_hints == 1 ? '' : 's'}'}. '
-                '${Demo.selfName} ${_placedBy(0)}, ${Demo.partnerName} ${_placedBy(1)}.'
+                '${Couple.selfName} ${_placedBy(0)}, ${Couple.partnerName} ${_placedBy(1)}.'
           : _feedback ??
                 '${gamePlayerName(_player)}, drag a rectangle around a clue.',
       gameOver: solved,
@@ -220,7 +236,12 @@ class _ShikakuState extends State<ShikakuPage> {
                   child: GestureDetector(
                     onTap: () => setState(() => _newPuzzle(difficulty)),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      // §17: touch targets are at least 48 high.
+                      constraints: const BoxConstraints(minHeight: 48),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 14,
+                        horizontal: 8,
+                      ),
                       decoration: BoxDecoration(
                         color: difficulty == _difficulty
                             ? colors.foreground
@@ -228,15 +249,22 @@ class _ShikakuState extends State<ShikakuPage> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       alignment: Alignment.center,
-                      child: Text(
-                        '${difficulty.label} ${difficulty.size}×${difficulty.size}',
-                        style: Nest.ui(
-                          14,
-                          18,
-                          FontWeight.w700,
-                          color: difficulty == _difficulty
-                              ? colors.background
-                              : colors.foreground,
+                      // Three chips share one row on a narrow phone, so the
+                      // label scales down rather than clipping "Medium 7×8".
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '${difficulty.label} '
+                          '${difficulty.width}×${difficulty.height}',
+                          maxLines: 1,
+                          style: Nest.ui(
+                            14,
+                            18,
+                            FontWeight.w700,
+                            color: difficulty == _difficulty
+                                ? colors.background
+                                : colors.foreground,
+                          ),
                         ),
                       ),
                     ),
@@ -249,27 +277,40 @@ class _ShikakuState extends State<ShikakuPage> {
           Expanded(
             child: Center(
               child: AspectRatio(
-                aspectRatio: 1,
+                // Boards are rectangular (5x6, 7x8, 8x9), so the widget
+                // follows the grid instead of forcing a square.
+                aspectRatio: _puzzle.width / _puzzle.height,
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final boardSize = constraints.maxWidth;
+                    final board = constraints.biggest;
                     return GestureDetector(
                       onPanStart: (d) => setState(() {
-                        _dragStart = _cellAt(d.localPosition, boardSize);
+                        _dragStart = _cellAt(d.localPosition, board);
                         _dragEnd = _dragStart;
                       }),
                       onPanUpdate: (d) => setState(
-                        () => _dragEnd = _cellAt(d.localPosition, boardSize),
+                        () => _dragEnd = _cellAt(d.localPosition, board),
                       ),
                       onPanEnd: (_) => _release(),
-                      onTapDown: (d) {
-                        final cell = _cellAt(d.localPosition, boardSize);
+                      // Lifting a rectangle is a tap, and the pan can win
+                      // the arena after a short press, so a cancelled drag
+                      // must not leave its preview on the board.
+                      onPanCancel: () => setState(() {
+                        _dragStart = null;
+                        _dragEnd = null;
+                      }),
+                      // Lift on a real tap only. onTapDown fires at the 100ms
+                      // press deadline even when the pan goes on to win, so
+                      // pausing before a drag over a placed rectangle lifted
+                      // it and then drew over the gap.
+                      onTapUp: (d) {
+                        final cell = _cellAt(d.localPosition, board);
                         _dragStart = cell;
                         _dragEnd = cell;
                         _release();
                       },
                       child: CustomPaint(
-                        size: Size.square(boardSize),
+                        size: board,
                         painter: _ShikakuPainter(
                           puzzle: _puzzle,
                           placed: _placed,
@@ -312,7 +353,9 @@ class _ShikakuState extends State<ShikakuPage> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        // §17: touch targets are at least 48 high.
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
           color: colors.muted,
           borderRadius: BorderRadius.circular(999),
@@ -361,16 +404,18 @@ class _ShikakuPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final pad = _boardPad(size.width);
-    final cell = (size.width - pad * 2) / puzzle.size;
+    final pad = _boardPad(size.shortestSide);
+    final cellX = (size.width - pad * 2) / puzzle.width;
+    final cellY = (size.height - pad * 2) / puzzle.height;
+    final cell = math.min(cellX, cellY);
     final gap = math.max(2.5, cell * 0.09);
     final radius = Radius.circular(cell * 0.22);
 
     Rect cellRect(int x, int y, int w, int h) => Rect.fromLTWH(
-      pad + x * cell,
-      pad + y * cell,
-      w * cell,
-      h * cell,
+      pad + x * cellX,
+      pad + y * cellY,
+      w * cellX,
+      h * cellY,
     ).deflate(gap / 2);
 
     // Thick dark frame, darker panel inside.
@@ -388,8 +433,8 @@ class _ShikakuPainter extends CustomPainter {
     );
 
     // Unplaced cells: dark rounded tiles with chunky gaps.
-    for (var y = 0; y < puzzle.size; y++) {
-      for (var x = 0; x < puzzle.size; x++) {
+    for (var y = 0; y < puzzle.height; y++) {
+      for (var x = 0; x < puzzle.width; x++) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(cellRect(x, y, 1, 1), radius),
           Paint()..color = Nest.n800,
@@ -469,8 +514,8 @@ class _ShikakuPainter extends CustomPainter {
       painter.paint(
         canvas,
         Offset(
-          pad + clue.x * cell + (cell - painter.width) / 2,
-          pad + clue.y * cell + (cell - painter.height) / 2,
+          pad + clue.x * cellX + (cellX - painter.width) / 2,
+          pad + clue.y * cellY + (cellY - painter.height) / 2,
         ),
       );
     }

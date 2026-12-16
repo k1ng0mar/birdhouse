@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import 'api_client.dart';
 import 'app_config.dart';
 import 'draw_page.dart';
 import 'games_page.dart';
@@ -10,11 +13,42 @@ import 'home_page.dart';
 import 'auth_pages.dart';
 import 'plans_page.dart';
 import 'profile_page.dart';
+import 'push.dart';
+import 'session.dart';
 import 'theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Session.loadSettings();
   runApp(const BirdhouseApp());
 }
+
+bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+/// A widget tap carries `birdhouse://widget/<kind>`. Canvas opens Draw,
+/// plans and memories open Plans; everything else is about today and lands
+/// on Home.
+int tabForWidget(Uri? uri) {
+  if (uri == null || uri.host != 'widget' || uri.pathSegments.isEmpty) return 0;
+  return switch (uri.pathSegments.first) {
+    'canvas' => 1,
+    'plans-countdown' || 'memories' => 3,
+    _ => 0,
+  };
+}
+
+/// A push carries a type only (audit M2); the tab follows the type.
+int tabForPushType(String type) => switch (type) {
+  'note' || 'drawing' => 1,
+  'quiz' ||
+  'game_invite' ||
+  'game_accepted' ||
+  'game_turn' ||
+  'game_finished' => 2,
+  'plan' || 'bucket' || 'memory' || 'promise' => 3,
+  'gift' => 0,
+  _ => 0,
+};
 
 class BirdhouseApp extends StatelessWidget {
   const BirdhouseApp({super.key});
@@ -34,17 +68,29 @@ class BirdhouseApp extends StatelessWidget {
 }
 
 class BirdhouseShell extends StatefulWidget {
-  const BirdhouseShell({super.key});
+  /// Tab to open on, when a widget tap launched the app.
+  final int initialTab;
+
+  /// Back to the sign-in screens; the gate owns that switch.
+  final VoidCallback onSignOut;
+
+  const BirdhouseShell({
+    super.key,
+    this.initialTab = 0,
+    required this.onSignOut,
+  });
 
   @override
   State<BirdhouseShell> createState() => _BirdhouseShellState();
 }
 
-class _BirdhouseShellState extends State<BirdhouseShell> {
-  int _tab = 0;
+class _BirdhouseShellState extends State<BirdhouseShell>
+    with WidgetsBindingObserver {
+  late int _tab = widget.initialTab;
   bool _navTucked = false;
   bool _chromeHidden = false;
   Timer? _idleTimer;
+  StreamSubscription<Uri?>? _widgetSub;
 
   static const _icons = [
     Icons.home_outlined,
@@ -59,12 +105,39 @@ class _BirdhouseShellState extends State<BirdhouseShell> {
   void initState() {
     super.initState();
     _armIdleTimer();
+    WidgetsBinding.instance.addObserver(this);
+    // Taps on a home-screen widget while the app is already running.
+    if (_android) _widgetSub = HomeWidget.widgetClicked.listen(_openWidget);
+    // Push: init and route taps; register the token if it was granted.
+    if (api.configured) {
+      PushService.onOpen = _openPush;
+      unawaited(PushService.init());
+      unawaited(PushService.registerToken());
+    }
   }
 
   @override
   void dispose() {
+    _widgetSub?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _idleTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The partner may have answered, sent a note or booked a plan meanwhile.
+    if (state == AppLifecycleState.resumed) unawaited(Session.refresh());
+  }
+
+  void _openWidget(Uri? uri) {
+    if (!mounted) return;
+    setState(() => _tab = tabForWidget(uri));
+  }
+
+  void _openPush(String type) {
+    if (!mounted) return;
+    setState(() => _tab = tabForPushType(type));
   }
 
   /// Nav ruling: after a few seconds of inactivity the bar tucks under the
@@ -85,13 +158,13 @@ class _BirdhouseShellState extends State<BirdhouseShell> {
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
     final pages = [
-      const HomePage(),
+      HomePage(onNavigate: (tab) => setState(() => _tab = tab)),
       DrawPage(
         onFullscreenChanged: (hidden) => setState(() => _chromeHidden = hidden),
       ),
       const GamesPage(),
       const PlansPage(),
-      const ProfilePage(),
+      ProfilePage(onSignOut: widget.onSignOut),
     ];
     return Listener(
       onPointerDown: (_) => _wake(),
@@ -147,8 +220,12 @@ class _BirdhouseShellState extends State<BirdhouseShell> {
   }
 }
 
-/// Username+password account, then pairing. shortcut: local flag until
-/// backend session state lands.
+enum _Phase { restoring, auth, shell, unreachable }
+
+/// Username+password account, then pairing. With a server configured the
+/// stored session is restored first, so the app opens in the shell instead
+/// of asking for the password again; with no server the demo AuthFlow runs,
+/// exactly as before.
 class _Gate extends StatefulWidget {
   const _Gate();
 
@@ -157,13 +234,224 @@ class _Gate extends StatefulWidget {
 }
 
 class _GateState extends State<_Gate> {
-  bool _paired = false;
+  _Phase _phase = _Phase.restoring;
+  String _error = '';
+  int _tab = 0;
+
+  /// True when a restored session exists but has no partner yet, so the
+  /// session continues at the pair-up step rather than at sign in.
+  bool _pairingOnly = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  Future<void> _start() async {
+    if (!api.configured) {
+      // No server built in: any filled form completes, data is demo data.
+      if (mounted) setState(() => _phase = _Phase.auth);
+      return;
+    }
+    _tab = await _widgetTab();
+    if (!await api.hasSession) {
+      if (mounted) setState(() => _phase = _Phase.auth);
+      return;
+    }
+    try {
+      final me = await Session.restore();
+      if (!mounted) return;
+      setState(() {
+        // A house with no partner yet continues at the pair-up step rather
+        // than at sign in: the session is already valid.
+        _phase = me.paired ? _Phase.shell : _Phase.auth;
+        _pairingOnly = !me.paired;
+      });
+      if (me.paired) unawaited(Session.publishWidgets());
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.code == 'offline') {
+        // Never fall back to demo data behind a real couple's back.
+        setState(() {
+          _phase = _Phase.unreachable;
+          _error = e.message;
+        });
+        return;
+      }
+      await api.forgetSession();
+      if (mounted) setState(() => _phase = _Phase.auth);
+    } catch (_) {
+      // Anything unexpected at launch lands on the sign-in screens rather
+      // than a blank gate.
+      if (mounted) setState(() => _phase = _Phase.auth);
+    }
+  }
+
+  Future<int> _widgetTab() async {
+    if (!_android) return 0;
+    try {
+      return tabForWidget(await HomeWidget.initiallyLaunchedFromHomeWidget());
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> _enterShell() async {
+    if (api.configured) {
+      try {
+        await Session.restore();
+      } catch (_) {
+        // Signed in and paired but the read failed: the shell's own cards
+        // surface the error, so do not block the way in.
+      }
+      unawaited(Session.publishWidgets());
+    }
+    if (!mounted) return;
+    setState(() {
+      _phase = _Phase.shell;
+      _pairingOnly = false;
+    });
+  }
+
+  Future<void> _signOut() async {
+    await Session.signOut();
+    if (!mounted) return;
+    setState(() {
+      _phase = _Phase.auth;
+      _pairingOnly = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (!_paired) {
-      return AuthFlow(onComplete: () => setState(() => _paired = true));
-    }
-    return const BirdhouseShell();
+    return switch (_phase) {
+      _Phase.restoring => const _Splash(),
+      _Phase.unreachable => _Unreachable(
+        message: _error,
+        onRetry: () {
+          setState(() => _phase = _Phase.restoring);
+          unawaited(_start());
+        },
+        onSignIn: () async {
+          await api.forgetSession();
+          if (!mounted) return;
+          setState(() => _phase = _Phase.auth);
+        },
+      ),
+      _Phase.shell => BirdhouseShell(
+        initialTab: _tab,
+        onSignOut: () => unawaited(_signOut()),
+      ),
+      _Phase.auth => AuthFlow(
+        startAtPairing: _pairingOnly,
+        onComplete: () => unawaited(_enterShell()),
+      ),
+    };
+  }
+}
+
+class _Splash extends StatelessWidget {
+  const _Splash();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    return Scaffold(
+      backgroundColor: colors.background,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const BirdhouseMark(size: 88),
+            const SizedBox(height: 18),
+            const Wordmark(size: 30),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A stored session whose server cannot be reached. Deliberately not the
+/// demo data: a couple who paired must never be shown someone else's day.
+class _Unreachable extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  final VoidCallback onSignIn;
+
+  const _Unreachable({
+    required this.message,
+    required this.onRetry,
+    required this.onSignIn,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    return Scaffold(
+      backgroundColor: colors.background,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Center(child: BirdhouseMark(size: 72)),
+              const SizedBox(height: 28),
+              Text(
+                'Your server is out of reach',
+                textAlign: TextAlign.center,
+                style: Nest.display(
+                  26,
+                  32,
+                  FontWeight.w700,
+                  color: colors.foreground,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: Nest.ui(
+                  16,
+                  24,
+                  FontWeight.w400,
+                  color: colors.mutedForeground,
+                ),
+              ),
+              const SizedBox(height: 28),
+              FilledButton(
+                onPressed: onRetry,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(54),
+                  backgroundColor: colors.foreground,
+                  foregroundColor: colors.background,
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(
+                  'Try again',
+                  style: Nest.ui(16, 20, FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: onSignIn,
+                child: Text(
+                  'Sign in with another account',
+                  style: Nest.ui(
+                    15,
+                    19,
+                    FontWeight.w500,
+                    color: colors.mutedForeground,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

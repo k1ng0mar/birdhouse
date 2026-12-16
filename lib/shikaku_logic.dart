@@ -1,9 +1,10 @@
 import 'dart:math' as math;
 
 /// Shikaku logic, pure Dart so it can be checked outside the app.
-/// A puzzle is a rectangle partition of a square board. Each rectangle
-/// carries one numbered clue equal to its area. The player redraws
-/// rectangles around the clues so the board is covered exactly.
+/// A puzzle is a rectangle partition of a board. Each rectangle carries one
+/// numbered clue equal to its area. The player redraws rectangles around the
+/// clues so the board is covered exactly.
+/// Boards are width by height, not necessarily square (5x6, 7x8, 8x9).
 
 class ShikakuRect {
   final int x;
@@ -44,10 +45,11 @@ class ShikakuClue {
 }
 
 class ShikakuPuzzle {
-  final int size;
+  final int width;
+  final int height;
   final List<ShikakuClue> clues;
   final List<ShikakuRect> solution;
-  const ShikakuPuzzle(this.size, this.clues, this.solution);
+  const ShikakuPuzzle(this.width, this.height, this.clues, this.solution);
 }
 
 /// Generate by partition first: recursively guillotine-split the board
@@ -57,13 +59,14 @@ class ShikakuPuzzle {
 /// rectangle holds one clue of matching area wins, which is the rule
 /// players expect anyway.
 ShikakuPuzzle generateShikaku(
-  int size,
+  int width,
+  int height,
   int maxArea,
   int averageArea,
   math.Random random,
 ) {
-  final rects = <ShikakuRect>[ShikakuRect(0, 0, size, size)];
-  final target = math.max(4, (size * size) ~/ averageArea);
+  final rects = <ShikakuRect>[ShikakuRect(0, 0, width, height)];
+  final target = math.max(4, (width * height) ~/ averageArea);
 
   bool splittable(ShikakuRect r) =>
       (r.w >= 2 && r.h >= 2) || r.w >= 4 || r.h >= 4;
@@ -88,7 +91,7 @@ ShikakuPuzzle generateShikaku(
     for (final r in rects)
       ShikakuClue(r.x + random.nextInt(r.w), r.y + random.nextInt(r.h), r.area),
   ];
-  return ShikakuPuzzle(size, clues, rects);
+  return ShikakuPuzzle(width, height, clues, rects);
 }
 
 List<ShikakuRect>? _split(ShikakuRect r, math.Random random) {
@@ -118,34 +121,6 @@ List<ShikakuRect>? _split(ShikakuRect r, math.Random random) {
         ];
 }
 
-/// The partition covers the board exactly and every clue sits in a
-/// rectangle of its own area.
-bool verifyShikaku(ShikakuPuzzle puzzle) {
-  final cover = List.filled(puzzle.size * puzzle.size, 0);
-  for (final r in puzzle.solution) {
-    if (r.x < 0 ||
-        r.y < 0 ||
-        r.x + r.w > puzzle.size ||
-        r.y + r.h > puzzle.size) {
-      return false;
-    }
-    for (var y = r.y; y < r.y + r.h; y++) {
-      for (var x = r.x; x < r.x + r.w; x++) {
-        cover[y * puzzle.size + x]++;
-      }
-    }
-  }
-  if (cover.any((c) => c != 1)) return false;
-  if (puzzle.clues.length != puzzle.solution.length) return false;
-  for (final clue in puzzle.clues) {
-    final homes = puzzle.solution
-        .where((r) => r.containsCell(clue.x, clue.y))
-        .toList();
-    if (homes.length != 1 || homes.single.area != clue.area) return false;
-  }
-  return true;
-}
-
 /// Clues inside a candidate rectangle.
 List<ShikakuClue> cluesIn(ShikakuRect rect, List<ShikakuClue> clues) =>
     clues.where((c) => rect.containsCell(c.x, c.y)).toList();
@@ -162,16 +137,17 @@ bool isLegalPlacement(ShikakuRect rect, List<ShikakuClue> clues) {
 bool isShikakuSolved(
   List<ShikakuRect> placed,
   List<ShikakuClue> clues,
-  int size,
+  int width,
+  int height,
 ) {
   if (placed.length != clues.length) return false;
-  final cover = List.filled(size * size, 0);
+  final cover = List.filled(width * height, 0);
   for (final r in placed) {
     if (!isLegalPlacement(r, clues)) return false;
     for (var y = r.y; y < r.y + r.h; y++) {
       for (var x = r.x; x < r.x + r.w; x++) {
-        if (x < 0 || y < 0 || x >= size || y >= size) return false;
-        cover[y * size + x]++;
+        if (x < 0 || y < 0 || x >= width || y >= height) return false;
+        cover[y * width + x]++;
       }
     }
   }

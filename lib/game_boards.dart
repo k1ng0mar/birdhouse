@@ -5,16 +5,19 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
-import 'demo_data.dart';
+import 'api_client.dart';
+import 'game_sync.dart';
+import 'session.dart';
 import 'theme.dart';
 
 /// Game boards batch 1: Four in a Row, Find the Match, Dots and Boxes,
 /// Tower Together. Approved boards: shots/games-boards-v19/, DIRECTION.md.
-/// shortcut: local pass-and-play on one device, wire each board to the Rust
-/// realtime backend when it lands so partners play from their own phones.
+/// Pass-and-play on one phone; Four in a Row also plays from two phones
+/// on a [GameLink]. Battleship and Guess Who live in game_boards6.dart.
 /// No nav bar inside a game (pushed route, ruling 2026-12-15).
 
-String _name(int player) => player == 0 ? Demo.selfName : Demo.partnerName;
+String _name(int player) =>
+    player == 0 ? Couple.selfName : Couple.partnerName;
 
 Color _color(BuildContext context, int player) =>
     player == 0 ? Nest.partnerA(context) : Nest.partnerB(context);
@@ -36,6 +39,13 @@ class _GameShell extends StatefulWidget {
   final String Function() onResign;
   final Widget board;
 
+  /// Non-null when the board is played from two phones; null is the
+  /// pass-and-play the other boards still are.
+  final GameLink? link;
+
+  /// Hosts a fresh board from two phones (the menu's Play from two phones).
+  final Future<void> Function()? onLink;
+
   const _GameShell({
     required this.title,
     required this.subtitle,
@@ -49,6 +59,8 @@ class _GameShell extends StatefulWidget {
     required this.onPassTurn,
     required this.onResign,
     required this.board,
+    this.link,
+    this.onLink,
   });
 
   @override
@@ -96,6 +108,7 @@ class _GameShellState extends State<_GameShell> {
   }
 
   Future<void> _menu() async {
+    final link = widget.link;
     final action = await showDialog<String>(
       context: context,
       builder: (context) => Dialog(
@@ -121,14 +134,31 @@ class _GameShellState extends State<_GameShell> {
                       : null,
                 ),
                 _menuRow(context, Icons.history, 'Recent turns', 'recent'),
-                _menuRow(context, Icons.swap_horiz, 'Pass turn', 'pass'),
-                _menuRow(
-                  context,
-                  Icons.flag_outlined,
-                  'Resign match',
-                  'resign',
-                  color: Nest.redDark,
-                ),
+                if (link == null)
+                  _menuRow(context, Icons.swap_horiz, 'Pass turn', 'pass'),
+                if (link == null || link.active)
+                  _menuRow(
+                    context,
+                    Icons.flag_outlined,
+                    'Resign match',
+                    'resign',
+                    color: Nest.redDark,
+                  ),
+                if (link == null && widget.onLink != null)
+                  _menuRow(
+                    context,
+                    Icons.devices_outlined,
+                    'Play from two phones',
+                    'link',
+                  ),
+                if (link != null && link.invited)
+                  _menuRow(
+                    context,
+                    Icons.close,
+                    'Cancel invite',
+                    'cancel',
+                    color: Nest.redDark,
+                  ),
               ],
             ),
           ),
@@ -168,6 +198,11 @@ class _GameShellState extends State<_GameShell> {
         _say(widget.onPassTurn());
       case 'resign':
         _say(widget.onResign());
+      case 'link':
+        await widget.onLink?.call();
+      case 'cancel':
+        await widget.link?.cancel();
+        if (mounted) _say('Invite cancelled.');
     }
   }
 
@@ -203,6 +238,17 @@ class _GameShellState extends State<_GameShell> {
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final link = widget.link;
+    // An invite waiting, declined or taken back is the banner's news; a
+    // live board keeps its own line (whose drop it is, who won).
+    final linkText = link == null
+        ? null
+        : switch (link.status) {
+            'invited' => 'Waiting for ${Couple.partnerName} to accept…',
+            'declined' => '${Couple.partnerName} declined the invite.',
+            'cancelled' => 'Invite cancelled.',
+            _ => null,
+          };
     return Scaffold(
       backgroundColor: colors.background,
       body: SafeArea(
@@ -297,8 +343,8 @@ class _GameShellState extends State<_GameShell> {
               const SizedBox(height: 16),
               _TurnBanner(
                 player: widget.bannerPlayer,
-                text: widget.bannerText,
-                gameOver: widget.gameOver,
+                text: linkText ?? widget.bannerText,
+                gameOver: widget.gameOver || (link?.over ?? false),
                 onPlayAgain: widget.onPlayAgain,
               ),
             ],
@@ -455,7 +501,10 @@ Widget _panel(BuildContext context, Widget child, {bool bordered = false}) {
 // ---------------------------------------------------------------------------
 
 class FourInRowPage extends StatefulWidget {
-  const FourInRowPage({super.key});
+  const FourInRowPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<FourInRowPage> createState() => _FourInRowState();
@@ -464,53 +513,216 @@ class FourInRowPage extends StatefulWidget {
 class _FourInRowState extends State<FourInRowPage> {
   static const _cols = 7;
   static const _rows = 6;
+  static const _kind = 'four_in_a_row';
   // -1 empty, else player. Index row * _cols + col, row 0 at the top.
+  // In memory 0 is always this phone; a linked game carries the host as 0,
+  // so a guest flips the state on the way in and on the way out.
   List<int> _cells = List.filled(_cols * _rows, -1);
   Set<int> _winning = {};
   int _turn = 0;
   int _starter = 0;
   int? _winner;
   bool _draw = false;
+  bool _byResign = false;
   final List<int> _wins = [0, 0];
   final List<String> _recent = [];
+  GameLink? _link;
 
   int get _moves => _cells.where((c) => c >= 0).length;
   bool get _over => _winner != null || _draw;
 
+  @override
+  void initState() {
+    super.initState();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(FourInRowPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
+    super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'cells': [for (final c in _cells) c < 0 ? -1 : f(c)],
+      'turn': f(_turn),
+      'starter': f(_starter),
+      'winner': _winner == null ? null : f(_winner!),
+      'winning': _winning.toList()..sort(),
+      'draw': _draw,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final raw = (s['cells'] as List?) ?? const [];
+    final cells = List.filled(_cols * _rows, -1);
+    for (var i = 0; i < cells.length && i < raw.length; i++) {
+      final v = (raw[i] as num?)?.toInt() ?? -1;
+      cells[i] = v < 0 ? -1 : f(v);
+    }
+    _cells = cells;
+    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
+    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
+    _winner = (s['winner'] as num?) == null
+        ? null
+        : f((s['winner'] as num).toInt());
+    _draw = s['draw'] as bool? ?? false;
+    _winning = {
+      for (final i in (s['winning'] as List? ?? const []))
+        if (i is num) i.toInt(),
+    };
+    _byResign = false;
+    // A resignation ends the game with no winning line in the state.
+    if (link.status == 'finished' && _winner == null) {
+      if (link.isDraw) {
+        _draw = true;
+      } else {
+        _winner = link.iWon ? 0 : 1;
+        _byResign = true;
+      }
+    }
+  }
+
+  void _fresh() {
+    _cells = List.filled(_cols * _rows, -1);
+    _winning = {};
+    _turn = 0;
+    _starter = 0;
+    _winner = null;
+    _draw = false;
+    _byResign = false;
+  }
+
   void _reset() {
-    setState(() {
-      _cells = List.filled(_cols * _rows, -1);
-      _winning = {};
-      _starter = 1 - _starter;
-      _turn = _starter;
-      _winner = null;
-      _draw = false;
-      _recent.add('New board. ${_name(_starter)} starts.');
-    });
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _cells = List.filled(_cols * _rows, -1);
+        _winning = {};
+        _starter = 1 - _starter;
+        _turn = _starter;
+        _winner = null;
+        _draw = false;
+        _byResign = false;
+        _recent.add('New board. ${_name(_starter)} starts.');
+      });
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
   }
 
   void _drop(int col) {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
     var row = _rows - 1;
     while (row >= 0 && _cells[row * _cols + col] >= 0) {
       row--;
     }
     if (row < 0) return;
+    var text = '';
     setState(() {
       _cells[row * _cols + col] = _turn;
-      _recent.add('${_name(_turn)} dropped in column ${col + 1}.');
       _winning = _lineThrough(row, col);
       if (_winning.isNotEmpty) {
         _winner = _turn;
         _wins[_turn]++;
-        _recent.add('${_name(_turn)} connected four.');
+        text = '${_name(_turn)} connected four.';
+        _recent.add(text);
       } else if (_moves == _cols * _rows) {
         _draw = true;
-        _recent.add('Board full. A draw.');
+        text = 'Board full. A draw.';
+        _recent.add(text);
       } else {
+        text = '${_name(_turn)} dropped in column ${col + 1}.';
+        _recent.add(text);
         _turn = 1 - _turn;
       }
     });
+    if (link == null) return;
+    final wire = _wire();
+    if (_winner != null) {
+      unawaited(link.finish('me', wire));
+    } else if (_draw) {
+      unawaited(link.finish('draw', wire));
+    } else {
+      unawaited(link.move(text, wire));
+    }
   }
 
   Set<int> _lineThrough(int row, int col) {
@@ -544,23 +756,30 @@ class _FourInRowState extends State<FourInRowPage> {
       howToPlay:
           'Tap a column to drop your disc. First to line up four of their '
           'colour, across, down or diagonally, takes the board.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Demo.selfName} wins', '${_wins[0]}'),
-        ('${Demo.partnerName} wins', '${_wins[1]}'),
+        ('${Couple.selfName} wins', '${_wins[0]}'),
+        ('${Couple.partnerName} wins', '${_wins[1]}'),
         ('Moves', '$_moves'),
       ],
       bannerPlayer: _winner ?? _turn,
       bannerText: _draw
           ? 'A draw. Nobody blinked.'
           : _winner != null
-          ? '${_name(_winner!)} connected four.'
+          ? (_byResign
+                ? '${_name(_winner!)} takes it on a resignation.'
+                : '${_name(_winner!)} connected four.')
           : _turn == 0
-          ? 'Your drop, ${Demo.selfName}.'
-          : '${Demo.partnerName} drops next.',
+          ? 'Your drop, ${Couple.selfName}.'
+          : '${Couple.partnerName} drops next.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The board is finished. Play again to keep going.';
         setState(() {
           _recent.add('${_name(_turn)} passed.');
@@ -569,10 +788,17 @@ class _FourInRowState extends State<FourInRowPage> {
         return 'Turn passed to ${_name(_turn)}.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Match resigned. ${Couple.partnerName} takes this one.';
+        }
         if (_over) return 'The board is already finished.';
         setState(() {
           _winner = 1 - _turn;
           _wins[_winner!]++;
+          _byResign = true;
           _recent.add('${_name(_turn)} resigned.');
         });
         return 'Match resigned. ${_name(_winner!)} takes this one.';
@@ -661,6 +887,7 @@ class FindMatchPage extends StatefulWidget {
 }
 
 class _FindMatchState extends State<FindMatchPage> {
+  // Twelve pairs, twenty-four cards on a 4 by 6 board.
   static const _icons = [
     Icons.local_florist,
     Icons.star,
@@ -668,6 +895,12 @@ class _FindMatchState extends State<FindMatchPage> {
     Icons.wb_sunny,
     Icons.pets,
     Icons.rocket_launch,
+    Icons.cake,
+    Icons.bolt,
+    Icons.anchor,
+    Icons.coffee,
+    Icons.umbrella,
+    Icons.favorite,
   ];
   List<int> _deck = []; // pair id per card
   Set<int> _faceUp = {};
@@ -779,8 +1012,8 @@ class _FindMatchState extends State<FindMatchPage> {
           'Most pairs when the deck runs out wins.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} pairs', '${_pairs(0)}'),
-        ('${Demo.partnerName} pairs', '${_pairs(1)}'),
+        ('${Couple.selfName} pairs', '${_pairs(0)}'),
+        ('${Couple.partnerName} pairs', '${_pairs(1)}'),
         ('Left', '${_icons.length - _pairs(0) - _pairs(1)}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
@@ -789,8 +1022,8 @@ class _FindMatchState extends State<FindMatchPage> {
           : _winner != null
           ? '${_name(_winner!)} takes the deck.'
           : _turn == 0
-          ? 'Your flip, ${Demo.selfName}.'
-          : '${Demo.partnerName} flips next.',
+          ? 'Your flip, ${Couple.selfName}.'
+          : '${Couple.partnerName} flips next.',
       gameOver: _over,
       onPlayAgain: _reset,
       onPassTurn: () {
@@ -817,15 +1050,17 @@ class _FindMatchState extends State<FindMatchPage> {
         context,
         LayoutBuilder(
           builder: (context, constraints) {
-            const gap = 10.0;
-            final w = (constraints.maxWidth - gap * 3) / 4;
-            final h = (constraints.maxHeight - gap * 2) / 3;
+            const gap = 8.0;
+            const cols = 4;
+            final rows = (_deck.length / cols).ceil();
+            final w = (constraints.maxWidth - gap * (cols - 1)) / cols;
+            final h = (constraints.maxHeight - gap * (rows - 1)) / rows;
             final cardW = math.min(w, h * 0.78);
             final cardH = cardW / 0.78;
             return Center(
               child: SizedBox(
-                width: cardW * 4 + gap * 3,
-                height: cardH * 3 + gap * 2,
+                width: cardW * cols + gap * (cols - 1),
+                height: cardH * rows + gap * (rows - 1),
                 child: Wrap(
                   spacing: gap,
                   runSpacing: gap,
@@ -859,7 +1094,7 @@ class _FindMatchState extends State<FindMatchPage> {
         height: h,
         decoration: BoxDecoration(
           color: up ? bg : colors.foreground,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(math.min(18, w * 0.28)),
           border: owner != null
               ? Border.all(color: _color(context, owner), width: 3)
               : up && bg == colors.background
@@ -1006,8 +1241,8 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           'Most boxes on the 6 by 6 board wins.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} boxes', '${_boxes(0)}'),
-        ('${Demo.partnerName} boxes', '${_boxes(1)}'),
+        ('${Couple.selfName} boxes', '${_boxes(0)}'),
+        ('${Couple.partnerName} boxes', '${_boxes(1)}'),
         ('Left', '${_n * _n - _boxes(0) - _boxes(1)}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
@@ -1016,8 +1251,8 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           : _winner != null
           ? '${_name(_winner!)} takes the board.'
           : _turn == 0
-          ? 'Your line, ${Demo.selfName}.'
-          : '${Demo.partnerName} draws next.',
+          ? 'Your line, ${Couple.selfName}.'
+          : '${Couple.partnerName} draws next.',
       gameOver: _over,
       onPlayAgain: _reset,
       onPassTurn: () {
@@ -1387,7 +1622,7 @@ class _TowerState extends State<TowerTogetherPage>
       gameOver: _over,
       onPlayAgain: () => setState(() {
         _resetTower();
-        _recent.add('New tower. ${Demo.selfName} drops first.');
+        _recent.add('New tower. ${Couple.selfName} drops first.');
       }),
       onPassTurn: () {
         if (_over) return 'The tower is finished. Play again to rebuild.';

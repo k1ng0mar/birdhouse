@@ -1,5 +1,6 @@
-/// Placeholder couple used until pairing and sync exist. Every screen reads
-/// from here so swapping in real state touches one file.
+/// The stand-in couple, used only when no server is configured (and as the
+/// value lib/session.dart falls back to before /v1/me answers). Every screen
+/// reads real values through `Couple` in session.dart, not from here.
 abstract final class Demo {
   static const selfName = 'Maya';
   static const partnerName = 'Leo';

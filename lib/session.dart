@@ -1,0 +1,360 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+
+import 'api_client.dart';
+import 'demo_data.dart';
+import 'economy.dart';
+import 'game_sync.dart';
+import 'location.dart';
+import 'push.dart';
+import 'widget_bridge.dart';
+
+/// What the server owns, mirrored into one place the screens read.
+///
+/// Static like [api] and [Demo], which is what this app already does: the
+/// shell is a single instance for one couple, and threading names through
+/// sixty call sites (and the top-level `gamePlayerName`) buys nothing here.
+/// Values fall back to demo_data until a server answers, so a build with no
+/// BIRDHOUSE_SERVER still runs standalone.
+abstract final class Couple {
+  static bool paired = false;
+  static String selfName = Demo.selfName;
+  static String partnerName = Demo.partnerName;
+  static int daysTogether = Demo.daysTogether;
+  static String togetherSince = Demo.togetherSince;
+
+  /// The same day one as a date, for the widgets' day count. Null until
+  /// the server answers.
+  static DateTime? sinceDate;
+
+  /// The settable anniversary (yyyy-mm-dd), null when none is set.
+  static String? anniversary;
+
+  static int streak = Demo.streak;
+
+  /// Streak freezes in the bank (0 to 2).
+  static int freezes = 0;
+
+  /// Partner presence from /v1/me: online means seen within 2 minutes.
+  static bool partnerOnline = false;
+  static DateTime? partnerLastSeen;
+
+  /// My IANA timezone as the server has it.
+  static String? timezone;
+
+  static const _months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// First letter up: usernames are handles ("bird"), the UI says "Bird".
+  static String display(String handle) => handle.isEmpty
+      ? handle
+      : handle[0].toUpperCase() + handle.substring(1).toLowerCase();
+
+  static void apply(Me me) {
+    paired = me.paired;
+    selfName = display(me.username);
+    partnerName = me.partnerUsername == null
+        ? Demo.partnerName
+        : display(me.partnerUsername!);
+    streak = me.streak;
+    freezes = me.freezes;
+    partnerOnline = me.partnerOnline;
+    partnerLastSeen = me.partnerLastSeen;
+    timezone = me.timezone;
+    anniversary = me.anniversary;
+    final days = me.daysTogether;
+    if (days != null && days > 0) daysTogether = days;
+    final since = me.togetherSince == null
+        ? null
+        : DateTime.tryParse(me.togetherSince!);
+    if (since != null) {
+      sinceDate = since;
+      togetherSince =
+          '${since.day} ${_months[since.month - 1]} ${since.year}';
+    }
+  }
+
+  /// Back to the demo couple: used on sign out and when there is no server.
+  static void reset() {
+    paired = false;
+    selfName = Demo.selfName;
+    partnerName = Demo.partnerName;
+    daysTogether = Demo.daysTogether;
+    togetherSince = Demo.togetherSince;
+    sinceDate = null;
+    anniversary = null;
+    streak = Demo.streak;
+    freezes = 0;
+    partnerOnline = false;
+    partnerLastSeen = null;
+  }
+}
+
+/// Loading, publishing and signing out, so the gate and the screens stay
+/// thin. Every call degrades instead of throwing: a partner who cannot be
+/// reached should leave the last known values alone, not blank the app.
+abstract final class Session {
+  static const _storage = FlutterSecureStorage();
+  static const _hideTextKey = 'hide_widget_text';
+
+  /// Bumped after every refresh so screens showing server data reload.
+  static final ValueNotifier<int> revision = ValueNotifier(0);
+
+  /// Security audit M3: the widget shows the note by default; the setting
+  /// lives on the phone only, like the tokens.
+  static bool hideText = false;
+
+  static Future<void> loadSettings() async {
+    try {
+      hideText = await _storage.read(key: _hideTextKey) == 'true';
+    } catch (_) {
+      // No keystore on this platform: keep the default rather than fail.
+      hideText = false;
+    }
+    await LocationService.loadSetting();
+  }
+
+  static Future<void> setHideText(bool value) async {
+    hideText = value;
+    try {
+      await _storage.write(key: _hideTextKey, value: '$value');
+    } catch (_) {
+      // The widget still gets this session's value below.
+    }
+    await publishWidgets();
+  }
+
+  /// Tells the server this partner's IANA timezone when it differs (the
+  /// couple day, Spark and streak key off it). Best effort.
+  static Future<void> syncTimezone() async {
+    if (!api.configured) return;
+    try {
+      final dynamic tz = await FlutterTimezone.getLocalTimezone();
+      final name = tz is String ? tz : tz.identifier as String;
+      if (name.isEmpty || name == Couple.timezone) return;
+      await api.setTimezone(name);
+      Couple.timezone = name;
+    } catch (_) {
+      // Leave the server's fallback in place; try again on next resume.
+    }
+  }
+
+  /// Reads /v1/me into [Couple]. Throws only what the caller must act on:
+  /// an expired session, or a server that cannot be reached.
+  static Future<Me> restore() async {
+    final me = await api.me();
+    Couple.apply(me);
+    await syncTimezone();
+    if (me.paired) unawaited(eco.refresh());
+    return me;
+  }
+
+  /// Refresh the day count, presence and names, then republish the widgets.
+  /// Cheap enough to call on resume or pull-to-refresh; failures are
+  /// ignored on purpose.
+  static Future<void> refresh() async {
+    if (!api.configured) {
+      revision.value++;
+      return;
+    }
+    try {
+      Couple.apply(await api.me());
+      await syncTimezone();
+      await LocationService.pushNow();
+      await eco.refresh();
+      await publishWidgets();
+    } catch (_) {
+      // Keep what we have: the shell is already showing real values.
+    }
+    revision.value++;
+  }
+
+  /// Downloads a presigned image into app-private storage for the widgets.
+  static Future<String?> _saveImage(String url, String name) async {
+    try {
+      final res = await http
+          .get(Uri.parse(url))
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      final dir = await getApplicationSupportDirectory();
+      final file = File('${dir.path}/$name');
+      await file.writeAsBytes(res.bodyBytes, flush: true);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Writes the widget snapshot. Needs a paired account; anything the
+  /// server cannot answer for is left out rather than invented.
+  static Future<void> publishWidgets() async {
+    if (!api.configured || !Couple.paired) return;
+    String? noteText;
+    String? noteFrom;
+    DateTime? noteAt;
+    String? sparkQuestion;
+    String? sparkStatus;
+    var selfDone = false;
+    var partnerDone = false;
+    String? canvasPath;
+    String? canvasCaption;
+    DateTime? canvasAt;
+    String? planTitle;
+    DateTime? planAt;
+    String? memoryTitle;
+    DateTime? memoryAt;
+    String? memoryPath;
+
+    try {
+      final notes = await api.notes();
+      final theirs = notes.where((n) => !n.mine).toList();
+      if (theirs.isNotEmpty) {
+        noteText = theirs.first.body;
+        noteFrom = Couple.partnerName;
+        noteAt = theirs.first.createdAt;
+      }
+    } catch (_) {
+      // Leave the note out; the widget falls back to its placeholder.
+    }
+    try {
+      final spark = await api.sparkToday();
+      sparkQuestion = spark.prompt;
+      selfDone = spark.myAnswer != null;
+      partnerDone = spark.partnerAnswered;
+      sparkStatus = spark.partnerAnswer != null
+          ? 'Both answered. Open it.'
+          : selfDone
+          ? 'You answered · waiting on ${Couple.partnerName}'
+          : partnerDone
+          ? '${Couple.partnerName} answered · your turn'
+          : 'Not answered yet';
+    } catch (_) {
+      // Same: no Spark line rather than a stale one.
+    }
+    try {
+      final drawings = await api.drawings();
+      final theirs = drawings.where((d) => !d.mine).toList();
+      if (theirs.isNotEmpty) {
+        final d = theirs.first;
+        final url = d.media?.downloadUrl;
+        if (url != null) {
+          canvasPath = await _saveImage(url, 'canvas_latest.png');
+        }
+        canvasCaption = d.caption;
+        canvasAt = d.createdAt;
+      }
+    } catch (_) {
+      // No drawing line.
+    }
+    try {
+      final plans = await api.plans(status: 'planned');
+      final now = DateTime.now();
+      final upcoming =
+          plans.where((p) => p.startsAt != null && p.startsAt!.isAfter(now))
+              .toList()
+            ..sort((a, b) => a.startsAt!.compareTo(b.startsAt!));
+      if (upcoming.isNotEmpty) {
+        planTitle = upcoming.first.title;
+        planAt = upcoming.first.startsAt;
+      }
+    } catch (_) {
+      // No plan line.
+    }
+    try {
+      final memories = await api.memories();
+      if (memories.isNotEmpty) {
+        final m = memories.first;
+        memoryTitle = m.title;
+        memoryAt = DateTime.tryParse(m.happenedOn);
+        final url = m.media.isEmpty ? null : m.media.first.downloadUrl;
+        if (url != null) {
+          memoryPath = await _saveImage(url, 'memory_latest.jpg');
+        }
+      }
+    } catch (_) {
+      // No memory line.
+    }
+
+    final distance = await LocationService.distanceKm();
+
+    final since =
+        Couple.sinceDate ??
+        DateTime.now().subtract(Duration(days: Couple.daysTogether - 1));
+
+    await WidgetBridge.publish(
+      WidgetSnapshot(
+        selfName: Couple.selfName,
+        partnerName: Couple.partnerName,
+        togetherSince: since,
+        streakDays: Couple.streak,
+        streakSelfDone: selfDone,
+        streakPartnerDone: partnerDone,
+        hideText: hideText,
+        noteText: noteText,
+        noteFrom: noteFrom,
+        noteAt: noteAt,
+        sparkQuestion: sparkQuestion,
+        sparkStatus: sparkStatus,
+        canvasImagePath: canvasPath,
+        canvasCaption: canvasCaption,
+        canvasFrom: Couple.partnerName,
+        canvasAt: canvasAt,
+        nextPlanTitle: planTitle,
+        nextPlanAt: planAt,
+        distanceKm: distance,
+        partnerSeenAt: Couple.partnerLastSeen,
+        memoryTitle: memoryTitle,
+        memoryAt: memoryAt,
+        memoryImagePath: memoryPath,
+      ),
+    );
+  }
+
+  /// Sign out of this session and leave nothing of the couple on the home
+  /// screen or on disk that the next person could read.
+  static Future<void> signOut() async {
+    if (api.configured) {
+      try {
+        await PushService.disable();
+      } catch (_) {
+        // Firebase not in this build.
+      }
+      try {
+        await api.logout();
+      } on ApiException {
+        // Offline or already revoked: forgetting locally is still correct.
+      }
+    }
+    await api.forgetSession();
+    await WidgetBridge.clear();
+    Couple.reset();
+    eco.clear();
+    GameLink.closeAll();
+    revision.value++;
+  }
+
+  /// Ends the house for both and deletes everything shared in it, then
+  /// signs this phone out.
+  static Future<void> unlink() async {
+    await api.pairingUnlink();
+    await signOut();
+  }
+}

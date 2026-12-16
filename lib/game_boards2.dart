@@ -4,8 +4,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
-import 'demo_data.dart';
 import 'game_boards.dart';
+import 'session.dart';
 import 'theme.dart';
 
 /// Game boards batch 2: 2048, Block Bloom, Hangman, Number Connect.
@@ -96,8 +96,9 @@ class Game2048Page extends StatefulWidget {
 }
 
 class _Game2048State extends State<Game2048Page> {
+  static const _n = 5; // a 5x5 board, twenty-five tiles
   final _random = math.Random();
-  List<int> _cells = List.filled(16, 0); // 0 empty, row-major 4x4
+  List<int> _cells = List.filled(_n * _n, 0); // 0 empty, row-major
   int _score = 0;
   int _turn = 0;
   int _starter = 0;
@@ -120,7 +121,7 @@ class _Game2048State extends State<Game2048Page> {
 
   void _spawn() {
     final empty = [
-      for (var i = 0; i < 16; i++)
+      for (var i = 0; i < _n * _n; i++)
         if (_cells[i] == 0) i,
     ];
     if (empty.isEmpty) return;
@@ -131,7 +132,7 @@ class _Game2048State extends State<Game2048Page> {
 
   void _reset() {
     setState(() {
-      _cells = List.filled(16, 0);
+      _cells = List.filled(_n * _n, 0);
       _score = 0;
       _starter = 1 - _starter;
       _turn = _starter;
@@ -148,15 +149,15 @@ class _Game2048State extends State<Game2048Page> {
   /// One swipe. Direction is (dr, dc). Returns true if the board moved.
   bool _swipe(int dr, int dc, String label) {
     if (_over) return false;
-    final next = List<int>.filled(16, 0);
+    final next = List<int>.filled(_n * _n, 0);
     var gained = 0;
     // Walk each line from the edge tiles slide towards.
-    for (var line = 0; line < 4; line++) {
+    for (var line = 0; line < _n; line++) {
       final indexes = [
-        for (var step = 0; step < 4; step++)
+        for (var step = 0; step < _n; step++)
           dr == 0
-              ? line * 4 + (dc > 0 ? 3 - step : step)
-              : (dr > 0 ? 3 - step : step) * 4 + line,
+              ? line * _n + (dc > 0 ? _n - 1 - step : step)
+              : (dr > 0 ? _n - 1 - step : step) * _n + line,
       ];
       final tiles = [
         for (final i in indexes)
@@ -197,12 +198,12 @@ class _Game2048State extends State<Game2048Page> {
   }
 
   bool _anyMove() {
-    for (var r = 0; r < 4; r++) {
-      for (var c = 0; c < 4; c++) {
-        final value = _cells[r * 4 + c];
+    for (var r = 0; r < _n; r++) {
+      for (var c = 0; c < _n; c++) {
+        final value = _cells[r * _n + c];
         if (value == 0) return true;
-        if (c < 3 && _cells[r * 4 + c + 1] == value) return true;
-        if (r < 3 && _cells[(r + 1) * 4 + c] == value) return true;
+        if (c < _n - 1 && _cells[r * _n + c + 1] == value) return true;
+        if (r < _n - 1 && _cells[(r + 1) * _n + c] == value) return true;
       }
     }
     return false;
@@ -275,8 +276,8 @@ class _Game2048State extends State<Game2048Page> {
               context,
               LayoutBuilder(
                 builder: (context, constraints) {
-                  const gap = 8.0;
-                  final cell = (constraints.maxWidth - gap * 3) / 4;
+                  const gap = 6.0;
+                  final cell = (constraints.maxWidth - gap * (_n - 1)) / _n;
                   return Wrap(
                     spacing: gap,
                     runSpacing: gap,
@@ -392,7 +393,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
       _over = false;
       _resigned = false;
       _refill();
-      _recent.add('New board. ${Demo.selfName} places first.');
+      _recent.add('New board. ${Couple.selfName} places first.');
     });
   }
 
@@ -803,8 +804,8 @@ class _HangmanState extends State<HangmanPage> {
           'ends the round. Roles swap each round.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} wins', '${_wins[0]}'),
-        ('${Demo.partnerName} wins', '${_wins[1]}'),
+        ('${Couple.selfName} wins', '${_wins[0]}'),
+        ('${Couple.partnerName} wins', '${_wins[1]}'),
         ('Wrong left', _setting ? '$_maxWrong' : '$_wrongLeft'),
       ],
       bannerPlayer: _setting
@@ -1283,8 +1284,8 @@ class _NumberConnectState extends State<NumberConnectPage> {
           '90-second clock that starts on the first tap.',
       recentTurns: _recent,
       scores: [
-        ('${Demo.selfName} merges', '${_merges[0]}'),
-        ('${Demo.partnerName} merges', '${_merges[1]}'),
+        ('${Couple.selfName} merges', '${_merges[0]}'),
+        ('${Couple.partnerName} merges', '${_merges[1]}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
       bannerText: _over

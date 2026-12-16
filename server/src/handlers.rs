@@ -23,9 +23,9 @@ async fn partner_of(
     state: &AppState,
     couple_id: Uuid,
     me: Uuid,
-) -> ApiResult<Option<(Uuid, String, bool)>> {
-    let row: Option<(Uuid, String, bool)> = sqlx::query_as(
-        "SELECT u.id, u.username, m.active FROM couple_members m
+) -> ApiResult<Option<(Uuid, String, bool, Option<DateTime<Utc>>)>> {
+    let row: Option<(Uuid, String, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT u.id, u.username, m.active, m.last_seen_at FROM couple_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.couple_id = $1 AND m.user_id <> $2",
     )
@@ -410,17 +410,52 @@ pub async fn logout_all(State(state): State<AppState>, auth: AuthUser) -> ApiRes
 // ---------- me / pairing ----------
 
 pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
-    let (partner, streak) = match auth.house_id {
+    // Presence: /v1/me is called on launch, on resume and at sign in, so it
+    // doubles as the last-seen stamp. Online = seen within two minutes.
+    if let Some(couple_id) = auth.couple_id {
+        sqlx::query(
+            "UPDATE couple_members SET last_seen_at=now() WHERE couple_id=$1 AND user_id=$2",
+        )
+        .bind(couple_id)
+        .bind(auth.user_id)
+        .execute(&state.pool)
+        .await?;
+    }
+    let (partner, streak, together_since, anniversary) = match auth.house_id {
         Some(couple_id) => {
             let p = partner_of(&state, couple_id, auth.user_id).await?;
             let s = load_streak(&state, couple_id).await?;
+            // Day one: the settable anniversary, or the day the house was
+            // made when none is set. Postgres answers in its own (UTC) date.
+            let dates: Option<(NaiveDate, Option<NaiveDate>)> = sqlx::query_as(
+                "SELECT coalesce(anniversary, created_at::date), anniversary
+                 FROM couples WHERE id = $1",
+            )
+            .bind(couple_id)
+            .fetch_optional(&state.pool)
+            .await?;
+            let (since, anniversary) =
+                dates.unwrap_or((Utc::now().date_naive(), None));
+            let partner = p.map(|(_, name, active, last_seen)| {
+                let online = last_seen
+                    .is_some_and(|t| (Utc::now() - t).num_seconds() <= 120);
+                json!({
+                    "username": name,
+                    "active": active,
+                    "last_seen_at": last_seen,
+                    "online": online,
+                })
+            });
             (
-                p.map(|(_, name, active)| json!({ "username": name, "active": active })),
+                partner,
                 Some(streak_json(&s, auth.today(&state.config))),
+                Some(since),
+                anniversary,
             )
         }
-        None => (None, None),
+        None => (None, None, None, None),
     };
+    let today = auth.today(&state.config);
     Ok(Json(json!({
         "user_id": auth.user_id,
         "username": auth.username,
@@ -429,9 +464,137 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
         "partner": partner,
         "timezone": auth.timezone,
         "partner_timezone": auth.partner_timezone,
-        "day": auth.today(&state.config),
+        "day": today,
+        // Inclusive: day one counts as day 1.
+        "together_since": together_since,
+        "anniversary": anniversary,
+        "days_together": together_since.map(|d| (today - d).num_days().max(0) + 1),
         "streak": streak,
     })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnniversaryBody {
+    /// yyyy-mm-dd; null clears back to the day the house was made.
+    pub date: Option<NaiveDate>,
+}
+
+/// Set or clear the couple's anniversary. Either partner may edit.
+pub async fn set_anniversary(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<AnniversaryBody>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    if let Some(d) = body.date {
+        if d > auth.today(&state.config) {
+            return Err(ApiError::bad_request("invalid_date"));
+        }
+    }
+    sqlx::query("UPDATE couples SET anniversary=$2 WHERE id=$1")
+        .bind(couple_id)
+        .bind(body.date)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({ "anniversary": body.date })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangePasswordBody {
+    pub current_password: String,
+    pub new_password: String,
+}
+
+/// Change the password while signed in. Other sessions are revoked; the
+/// caller's session family stays valid.
+pub async fn change_password(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<ChangePasswordBody>,
+) -> ApiResult<Json<Value>> {
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(auth.user_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !security::verify_secret(&body.current_password, &hash) {
+        return Err(ApiError::unauthorized());
+    }
+    if !security::valid_password(&body.new_password) {
+        return Err(ApiError::bad_request("weak_password"));
+    }
+    sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1")
+        .bind(auth.user_id)
+        .bind(security::hash_secret(&body.new_password).map_err(|_| ApiError::internal())?)
+        .execute(&state.pool)
+        .await?;
+    sqlx::query(
+        "UPDATE sessions SET revoked_at=now(), revoked_reason='password_change'
+         WHERE user_id=$1 AND family_id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(auth.user_id)
+    .bind(auth.family_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Unlink: ends the house for both and deletes everything shared in it.
+/// The two members keep their accounts and can create or join a new house.
+pub async fn pairing_unlink(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    // Best effort: the wake-up task looks the token up before the rows go.
+    state.notify_partner(couple_id, auth.user_id, "unlink", couple_id.to_string());
+    crate::house::wipe_house(&state, couple_id).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteMeBody {
+    pub password: String,
+}
+
+/// Delete my account. Refused while I still have a house (unlink first):
+/// deleting must never silently wipe a partner's house.
+pub async fn delete_me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<DeleteMeBody>,
+) -> ApiResult<Json<Value>> {
+    if auth.house_id.is_some() {
+        return Err(ApiError::conflict("unlink_first"));
+    }
+    let hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id=$1")
+        .bind(auth.user_id)
+        .fetch_one(&state.pool)
+        .await?;
+    if !security::verify_secret(&body.password, &hash) {
+        return Err(ApiError::unauthorized());
+    }
+    let mut tx = state.pool.begin().await?;
+    for sql in [
+        "DELETE FROM push_tokens WHERE user_id=$1",
+        "DELETE FROM sessions WHERE user_id=$1",
+        "DELETE FROM pairing_codes WHERE creator_id=$1",
+        "DELETE FROM couple_members WHERE user_id=$1",
+        "DELETE FROM game_turns WHERE player_id=$1",
+        "DELETE FROM canvas_events WHERE author_id=$1",
+        "DELETE FROM spark_answers WHERE user_id=$1",
+        "DELETE FROM quiz_answers WHERE user_id=$1",
+        "DELETE FROM users WHERE id=$1",
+    ] {
+        sqlx::query(sql)
+            .bind(auth.user_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -570,8 +733,15 @@ pub async fn pairing_join(
         return Err(invalid());
     }
     sqlx::query(
+        "DELETE FROM couple_members WHERE user_id=$1 AND couple_id <> $2",
+    )
+    .bind(auth.user_id)
+    .bind(couple_id)
+    .execute(&state.pool)
+    .await?;
+    sqlx::query(
         "INSERT INTO couple_members (couple_id, user_id, active) VALUES ($1,$2,true)
-         ON CONFLICT (user_id) DO UPDATE SET active=true",
+         ON CONFLICT (couple_id, user_id) DO UPDATE SET active=true",
     )
     .bind(couple_id)
     .bind(auth.user_id)
@@ -710,6 +880,7 @@ pub async fn spark_answer(
     .execute(&state.pool)
     .await?;
     maybe_advance_streak(&state, couple_id, today).await?;
+    crate::economy::on_spark_answered(&state, couple_id, today).await?;
     if !already {
         state.notify_partner(couple_id, auth.user_id, "spark", today.to_string());
     }
@@ -893,6 +1064,7 @@ pub async fn streak_repair(
         .complete_repair(today, spark_count >= 2, shared > 0)
         .map_err(|_| ApiError::bad_request("repair_not_ready"))?;
     save_streak(&state, couple_id, &repaired).await?;
+    crate::economy::on_streak_changed(&state, couple_id, today).await?;
     Ok(Json(streak_json(&repaired, today)))
 }
 
@@ -925,5 +1097,18 @@ pub async fn push_register(
     .await?;
     // Sending lives in push.rs; payloads are type + opaque id only
     // (audit M2). Disabled gracefully when no service account is set.
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Sign out: drop this device's token so a signed-out phone stops
+/// receiving wake-ups for the previous account.
+pub async fn push_unregister(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Value>> {
+    sqlx::query("DELETE FROM push_tokens WHERE user_id=$1")
+        .bind(auth.user_id)
+        .execute(&state.pool)
+        .await?;
     Ok(Json(json!({ "ok": true })))
 }
