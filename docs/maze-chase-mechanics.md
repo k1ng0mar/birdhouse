@@ -81,7 +81,7 @@ Rules:
 - HUD shows orbs banked against 14, for example "11 / 14", plus time and exit state, locked or open.
 - The fourteenth orb unlocks the exit on both screens at once, with a clear visual change and a short banner for the runner, "Exit open". The chasers see the door turn green too. No hidden information in this game, the whole maze is visible to both players at all times.
 - Reaching the exit cell while unlocked ends the round, runner wins. Reaching it while locked does nothing, it is a normal floor cell.
-- Orbs past 14 still collect and count on the result screen. They change nothing else.
+- Orbs past 14 still collect and count on the result screen. They still feed the Dash charge meter, see Abilities.
 
 ## Abilities
 
@@ -95,10 +95,10 @@ Three abilities. Ship Dash and Surge first. Decoy follows once the core game is 
 
 Starting values, all adjustable during testing:
 
-- Dash: plus 45 percent speed for 1.6 seconds, cooldown 8 seconds. Cooldown ring bottom right on the runner screen, labelled double tap, as in the design.
-- Surge: plus 40 percent speed for 2 seconds for the one ghost whose half was double tapped, left half for ghost one and right half for ghost two. Shared cooldown 12 seconds across both ghosts, so surging one locks the other out until it ends. The surging ghost shows a speed trail so the runner can read which ghost is fast. A ghost cannot surge while vulnerable in power mode or while stunned at the centre respawn. Surge stacking with the cherry speed boost is capped: combined speed never exceeds plus 50 percent over base, whichever boost ends first drops away and the other continues.
+- Dash is earned, Umar's ruling 2026-12-16. The runner starts each round with zero charges. Every 5 orbs collected earns one Dash charge, maximum 1 held. Double tap consumes the charge: plus 45 percent speed for 1.6 seconds. No cooldown timer. While a charge is held, orb progress toward the next charge pauses at full, orbs collected while holding do not bank toward the next charge. The meter bottom right on the runner screen shows orbs toward the next charge, for example "Dash 4/5" with the ring four fifths full, and a full citron ready state labelled "READY · DOUBLE TAP" when charged, as in the design. Double tap with no charge does nothing, no error shown.
+- Surge is cooldown only, nothing earns it. Plus 40 percent speed for 2 seconds for the one ghost whose half was double tapped, left half for ghost one and right half for ghost two. Shared cooldown 12 seconds across both ghosts, so surging one locks the other out until it ends. The surging ghost shows a speed trail so the runner can read which ghost is fast. A ghost cannot surge while vulnerable in power mode or while stunned at the centre respawn. Surge stacking with the cherry speed boost is capped: combined speed never exceeds plus 50 percent over base, whichever boost ends first drops away and the other continues.
 - Decoy, later: drops a false runner marker that lasts 3 seconds. Design it when it is built, do not guess now.
-- Ability triggers are validated server-side against cooldowns. A trigger inside cooldown is ignored, no error shown. Cooldown state is server-owned and sent in snapshots so both screens agree after a reconnect.
+- Ability triggers are validated server-side: Dash against held charges, Surge against its cooldown. A trigger with no charge or inside cooldown is ignored, no error shown. Charge and cooldown state is server-owned and sent in snapshots so both screens agree after a reconnect.
 
 ## Power Cherry
 
@@ -192,7 +192,8 @@ round_state {            // server memory during play, snapshot to clients
   exit_unlocked: bool,
   cherry: { state: waiting | spawned | eaten, cell, spawn_at_ms },
   power_mode_ends_at_tick | null,
-  cooldowns: { dash_ready_at_tick, surge_ready_at_tick },
+  dash: { charges_held: 0 | 1, orbs_toward_charge: 0..4 },
+  surge_ready_at_tick,
   surge: { ghost_index, until_tick } | null
 }
 ```
@@ -212,8 +213,8 @@ All values are starting points for testing on real devices, not final. The runne
 | Runner speed | 5.2 cells per second |
 | Ghost speed | 5.5 cells per second |
 | Vulnerable ghost speed | 75 percent of ghost speed |
-| Dash | plus 45 percent, 1.6 seconds, 8 second cooldown |
-| Surge | Plus 40 percent speed for 2 seconds, one ghost, 12 second shared cooldown |
+| Dash | plus 45 percent, 1.6 seconds, earned: 1 charge per 5 orbs, max 1 held, starts at zero, no cooldown |
+| Surge | Plus 40 percent speed for 2 seconds, one ghost, 12 second shared cooldown, cooldown only, not earned |
 | Cherry spawns | 30s and 75s into the round |
 | Ghost cherry boost | plus 35 percent, 5 seconds, that ghost only |
 | Power mode | 6 seconds |
@@ -233,6 +234,9 @@ Tuning order if one side wins everything: ghost speed first in small steps, then
 - Both ghosts eaten, then power mode ends while both are stunned. They come back dangerous at the centre. The runner had her window, that is the game.
 - Swipe on the divider line itself. The half is decided by where the swipe starts. Exactly on the line counts as left half.
 - Double tap during countdown, capture, or result. Ignored.
+- Runner collects her fifth orb while already holding a Dash charge. No second charge banks and progress stays paused until she spends the held charge, then counting resumes from the next orb.
+- Runner double taps Dash with zero charges. Ignored, meter unchanged.
+- Dash charge carries across the cherry power mode and across a ghost stun, it only clears when spent or the round ends. Charges reset to zero each round, role swap included.
 - App backgrounded mid-round. Treat as disconnect, pause rule applies.
 - Rotation locked to landscape only inside Maze Chase. Exiting to Games, resigning, or match end restores portrait before the next screen renders, no sideways flash of the tab bar.
 
@@ -241,7 +245,7 @@ Tuning order if one side wins everything: ghost speed first in small steps, then
 1. Grid engine: map format, cell navigation, movement, wall collision, queued turns. Classic map only.
 2. Local prototype: runner swipe, ghost dual swipe on one device for feel, orbs, exit, timer, capture. Tune cornering here, it decides whether the game feels right.
 3. Server simulation: tick, inputs, snapshots, prediction and reconciliation, capture with latency grace.
-4. Abilities: Dash, Surge per ghost half.
+4. Abilities: Dash earned from orbs, Surge per ghost half on cooldown.
 5. Power Cherry: contested spawn, ghost boost, power mode, eating ghosts, centre respawn and stun.
 6. Match flow: lobby, countdown, role swap, results, tiebreak, rematch, reconnection and pause rule.
 7. Crossroads and Deadlock maps, balance passes on real devices, sound, polish.
