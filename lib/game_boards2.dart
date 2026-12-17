@@ -15,16 +15,6 @@ import 'theme.dart';
 /// Rust realtime backend when it lands so partners play from their own
 /// phones. No fake live partner anywhere here.
 
-String _fmt(int value) {
-  final digits = '$value';
-  final buffer = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
-    buffer.write(digits[i]);
-  }
-  return buffer.toString();
-}
-
 /// Tile colours from the approved boards: cobalt and tangerine tints
 /// low, solid partner colours mid, black high. Citron stays with the
 /// streak, so the 128 tile is grey here, not citron as drawn.
@@ -185,13 +175,13 @@ class _Game2048State extends State<Game2048Page> {
       if (_bestTile >= 2048) _reached2048 = true;
       _recent.add(
         '${gamePlayerName(_turn)} went $label'
-        '${gained > 0 ? ', +${_fmt(gained)}' : ''}.',
+        '${gained > 0 ? ', +${fmtNumber(gained)}' : ''}.',
       );
       _spawn();
       _turn = 1 - _turn;
       if (!_anyMove()) {
         _over = true;
-        _recent.add('No moves left. Final score ${_fmt(_score)}.');
+        _recent.add('No moves left. Final score ${fmtNumber(_score)}.');
       }
     });
     return true;
@@ -232,12 +222,12 @@ class _Game2048State extends State<Game2048Page> {
           'alternate swipes on the same board. Reach 2048 together, '
           'and keep going until no move is left.',
       recentTurns: _recent,
-      scores: [('Score', _fmt(_score)), ('Best tile', '$_bestTile')],
+      scores: [('Score', fmtNumber(_score)), ('Best tile', '$_bestTile')],
       bannerPlayer: _turn,
       bannerText: _over
           ? _resigned
-                ? 'Board left at ${_fmt(_score)}. Best tile $_bestTile.'
-                : 'No moves left. ${_fmt(_score)} together, best tile $_bestTile.'
+                ? 'Board left at ${fmtNumber(_score)}. Best tile $_bestTile.'
+                : 'No moves left. ${fmtNumber(_score)} together, best tile $_bestTile.'
           : _reached2048
           ? '2048 reached. ${gamePlayerName(_turn)} keeps it going.'
           : _lastMove == null
@@ -261,7 +251,7 @@ class _Game2048State extends State<Game2048Page> {
           _resigned = true;
           _recent.add('${gamePlayerName(_turn)} left the board.');
         });
-        return 'Board left at ${_fmt(_score)}.';
+        return 'Board left at ${fmtNumber(_score)}.';
       },
       board: Center(
         child: AspectRatio(
@@ -476,7 +466,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
       _turn = 1 - _turn;
       if (!_anyFit()) {
         _over = true;
-        _recent.add('Nothing fits. Final score ${_fmt(_score)}.');
+        _recent.add('Nothing fits. Final score ${fmtNumber(_score)}.');
       }
     });
   }
@@ -525,15 +515,15 @@ class _BlockBloomState extends State<BlockBloomPage> {
           'streak multiplier. The board ends when no piece fits.',
       recentTurns: _recent,
       scores: [
-        ('Score', _fmt(_score)),
-        ('Best', _fmt(_best)),
+        ('Score', fmtNumber(_score)),
+        ('Best', fmtNumber(_best)),
         ('Streak', 'x$_streak'),
       ],
       bannerPlayer: _turn,
       bannerText: _over
           ? _resigned
-                ? 'Board left at ${_fmt(_score)}. Best together is ${_fmt(_best)}.'
-                : 'Nothing fits. ${_fmt(_score)} together.'
+                ? 'Board left at ${fmtNumber(_score)}. Best together is ${fmtNumber(_best)}.'
+                : 'Nothing fits. ${fmtNumber(_score)} together.'
           : _hint ?? 'Your piece, ${gamePlayerName(_turn)}.',
       gameOver: _over,
       onPlayAgain: _reset,
@@ -552,7 +542,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
           _resigned = true;
           _recent.add('${gamePlayerName(_turn)} left the board.');
         });
-        return 'Board left at ${_fmt(_score)}.';
+        return 'Board left at ${fmtNumber(_score)}.';
       },
       board: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

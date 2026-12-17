@@ -11,6 +11,7 @@ import 'push.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'widget_studio.dart';
+import 'widgets.dart';
 
 /// Profile, approved design 2026-12-15: the couple, partner card, settings
 /// rows, unlink and delete separated at the bottom. Colour means a person:
@@ -70,11 +71,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (mounted) setState(() => _distanceKm = km);
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
+  void _toast(String message) => showToast(context, message);
 
   Future<void> _setNotifications(bool value) async {
     if (value) {
@@ -327,7 +324,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (password == null || !mounted) return;
     try {
       await api.deleteAccount(password);
-      await Session.signOut();
       if (mounted) widget.onSignOut();
     } catch (e) {
       if (mounted) {
@@ -450,19 +446,23 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               height: 72,
               child: Stack(
                 children: [
-                  _Avatar(
-                    initial: _initial(Couple.selfName),
+                  InitialAvatar(
+                    initial: initialOf(Couple.selfName),
                     color: Nest.partnerA(context),
                     textColor: Nest.n0,
                     size: 72,
+                    ring: true,
+                    ringWidth: 3,
                   ),
                   Positioned(
                     left: 50,
-                    child: _Avatar(
-                      initial: _initial(Couple.partnerName),
+                    child: InitialAvatar(
+                      initial: initialOf(Couple.partnerName),
                       color: Nest.partnerB(context),
                       textColor: Nest.n900,
                       size: 72,
+                      ring: true,
+                      ringWidth: 3,
                     ),
                   ),
                 ],
@@ -510,12 +510,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             ),
             child: Row(
               children: [
-                _Avatar(
-                  initial: _initial(Couple.partnerName),
+                InitialAvatar(
+                  initial: initialOf(Couple.partnerName),
                   color: Nest.partnerB(context),
                   textColor: Nest.n900,
                   size: 56,
-                  ring: false,
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -670,8 +669,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   }
 }
 
-String _initial(String name) => name.isEmpty ? '?' : name[0].toUpperCase();
-
 String _ago(DateTime then) {
   final diff = DateTime.now().difference(then);
   if (diff.inMinutes < 1) return 'just now';
@@ -679,47 +676,6 @@ String _ago(DateTime then) {
   if (diff.inHours < 24) return '${diff.inHours} h ago';
   if (diff.inDays == 1) return 'yesterday';
   return '${diff.inDays} days ago';
-}
-
-class _Avatar extends StatelessWidget {
-  final String initial;
-  final Color color;
-  final Color textColor;
-  final double size;
-  final bool ring;
-
-  const _Avatar({
-    required this.initial,
-    required this.color,
-    required this.textColor,
-    required this.size,
-    this.ring = true,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: ring
-            ? Border.all(color: context.theme.colors.background, width: 3)
-            : null,
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        initial,
-        style: Nest.ui(
-          size * 0.42,
-          size * 0.5,
-          FontWeight.w700,
-          color: textColor,
-        ),
-      ),
-    );
-  }
 }
 
 class _Row extends StatelessWidget {

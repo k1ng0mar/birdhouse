@@ -180,12 +180,28 @@ turn without ending it. Asking and eliminating keep the turn; only `pass`
 and `guess` hand it over. On a terminal move or resignation, both secrets
 are revealed in public state and deleted; decline, cancel and idle
 cancellation also delete them. Generic `/finish` cannot end these games.
+Maze Chase (`maze_chase`, game 20) is live on both phones at once. Routes:
+`GET /v1/games/{id}/maze` (map, snapshot, this phone's slot),
+`POST …/maze/join` (arrival; the second phone starts the countdown),
+`POST …/maze/input` (`{inputs}` of wanted `dir` and `ability` triggers only),
+`POST …/maze/beat` (heartbeat for pause and cleanup). The server simulates
+at 20 ticks a second and owns positions, speeds, collision, orbs, the cherry,
+power mode, capture, the exit, the clock and the winner; clients cannot send
+positions or declare an outcome. One match per couple is open at a time. Three
+maps are authored in `server/src/maze.rs` (Classic, Crossroads, Deadlock).
+Round one roles come from the invite; round two swaps them, and the match
+result uses round wins, orbs banked as runner, then capture time, with a draw
+allowed. Snapshots go to the couple's room at 10 Hz (every other 50ms tick);
+`game_turns` holds only public milestones and no raw input. Finish,
+turn and the sealed-game paths reject Maze Chase as server-managed, and no
+Love Coins are paid for a match.
+
 Finish takes `winner: "me"|"partner"|"draw"`. Summary is the running
 score per kind from the caller's point of view. Kinds: pairfall, 2048,
 block_bloom, charades, tower_together, four_in_a_row, sling_puck,
 crushwords, find_the_match, chess, dots_and_boxes, number_connect,
 hangman, table_tennis, darts_301, word_connect, shikaku, battleship,
-guess_who. Every game row
+guess_who, maze_chase. Every game row
 carries `my_turn`, `mine` (I made it) and `i_won`; `games_get` adds
 `turn_count`.
 
@@ -203,8 +219,9 @@ WebSocket: `Authorization: Bearer ...` on upgrade, room from the session.
 Client sends `{"type":"stroke"|"text"|"clear","payload":{...}}`,
 `{"type":"game","payload":{...}}` (live-game relay, not persisted), or
 `{"type":"ping"}`. Server sends `presence`, `canvas_snapshot` (last 200
-events), and relays partner events with `from`. Create, accept, decline,
-cancel, turn, resign and finish also send
+events), `{"type":"maze","payload":...}` live-match snapshots, and relays
+partner events with `from`. Create, accept, decline, cancel, turn, resign and
+finish also send
 `{"type":"game","payload":{"event":"invited|accepted|declined|cancelled|turn|finished","game_id":"..."}}`
 into the room, to everyone but the actor. 16KB max message,
 900 msgs/min, 120s idle timeout.

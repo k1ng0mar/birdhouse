@@ -212,6 +212,9 @@ pub async fn create(
     body: &crate::house::GameCreateBody,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let couple_id = auth.require_couple()?;
+    if let Some(sent_state) = &body.state {
+        check_size(sent_state, MAX_STATE_BYTES, "state_too_large")?;
+    }
     let secret = body.secret.as_ref().ok_or_else(|| ApiError::bad_request("missing_secret"))?;
     let secret = normalise_secret(state, &body.kind, secret).await?;
     let partner = partner_id(state, couple_id, auth.user_id).await?;
@@ -564,6 +567,7 @@ pub async fn turn(
     let couple_id = auth.require_couple()?;
     let id = raw_id.parse().map_err(|_| ApiError::not_found())?;
     check_size(&body.mv, MAX_MOVE_BYTES, "move_too_large")?;
+    check_size(&body.state, MAX_STATE_BYTES, "state_too_large")?;
     let partner = partner_id(&state, couple_id, auth.user_id).await?;
     let mut tx = state.pool.begin().await?;
     let row = load_tx(&mut tx, couple_id, id).await?;
@@ -742,9 +746,11 @@ pub async fn turn(
         }
     }
     // Eliminations are not a turn: they are not logged as one and do not
-    // wake the partner. The cursor is echoed back so the client's move-log
-    // read stays where it was.
+    // send a push wake-up. An open partner app still gets the new public
+    // eliminations list over the socket. The cursor is echoed back so the
+    // client's move-log read stays where it was.
     if bookkeeping {
+        check_size(&public, MAX_STATE_BYTES - REVEAL_RESERVE_BYTES, "state_too_large")?;
         sqlx::query("UPDATE games SET state=$2,version=version+1,updated_at=now() WHERE id=$1")
             .bind(id)
             .bind(&public)
@@ -757,6 +763,7 @@ pub async fn turn(
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
+        crate::house::room_game(&state, couple_id, auth.user_id, id, "turn");
         let updated = load_game_row(&state, couple_id, id).await?;
         let mut out = private_view(&state, couple_id, id, auth.user_id, game_json(&updated, auth.user_id)).await?;
         out["seq"] = json!(seq);

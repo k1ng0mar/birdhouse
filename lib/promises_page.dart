@@ -5,6 +5,7 @@ import 'api_client.dart';
 import 'economy.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Promises bought for each other: accept, decline, schedule onto a plan,
 /// redeem by the recipient. Pushed route, no nav bar inside.
@@ -22,11 +23,7 @@ class _PromisesPageState extends State<PromisesPage> {
     if (api.configured && Couple.paired && !eco.ready) eco.refresh();
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
+  void _toast(String message) => showToast(context, message);
 
   Future<void> _act(String id, String action, {DateTime? startsAt}) async {
     try {

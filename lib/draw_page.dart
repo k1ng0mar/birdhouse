@@ -11,6 +11,7 @@ import 'demo_data.dart';
 import 'drawings_page.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Draw: one shared canvas, both partners. Tools, colours and pen sizes per
 /// the approved design; fullscreen hides the shell nav (an activity, like a
@@ -257,11 +258,7 @@ class _DrawPageState extends State<DrawPage> {
     _resyncAll();
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
+  void _toast(String message) => showToast(context, message);
 
   /// Clears the canvas for both partners (the server relays a clear).
   void _clear() {
@@ -374,8 +371,8 @@ class _DrawPageState extends State<DrawPage> {
                   ],
                 ),
               ),
-              _Avatar(
-                initial: Couple.partnerName[0],
+              InitialAvatar(
+                initial: initialOf(Couple.partnerName),
                 color: Nest.partnerB(context),
                 size: 44,
               ),
@@ -460,8 +457,8 @@ class _DrawPageState extends State<DrawPage> {
   Widget _presenceRow(FColors colors) {
     return Row(
       children: [
-        _Avatar(
-          initial: Couple.partnerName[0],
+        InitialAvatar(
+          initial: initialOf(Couple.partnerName),
           color: Nest.partnerB(context),
           size: 34,
         ),
@@ -779,36 +776,6 @@ class _DrawPageState extends State<DrawPage> {
   }
 }
 
-class _Avatar extends StatelessWidget {
-  final String initial;
-  final Color color;
-  final double size;
-  const _Avatar({
-    required this.initial,
-    required this.color,
-    required this.size,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      alignment: Alignment.center,
-      child: Text(
-        initial,
-        style: Nest.ui(
-          size * 0.42,
-          size * 0.5,
-          FontWeight.w700,
-          color: Nest.n0,
-        ),
-      ),
-    );
-  }
-}
-
 /// Partner's seeded doodle plus the user's strokes, all normalised.
 class _CanvasPainter extends CustomPainter {
   final List<Object> items;
@@ -1121,8 +1088,8 @@ class _LoveNotePageState extends State<LoveNotePage> {
                   children: [
                     Row(
                       children: [
-                        _Avatar(
-                          initial: Couple.selfName[0],
+                        InitialAvatar(
+                          initial: initialOf(Couple.selfName),
                           color: Nest.partnerA(context),
                           size: 30,
                         ),
@@ -1215,8 +1182,8 @@ class _LoveNotePageState extends State<LoveNotePage> {
                 ),
                 child: Row(
                   children: [
-                    _Avatar(
-                      initial: Couple.partnerName[0],
+                    InitialAvatar(
+                      initial: initialOf(Couple.partnerName),
                       color: Nest.partnerB(context),
                       size: 34,
                     ),

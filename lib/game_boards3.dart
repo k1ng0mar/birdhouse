@@ -15,16 +15,6 @@ import 'theme.dart';
 /// shortcut: local pass-and-play on one device, wire each board to the Rust
 /// realtime backend when it lands so partners play from their own phones.
 
-String _fmt(int value) {
-  final digits = '$value';
-  final buffer = StringBuffer();
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
-    buffer.write(digits[i]);
-  }
-  return buffer.toString();
-}
-
 /// Text colour that reads on a partner colour fill.
 Color _onPartner(int player) => player == 0 ? Nest.n0 : Nest.n900;
 
@@ -163,7 +153,7 @@ class _PairfallState extends State<PairfallPage> {
       _over = true;
       _best = math.max(_best, _score);
       _timer?.cancel();
-      _recent.add('Stack topped out at ${_fmt(_score)}.');
+      _recent.add('Stack topped out at ${fmtNumber(_score)}.');
     }
   }
 
@@ -198,7 +188,7 @@ class _PairfallState extends State<PairfallPage> {
       _lastEvent =
           '${gamePlayerName(_player)} cleared '
           '${full.length} ${full.length == 1 ? 'line' : 'lines'}, '
-          '+${_fmt(points)}.';
+          '+${fmtNumber(points)}.';
       _recent.add(_lastEvent!);
       _startTimer();
     } else {
@@ -264,15 +254,15 @@ class _PairfallState extends State<PairfallPage> {
           'reaches the top.',
       recentTurns: _recent,
       scores: [
-        ('Score', _fmt(_score)),
-        ('Best', _fmt(math.max(_best, _score))),
+        ('Score', fmtNumber(_score)),
+        ('Best', fmtNumber(math.max(_best, _score))),
         ('Lines', '$_lines'),
       ],
       bannerPlayer: _player,
       bannerText: _over
           ? _resigned
-                ? 'Stack left at ${_fmt(_score)}, $_lines lines together.'
-                : 'Topped out. ${_fmt(_score)} together, $_lines lines.'
+                ? 'Stack left at ${fmtNumber(_score)}, $_lines lines together.'
+                : 'Topped out. ${fmtNumber(_score)} together, $_lines lines.'
           : _paused
           ? 'Paused. Tap play when you are ready.'
           : _lastEvent == null
@@ -300,7 +290,7 @@ class _PairfallState extends State<PairfallPage> {
           _recent.add('${gamePlayerName(_player)} left the stack.');
         });
         _timer?.cancel();
-        return 'Stack left at ${_fmt(_score)}.';
+        return 'Stack left at ${fmtNumber(_score)}.';
       },
       board: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -631,11 +621,11 @@ class _CharadesState extends State<CharadesPage> {
       scores: [
         ('Time', _timeLabel),
         ('Streak', '$_streak'),
-        ('Score', _fmt(_score)),
+        ('Score', fmtNumber(_score)),
       ],
       bannerPlayer: _phase == 0 ? _drawer : _guesser,
       bannerText: _over
-          ? 'Game left at ${_fmt(_score)}. Streak $_streak.'
+          ? 'Game left at ${fmtNumber(_score)}. Streak $_streak.'
           : switch (_phase) {
               0 =>
                 _peeked
@@ -678,9 +668,9 @@ class _CharadesState extends State<CharadesPage> {
         _timer?.cancel();
         setState(() {
           _over = true;
-          _recent.add('Game left at ${_fmt(_score)}.');
+          _recent.add('Game left at ${fmtNumber(_score)}.');
         });
-        return 'Game left at ${_fmt(_score)}.';
+        return 'Game left at ${fmtNumber(_score)}.';
       },
       board: _phase == 0 && !_over
           ? _peekBoard(context)

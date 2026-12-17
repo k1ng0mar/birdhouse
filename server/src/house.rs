@@ -1036,6 +1036,7 @@ pub const GAME_KINDS: &[&str] = &[
     "shikaku",
     "battleship",
     "guess_who",
+    "maze_chase",
 ];
 
 const MAX_STATE_BYTES: usize = 32 * 1024;
@@ -1060,9 +1061,12 @@ const GAME_COLS: &str = "id, kind, status, created_by, current_turn, state, vers
                          winner_id, is_draw, created_at, updated_at, finished_at";
 
 fn game_json(r: &GameRow, me: Uuid) -> Value {
+    // Server-managed games (Battleship, Guess Who, Maze Chase) have no turn
+    // this phone can take by opening the board, so my_turn stays false even
+    // while current_turn is null.
     let my_turn = r.2 == "active"
         && (r.4 == Some(me)
-            || (r.4.is_none() && !crate::games1819::is_kind(&r.1)));
+            || (r.4.is_none() && !crate::games1819::is_kind(&r.1) && !crate::maze::is_kind(&r.1)));
     json!({
         "id": r.0, "kind": r.1, "status": r.2, "created_by": r.3,
         "mine": r.3 == me, "current_turn": r.4,
@@ -1128,6 +1132,9 @@ pub async fn games_create(
     }
     if crate::games1819::is_kind(&body.kind) {
         return crate::games1819::create(&state, &auth, &body).await;
+    }
+    if crate::maze::is_kind(&body.kind) {
+        return crate::maze::create(&state, &auth, &body).await;
     }
     if body.secret.is_some() {
         return Err(ApiError::bad_request("invalid_secret"));
@@ -1413,8 +1420,12 @@ pub async fn games_resign(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
-    if crate::games1819::is_kind(&load_game(&state, couple_id, id).await?.1) {
+    let kind = load_game(&state, couple_id, id).await?.1;
+    if crate::games1819::is_kind(&kind) {
         return crate::games1819::resign(State(state), auth, Path(id.to_string())).await;
+    }
+    if crate::maze::is_kind(&kind) {
+        return crate::maze::resign(State(state), auth, Path(id.to_string())).await;
     }
     let partner = partner_id(&state, couple_id, auth.user_id)
         .await?
@@ -1480,7 +1491,8 @@ pub async fn games_finish(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
-    if crate::games1819::is_kind(&load_game(&state, couple_id, id).await?.1) {
+    let kind = load_game(&state, couple_id, id).await?.1;
+    if crate::games1819::is_kind(&kind) || crate::maze::is_kind(&kind) {
         return Err(ApiError::conflict("server_managed_game"));
     }
     if let Some(s) = &body.state {
@@ -1578,10 +1590,14 @@ pub async fn games_turn(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
-    if crate::games1819::is_kind(&load_game(&state, couple_id, id).await?.1) {
+    let kind = load_game(&state, couple_id, id).await?.1;
+    if crate::games1819::is_kind(&kind) {
         return crate::games1819::turn(
             State(state), auth, Path(id.to_string()), Json(body),
         ).await;
+    }
+    if crate::maze::is_kind(&kind) {
+        return Err(ApiError::conflict("server_managed_game"));
     }
     check_json_size(&body.mv, MAX_MOVE_BYTES, "move_too_large")?;
     check_json_size(&body.state, MAX_STATE_BYTES, "state_too_large")?;
@@ -1874,6 +1890,7 @@ pub async fn drawings_delete(
 /// Deletes the house and everything shared in it (unlink). Uploaded media
 /// goes from R2 best-effort first; every row goes in one transaction.
 pub async fn wipe_house(state: &AppState, couple_id: Uuid) -> ApiResult<()> {
+    crate::maze::stop_couple(state, couple_id);
     let keys: Vec<String> =
         sqlx::query_scalar("SELECT object_key FROM media_objects WHERE couple_id=$1")
             .bind(couple_id)

@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'game_boards.dart';
 import 'game_sync.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 const _ships = [
   (id: 'carrier', name: 'Carrier', length: 5),
@@ -31,6 +33,8 @@ class _BattleshipState extends State<BattleshipPage> {
   final Map<String, List<int>> _fleet = {};
   bool _vertical = false;
   bool _busy = false;
+  // shortcut: no sound assets yet, the toggle is state only until sounds land.
+  bool _muted = false;
   _FleetView _view = _FleetView.target;
 
   @override
@@ -179,10 +183,7 @@ class _BattleshipState extends State<BattleshipPage> {
   }
 
   void _say(String text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
-    );
+    if (mounted) showToast(context, text);
   }
 
   List<Map<String, dynamic>> get _shots => [
@@ -251,21 +252,46 @@ class _BattleshipState extends State<BattleshipPage> {
 
   Future<void> _menu() async {
     final link = _link;
-    final action = await _showGameMenu(context, link);
+    final action = await showGameMenu(
+      context,
+      muted: _muted,
+      passTurn: link?.active == true && link!.myTurn && _phase == 'battle',
+      resign: link?.active == true,
+      rematch: link?.over == true,
+      cancel: link?.invited == true,
+    );
     if (!mounted || action == null) return;
-    if (action == 'how') {
-      await _showInfo(context, 'How to play',
-          'Place five ships on the 10×10 grid. Your partner locks their fleet too, then the second player to lock fires first. Take turns firing at squares. First to hit every square of the other fleet wins.');
-    } else if (action == 'recent') {
-      await _showRecent(context, link);
-    } else if (action == 'resign' && link != null) {
-      if (await _confirm(context, 'Resign match?', 'Your partner will win this game.')) {
-        await link.resign();
-      }
-    } else if (action == 'cancel' && link != null) {
-      await link.cancel();
-    } else if (action == 'rematch' && link != null) {
-      _rematch();
+    switch (action) {
+      case 'how':
+        await showGameSheet(context, 'How to play', [
+          Text(
+            'Place five ships on the 10×10 grid. Your partner locks '
+            'their fleet too, then the second player to lock fires first. '
+            'Take turns firing at squares. First to hit every square of '
+            'the other fleet wins.',
+            style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
+          ),
+        ]);
+      case 'mute':
+        setState(() => _muted = !_muted);
+        _say(_muted ? 'Sounds muted.' : 'Sounds on.');
+      case 'recent':
+        await _showRecent(context, link);
+      case 'pass':
+        await _pass();
+      case 'resign':
+        if (link != null &&
+            await _confirm(
+              context,
+              'Resign match?',
+              'Your partner will win this game.',
+            )) {
+          await link.resign();
+        }
+      case 'rematch':
+        _rematch();
+      case 'cancel':
+        await link?.cancel();
     }
   }
 
@@ -442,6 +468,8 @@ class _GuessWhoState extends State<GuessWhoPage> {
   Set<String>? _localEliminated;
   bool _busy = false;
   bool _loading = true;
+  // shortcut: no sound assets yet, the toggle is state only until sounds land.
+  bool _muted = false;
   String? _loadError;
 
   static const _questions = <String, List<Object>>{
@@ -503,8 +531,15 @@ class _GuessWhoState extends State<GuessWhoPage> {
   void _changed() {
     if (!mounted) return;
     // A fresh server state supersedes any optimistic elimination list.
+    final link = _link;
+    final myTurn =
+        link?.active == true && link!.myTurn && _phase == 'play';
     setState(() {
       _localEliminated = null;
+      if (!myTurn) {
+        _guessing = false;
+        _guessId = null;
+      }
       _syncSecret();
     });
   }
@@ -558,8 +593,8 @@ class _GuessWhoState extends State<GuessWhoPage> {
     return {for (final id in theirs) if (id is String) id};
   }
 
-  /// Toggles one card and sends the whole list; the server keeps last write
-  /// per player, so a toggle made offline still lands on the next open.
+  /// Toggles one card and sends the whole list. The server keeps the last
+  /// write per player and checks the version, so a stale toggle resyncs.
   Future<void> _toggleEliminated(String id) async {
     final link = _link;
     if (link == null || link.status != 'active') return;
@@ -603,6 +638,10 @@ class _GuessWhoState extends State<GuessWhoPage> {
               '${Couple.partnerName} has ${_confirmed - _partnerEliminated.length} left.'
         : '${Couple.partnerName} is asking or guessing. '
               '${_confirmed - _partnerEliminated.length} still possible for them.';
+  }
+
+  void _say(String text) {
+    if (mounted) showToast(context, text);
   }
 
   Future<void> _host() async {
@@ -649,6 +688,7 @@ class _GuessWhoState extends State<GuessWhoPage> {
     if (mounted) {
       setState(() {
         _busy = false;
+        _guessing = false;
         _guessId = null;
       });
     }
@@ -664,6 +704,7 @@ class _GuessWhoState extends State<GuessWhoPage> {
     if (mounted) {
       setState(() {
         _busy = false;
+        _guessing = false;
         _guessId = null;
       });
     }
@@ -681,34 +722,66 @@ class _GuessWhoState extends State<GuessWhoPage> {
       link.state,
       action: {'type': 'guess', 'character_id': character.id},
     );
-    if (mounted) setState(() => _busy = false);
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _guessing = false;
+        _guessId = null;
+      });
+    }
   }
 
   void _rematch() {
     setState(() {
       _attach(null);
       _myCharacterId = null;
+      _guessing = false;
       _guessId = null;
+      _localEliminated = null;
     });
   }
 
   Future<void> _menu() async {
     final link = _link;
-    final action = await _showGameMenu(context, link);
+    final action = await showGameMenu(
+      context,
+      muted: _muted,
+      passTurn: link?.active == true && link!.myTurn && _phase == 'play',
+      resign: link?.active == true,
+      rematch: link?.over == true,
+      cancel: link?.invited == true,
+    );
     if (!mounted || action == null) return;
-    if (action == 'how') {
-      await _showInfo(context, 'How to play',
-          'Each of you secretly picks one character. Take turns asking whether your partner’s character has a trait, or guess the character. A correct guess wins; a wrong guess loses. The board crosses out people who do not fit your answers.');
-    } else if (action == 'recent') {
-      await _showRecent(context, link);
-    } else if (action == 'resign' && link != null) {
-      if (await _confirm(context, 'Resign match?', 'Your partner will win this game.')) {
-        await link.resign();
-      }
-    } else if (action == 'cancel' && link != null) {
-      await link.cancel();
-    } else if (action == 'rematch' && link != null) {
-      _rematch();
+    switch (action) {
+      case 'how':
+        await showGameSheet(context, 'How to play', [
+          Text(
+            'Each of you secretly picks one character. Take turns asking '
+            'whether your partner’s character has a trait, cross out faces, '
+            'then pass or guess. A correct guess wins; a wrong guess loses.',
+            style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
+          ),
+        ]);
+      case 'mute':
+        setState(() => _muted = !_muted);
+        _say(_muted ? 'Sounds muted.' : 'Sounds on.');
+      case 'recent':
+        await _showRecent(context, link);
+      case 'pass':
+        await _pass();
+      case 'resign':
+        if (link != null &&
+            await _confirm(
+              context,
+              'Resign match?',
+              'Your partner will win this game.',
+            )) {
+          await link.resign();
+        }
+      case 'rematch':
+        _rematch();
+      case 'cancel':
+        await link?.cancel();
     }
   }
 
@@ -716,6 +789,7 @@ class _GuessWhoState extends State<GuessWhoPage> {
   Widget build(BuildContext context) {
     final link = _link;
     final canAct = link?.active == true && _phase == 'play' && link!.myTurn && !_busy;
+    final canEditBoard = link?.active == true && _phase == 'play' && !_busy;
     final isOver = link?.over ?? false;
     final eliminated = _eliminated;
     final revealed = link?.state['revealed'] as Map? ?? const {};
@@ -816,12 +890,11 @@ class _GuessWhoState extends State<GuessWhoPage> {
                   characters: _characters,
                   eliminated: _phase == 'play' ? eliminated : const {},
                   selectedId: _phase == 'setup' ? _myCharacterId : _guessId,
-                  showPick: _phase == 'setup',
-                  enabled: _needsPick || canAct,
+                  enabled: _needsPick || canEditBoard,
                   onTap: (character) {
                     if (_needsPick) {
                       setState(() => _myCharacterId = character.id);
-                    } else if (_guessing) {
+                    } else if (canAct && _guessing) {
                       setState(() => _guessId = character.id);
                     } else {
                       // Not guessing: a tap is bookkeeping and comes back on
@@ -1113,14 +1186,12 @@ class _CharacterGrid extends StatelessWidget {
     required this.characters,
     required this.eliminated,
     required this.selectedId,
-    required this.showPick,
     required this.enabled,
     required this.onTap,
   });
   final List<GuessWhoCharacter> characters;
   final Set<String> eliminated;
   final String? selectedId;
-  final bool showPick;
   final bool enabled;
   final ValueChanged<GuessWhoCharacter> onTap;
 
@@ -1142,10 +1213,10 @@ class _CharacterGrid extends StatelessWidget {
         final crossed = eliminated.contains(character.id);
         final selected = selectedId == character.id;
         return Semantics(
-          button: enabled && (!crossed || showPick),
+          button: enabled,
           label: '${character.name}${crossed ? ', eliminated' : ''}',
           child: GestureDetector(
-            onTap: enabled && (!crossed || showPick) ? () => onTap(character) : null,
+            onTap: enabled ? () => onTap(character) : null,
             child: Opacity(
               opacity: crossed ? 0.38 : 1,
               child: Container(
@@ -1307,7 +1378,7 @@ class _PortraitPainter extends CustomPainter {
       canvas.drawLine(const Offset(46, 56), const Offset(54, 56), stroke);
     }
     if (character.earrings) {
-      ink.color = const Color(0xFFD2A946);
+      ink.color = Nest.citron;
       canvas.drawCircle(const Offset(24, 69), 2.5, ink);
       canvas.drawCircle(const Offset(76, 69), 2.5, ink);
     }
@@ -1320,25 +1391,25 @@ class _PortraitPainter extends CustomPainter {
   }
 
   Color _skin(String value) => switch (value) {
-    'light' => const Color(0xFFF2D0B4),
-    'medium' => const Color(0xFFD9A27D),
-    'dark' => const Color(0xFF9C6248),
-    _ => const Color(0xFF633D33),
+    'light' => const Color(0xFFF2C9A4),
+    'medium' => const Color(0xFFC98A5B),
+    'dark' => const Color(0xFF8A5632),
+    _ => const Color(0xFF5C3A21),
   };
 
   Color _hair(String value) => switch (value) {
-    'brown' => const Color(0xFF75482F),
-    'blond' => const Color(0xFFD9B75F),
-    'grey' => const Color(0xFF8D8D91),
-    'red' => const Color(0xFF9D4F35),
-    _ => const Color(0xFF232327),
+    'brown' => const Color(0xFF6B4226),
+    'blond' => const Color(0xFFE8C766),
+    'grey' => const Color(0xFFC4C4CA),
+    'red' => const Color(0xFFC4502B),
+    _ => const Color(0xFF161619),
   };
 
   Color _eye(String value) => switch (value) {
-    'blue' => const Color(0xFF4A81A5),
-    'green' => const Color(0xFF507C54),
-    'brown' => const Color(0xFF6A4633),
-    _ => const Color(0xFF242428),
+    'blue' => const Color(0xFF2F55F5),
+    'green' => const Color(0xFF14995A),
+    'brown' => const Color(0xFF6B4226),
+    _ => const Color(0xFF161619),
   };
 
   @override
@@ -1346,73 +1417,24 @@ class _PortraitPainter extends CustomPainter {
       oldDelegate.character.id != character.id;
 }
 
-Future<String?> _showGameMenu(BuildContext context, GameLink? link) =>
-    showDialog<String>(
-      context: context,
-      builder: (context) => Dialog(
-        alignment: Alignment.topRight,
-        insetPadding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
-        backgroundColor: Nest.n900,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: SizedBox(
-          width: 260,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _menuItem(context, Icons.help_outline, 'How to play', 'how'),
-              _menuItem(context, Icons.history, 'Recent turns', 'recent'),
-              if (link?.invited == true)
-                _menuItem(context, Icons.close, 'Cancel invite', 'cancel', color: Nest.redDark),
-              if (link?.active == true)
-                _menuItem(context, Icons.flag_outlined, 'Resign match', 'resign', color: Nest.redDark),
-              if (link?.over == true)
-                _menuItem(context, Icons.refresh, 'Set up rematch', 'rematch'),
-            ],
-          ),
-        ),
-      ),
-    );
-
-Widget _menuItem(BuildContext context, IconData icon, String label, String action, {Color color = Nest.n0}) =>
-    GestureDetector(
-      onTap: () => Navigator.of(context).pop(action),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 14),
-            Text(label, style: Nest.ui(15, 20, FontWeight.w600, color: color)),
-          ],
-        ),
-      ),
-    );
-
-Future<void> _showInfo(BuildContext context, String title, String body) =>
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title, style: Nest.display(22, 26, FontWeight.w700)),
-        content: Text(body, style: Nest.ui(15, 21, FontWeight.w500)),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
-      ),
-    );
-
+/// The move log in the shared sheet, the same panel every board opens.
 Future<void> _showRecent(BuildContext context, GameLink? link) =>
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Recent turns', style: Nest.display(22, 26, FontWeight.w700)),
-        content: link == null || link.recent.isEmpty
-            ? Text('No turns yet.', style: Nest.ui(15, 21, FontWeight.w500))
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [for (final line in link.recent.reversed.take(8)) Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text(line, style: Nest.ui(14, 19, FontWeight.w500)))],
-              ),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
-      ),
-    );
+    showGameSheet(context, 'Recent turns', [
+      if (link == null || link.recent.isEmpty)
+        Text(
+          'No turns yet.',
+          style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
+        )
+      else
+        for (final line in link.recent.reversed.take(8))
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text(
+              line,
+              style: Nest.ui(15, 20, FontWeight.w500, color: Nest.n300),
+            ),
+          ),
+    ]);
 
 Future<bool> _confirm(
   BuildContext context,

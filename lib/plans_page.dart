@@ -229,6 +229,37 @@ class _PlansPageState extends State<PlansPage> {
     });
   }
 
+  Future<void> _editMemory(MemoryItem memory) async {
+    final draft = await showDialog<_MemoryDraft>(
+      context: context,
+      builder: (_) => _MemoryDialog(memory: memory),
+    );
+    if (draft == null || !mounted) return;
+    await _guard(() async {
+      String? mediaId;
+      final photo = draft.photo;
+      if (photo != null) {
+        final media = await api.uploadMedia(photo.bytes, photo.type);
+        mediaId = media.id;
+      }
+      // No new photo: omit media_ids so the server keeps the current ones.
+      // A new photo goes first so the memory card shows it; older photos
+      // stay attached behind it.
+      final existing = [
+        for (final m in memory.media)
+          if (m.id.isNotEmpty) m.id,
+      ];
+      await api.replaceMemory(
+        memory.id,
+        title: draft.title,
+        body: draft.body,
+        happenedOn: isoDate(draft.date),
+        mediaIds: mediaId == null ? null : [mediaId, ...existing],
+      );
+      await Session.publishWidgets();
+    });
+  }
+
   Future<void> _deleteMemory(MemoryItem memory) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -436,6 +467,7 @@ class _PlansPageState extends State<PlansPage> {
               _MemoryRow(
                 memory: memory,
                 colors: colors,
+                onTap: _busy ? null : () => _editMemory(memory),
                 onDelete: _busy ? null : () => _deleteMemory(memory),
               ),
               const SizedBox(height: 14),
@@ -827,91 +859,97 @@ class _BucketRow extends StatelessWidget {
 class _MemoryRow extends StatelessWidget {
   final MemoryItem memory;
   final FColors colors;
+  final VoidCallback? onTap;
   final VoidCallback? onDelete;
 
   const _MemoryRow({
     required this.memory,
     required this.colors,
+    this.onTap,
     this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
     final url = memory.media.isEmpty ? null : memory.media.first.downloadUrl;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: SizedBox(
-            width: 88,
-            height: 88,
-            child: url == null
-                ? Container(
-                    color: colors.muted,
-                    child: Icon(
-                      Icons.photo_outlined,
-                      color: colors.mutedForeground,
-                    ),
-                  )
-                : Image.network(url, fit: BoxFit.cover),
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              width: 88,
+              height: 88,
+              child: url == null
+                  ? Container(
+                      color: colors.muted,
+                      child: Icon(
+                        Icons.photo_outlined,
+                        color: colors.mutedForeground,
+                      ),
+                    )
+                  : Image.network(url, fit: BoxFit.cover),
+            ),
           ),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                memory.title,
-                style: Nest.display(
-                  19,
-                  23,
-                  FontWeight.w700,
-                  color: colors.foreground,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                memory.happenedOn,
-                style: Nest.ui(
-                  14,
-                  19,
-                  FontWeight.w500,
-                  color: colors.mutedForeground,
-                ),
-              ),
-              if (memory.body != null && memory.body!.isNotEmpty) ...[
-                const SizedBox(height: 4),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  memory.body!,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: Nest.ui(
-                    14,
-                    20,
-                    FontWeight.w500,
+                  memory.title,
+                  style: Nest.display(
+                    19,
+                    23,
+                    FontWeight.w700,
                     color: colors.foreground,
                   ),
                 ),
+                const SizedBox(height: 4),
+                Text(
+                  memory.happenedOn,
+                  style: Nest.ui(
+                    14,
+                    19,
+                    FontWeight.w500,
+                    color: colors.mutedForeground,
+                  ),
+                ),
+                if (memory.body != null && memory.body!.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    memory.body!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: Nest.ui(
+                      14,
+                      20,
+                      FontWeight.w500,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
-        ),
-        if (onDelete != null)
-          GestureDetector(
-            onTap: onDelete,
-            behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Icon(
-                Icons.delete_outline,
-                size: 20,
-                color: colors.mutedForeground,
-              ),
             ),
           ),
-      ],
+          if (onDelete != null)
+            GestureDetector(
+              onTap: onDelete,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(
+                  Icons.delete_outline,
+                  size: 20,
+                  color: colors.mutedForeground,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1168,16 +1206,25 @@ class _MemoryDraft {
 }
 
 class _MemoryDialog extends StatefulWidget {
-  const _MemoryDialog();
+  /// Non-null when editing an existing memory; null creates a new one.
+  final MemoryItem? memory;
+  const _MemoryDialog({this.memory});
 
   @override
   State<_MemoryDialog> createState() => _MemoryDialogState();
 }
 
 class _MemoryDialogState extends State<_MemoryDialog> {
-  final _title = TextEditingController();
-  final _body = TextEditingController();
-  DateTime _date = DateTime.now();
+  late final _title = TextEditingController(text: widget.memory?.title ?? '');
+  late final _body = TextEditingController(text: widget.memory?.body ?? '');
+  late DateTime _date = () {
+    final now = DateTime.now();
+    final saved = widget.memory == null
+        ? null
+        : DateTime.tryParse(widget.memory!.happenedOn);
+    if (saved == null) return now;
+    return saved.isAfter(now) ? now : saved;
+  }();
   _PickedPhoto? _photo;
   String? _error;
 
@@ -1226,8 +1273,10 @@ class _MemoryDialogState extends State<_MemoryDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final editing = widget.memory != null;
+    final hasPhoto = widget.memory?.media.isNotEmpty ?? false;
     return AlertDialog(
-      title: const Text('New memory'),
+      title: Text(editing ? 'Edit memory' : 'New memory'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1259,7 +1308,11 @@ class _MemoryDialogState extends State<_MemoryDialog> {
             TextButton.icon(
               onPressed: _pickPhoto,
               icon: const Icon(Icons.photo_outlined, size: 18),
-              label: Text(_photo == null ? 'Add a photo' : 'Photo picked'),
+              label: Text(
+                _photo == null
+                    ? (hasPhoto ? 'Add another photo' : 'Add a photo')
+                    : 'Photo picked',
+              ),
             ),
             if (_error != null)
               Text(
@@ -1268,7 +1321,7 @@ class _MemoryDialogState extends State<_MemoryDialog> {
                   13,
                   18,
                   FontWeight.w500,
-                  color: const Color(0xFFD92D43),
+                  color: Nest.red,
                 ),
               ),
           ],

@@ -43,6 +43,16 @@ async fn main() {
             std::process::exit(1);
         });
     let state = AppState::new(pool, config); // logs push/media status
+    // Maze Chase authors its grids in code: report a broken one at boot
+    // rather than inside a match.
+    let map_issues = birdhouse_server::maze::map_issues();
+    if map_issues.is_empty() {
+        println!("maze chase maps: all sound");
+    } else {
+        for issue in map_issues {
+            eprintln!("maze chase map issue: {issue}");
+        }
+    }
     // Economy reconciler: expiring promises, idle games and weekly goal
     // catch-up run here, never inside a GET handler.
     {

@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'api_client.dart';
 import 'app_config.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Auth: username + password is the whole account. No email, no PIN.
 ///
@@ -1386,11 +1387,7 @@ class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
 
 // Shared pieces, matching login.html.
 
-void _snack(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-  );
-}
+void _snack(BuildContext context, String message) => showToast(context, message);
 
 /// There is no email reset; the recovery code is the only way back.
 /// (Sign-in links to [RecoverPasswordPage] through `onForgotPassword`.)

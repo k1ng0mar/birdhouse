@@ -5,6 +5,7 @@ pub mod error;
 pub mod games1819;
 pub mod handlers;
 pub mod house;
+pub mod maze;
 pub mod media;
 pub mod push;
 pub mod security;
@@ -78,6 +79,9 @@ pub struct AppState {
     pub push: Option<Arc<push::PushSender>>,
     /// None = R2 media not configured; media endpoints answer 503.
     pub media: Option<Arc<media::MediaConfig>>,
+    /// Live Maze Chase matches by game id. Each runs its own 20 Hz task and
+    /// is dropped when the match ends or both phones go away.
+    pub maze: Arc<Mutex<HashMap<Uuid, Arc<Mutex<maze::Live>>>>>,
 }
 
 impl AppState {
@@ -96,6 +100,7 @@ impl AppState {
             presence: Arc::new(Mutex::new(HashMap::new())),
             push,
             media,
+            maze: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -272,6 +277,13 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/games/{id}/turn", post(house::games_turn))
         .route("/v1/games/{id}/resign", post(house::games_resign))
         .route("/v1/games/{id}/finish", post(house::games_finish))
+        // Maze Chase (game 20): a live match, server-owned at 20 ticks a
+        // second. `input` carries wanted directions and ability triggers
+        // only; the snapshot comes back over the socket and from `session`.
+        .route("/v1/games/{id}/maze", get(maze::session))
+        .route("/v1/games/{id}/maze/join", post(maze::join))
+        .route("/v1/games/{id}/maze/input", post(maze::input))
+        .route("/v1/games/{id}/maze/beat", post(maze::beat))
         .route("/v1/ws", get(ws::ws_handler))
         // Love Coins economy. GETs never write; awards happen on the
         // qualifying writes and in economy::reconcile_loop.

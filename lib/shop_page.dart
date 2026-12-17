@@ -5,6 +5,7 @@ import 'api_client.dart';
 import 'economy.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Love Coins shop: Pip's wardrobe and habitats, widget looks, promises
 /// and custom rewards. Pushed route, no nav bar inside.
@@ -25,11 +26,7 @@ class _ShopPageState extends State<ShopPage> {
     if (api.configured && Couple.paired && !eco.ready) eco.refresh();
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
+  void _toast(String message) => showToast(context, message);
 
   Future<void> _run(Future<void> Function() action, String done) async {
     try {

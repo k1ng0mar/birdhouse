@@ -205,13 +205,13 @@ class _PipPageState extends State<PipPage> {
     }
     try {
       final notes = await api.notes();
-      fedNote = notes.any((n) => n.mine && _isToday(n.createdAt));
+      fedNote = notes.any((n) => _isToday(n.createdAt));
     } catch (_) {
       // Same.
     }
     try {
       final drawings = await api.drawings();
-      fedDrawing = drawings.any((d) => d.mine && _isToday(d.createdAt));
+      fedDrawing = drawings.any((d) => _isToday(d.createdAt));
     } catch (_) {
       // Same.
     }

@@ -92,6 +92,10 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   Timer? _idleTimer;
   StreamSubscription<Uri?>? _widgetSub;
 
+  /// One instance per tab, built the first time that tab opens: a tab
+  /// switch keeps the page's state (scroll, canvas strokes, loaded data).
+  final List<Widget?> _pages = List.filled(_labels.length, null);
+
   static const _icons = [
     Icons.home_outlined,
     Icons.gesture,
@@ -130,6 +134,25 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     if (state == AppLifecycleState.resumed) unawaited(Session.refresh());
   }
 
+  void _goTo(int tab) {
+    if (!mounted) return;
+    setState(() => _tab = tab);
+  }
+
+  void _chrome(bool hidden) {
+    if (mounted && _chromeHidden != hidden) {
+      setState(() => _chromeHidden = hidden);
+    }
+  }
+
+  Widget _page(int index) => _pages[index] ??= switch (index) {
+    0 => HomePage(onNavigate: _goTo),
+    1 => DrawPage(onFullscreenChanged: _chrome),
+    2 => const GamesPage(),
+    3 => const PlansPage(),
+    _ => ProfilePage(onSignOut: widget.onSignOut),
+  };
+
   void _openWidget(Uri? uri) {
     if (!mounted) return;
     setState(() => _tab = tabForWidget(uri));
@@ -157,15 +180,6 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    final pages = [
-      HomePage(onNavigate: (tab) => setState(() => _tab = tab)),
-      DrawPage(
-        onFullscreenChanged: (hidden) => setState(() => _chromeHidden = hidden),
-      ),
-      const GamesPage(),
-      const PlansPage(),
-      ProfilePage(onSignOut: widget.onSignOut),
-    ];
     return Listener(
       onPointerDown: (_) => _wake(),
       child: FScaffold(
@@ -176,7 +190,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             ? _tuckedButton(colors)
             : FBottomNavigationBar(
                 index: _tab,
-                onChange: (i) => setState(() => _tab = i),
+                onChange: _goTo,
                 children: [
                   for (var i = 0; i < _labels.length; i++)
                     FBottomNavigationBarItem(
@@ -185,7 +199,19 @@ class _BirdhouseShellState extends State<BirdhouseShell>
                     ),
                 ],
               ),
-        child: SafeArea(child: pages[_tab]),
+        child: SafeArea(
+          child: IndexedStack(
+            index: _tab,
+            children: [
+              for (var i = 0; i < _labels.length; i++)
+                // Only the open tab and the ones opened before are built:
+                // a tab's page is kept mounted from its first visit on.
+                _pages[i] != null || i == _tab
+                    ? _page(i)
+                    : const SizedBox.shrink(),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -245,7 +271,25 @@ class _GateState extends State<_Gate> {
   @override
   void initState() {
     super.initState();
+    Session.revision.addListener(_onRevision);
     unawaited(_start());
+  }
+
+  @override
+  void dispose() {
+    Session.revision.removeListener(_onRevision);
+    super.dispose();
+  }
+
+  void _onRevision() {
+    if (!mounted || _phase != _Phase.shell || Couple.paired) return;
+    // The partner unlinked the house while this phone was open: close any
+    // pushed screen above the shell and continue at the pair-up step.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    setState(() {
+      _phase = _Phase.auth;
+      _pairingOnly = true;
+    });
   }
 
   Future<void> _start() async {

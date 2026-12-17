@@ -80,6 +80,12 @@ class ApiException implements Exception {
     'server_managed_game' => 'The server decides when this game ends.',
     'invalid_move' => 'That move is not valid for this game.',
     'invalid_secret' => 'That private setup is not valid.',
+    'match_in_progress' => 'A Maze Chase match is already open. Open the tile to rejoin it.',
+    'no_match' => 'This Maze Chase match is no longer running.',
+    'invalid_map' => 'Pick a map from the three Maze Chase maps.',
+    'invalid_role' => 'Pick Chase or Run for round one.',
+    'too_many_inputs' => 'Too many moves were sent at once.',
+    'not_accepted' => 'Waiting for both phones to accept first.',
 
     'session_expired' ||
     'invalid_token' => 'Your session ended. Sign in again.',
@@ -790,6 +796,232 @@ class GameTally {
     (j['partner_wins'] as num?)?.toInt() ?? 0,
     (j['draws'] as num?)?.toInt() ?? 0,
     (j['open'] as num?)?.toInt() ?? 0,
+  );
+}
+
+/// The Maze Chase board: a grid of walls and floor as the server authored it,
+/// 27 by 11, plus where the fixed cells are. Both players see all of it.
+class MazeMap {
+  final String id;
+  final String name;
+  final int cols;
+  final int rows;
+  final List<String> grid;
+
+  const MazeMap(this.id, this.name, this.cols, this.rows, this.grid);
+
+  factory MazeMap.fromJson(Map<String, dynamic> j) => MazeMap(
+    j['id'] as String? ?? 'classic',
+    j['name'] as String? ?? 'Classic',
+    (j['cols'] as num?)?.toInt() ?? 27,
+    (j['rows'] as num?)?.toInt() ?? 11,
+    [
+      for (final row in (j['grid'] as List? ?? const []))
+        row is String ? row : '',
+    ],
+  );
+
+  bool wall(int col, int row) {
+    if (row < 0 || row >= grid.length) return true;
+    final line = grid[row];
+    if (col < 0 || col >= line.length) return true;
+    return line[col] == '#';
+  }
+}
+
+/// One character in a snapshot: cell plus fraction toward `dir`, its own
+/// speed and its own state. There is no combined two-character state.
+class MazeChar {
+  final String id; // runner | ghost1 | ghost2
+  final int cell;
+  final double frac;
+  final String? dir;
+  final String state; // normal | dashing | boosted | vulnerable | stunned
+  final double speed;
+
+  const MazeChar(
+    this.id,
+    this.cell,
+    this.frac,
+    this.dir,
+    this.state,
+    this.speed,
+  );
+
+  factory MazeChar.fromJson(Map<String, dynamic> j) => MazeChar(
+    j['id'] as String? ?? '',
+    (j['cell'] as num?)?.toInt() ?? 0,
+    (j['frac'] as num?)?.toDouble() ?? 0,
+    j['dir'] as String?,
+    j['state'] as String? ?? 'normal',
+    (j['speed'] as num?)?.toDouble() ?? 0,
+  );
+}
+
+/// A server snapshot: everything both screens draw from, at one tick.
+class MazeSnapshot {
+  final String phase; // lobby | countdown | playing | round_result | finished
+  final int round;
+  final int clockMs;
+  final int countdownMs;
+  final int resultMs;
+  final List<MazeChar> chars;
+  final Set<int> orbsLeft;
+  final int orbsBanked;
+  final int orbsToOpen;
+  final bool exitOpen;
+  final String cherry; // waiting | spawned | eaten
+  final int powerMs;
+  final int dashCharges;
+  final int dashToward;
+  final int? surgeGhost;
+  final int surgeMs;
+  final int surgeReadyMs;
+  final List<int> stun;
+  /// Who runs this round, as a slot: 0 is the creator, 1 the partner. Slots
+  /// rather than ids, so one broadcast serves both screens.
+  final int runnerSlot;
+  final List<int> wins;
+  final int nowMs;
+  final String? banner;
+  final bool reconnecting;
+
+  /// The last finished round's facts, as the server recorded them.
+  final Map<String, dynamic>? result;
+
+  const MazeSnapshot({
+    required this.phase,
+    required this.round,
+    required this.clockMs,
+    required this.countdownMs,
+    required this.resultMs,
+    required this.chars,
+    required this.orbsLeft,
+    required this.orbsBanked,
+    required this.orbsToOpen,
+    required this.exitOpen,
+    required this.cherry,
+    required this.powerMs,
+    required this.dashCharges,
+    required this.dashToward,
+    required this.surgeGhost,
+    required this.surgeMs,
+    required this.surgeReadyMs,
+    required this.stun,
+    required this.runnerSlot,
+    required this.wins,
+    required this.nowMs,
+    required this.banner,
+    required this.reconnecting,
+    required this.result,
+  });
+
+  factory MazeSnapshot.fromJson(Map<String, dynamic> j) => MazeSnapshot(
+    phase: j['phase'] as String? ?? 'lobby',
+    round: (j['round'] as num?)?.toInt() ?? 1,
+    clockMs: (j['clock_ms'] as num?)?.toInt() ?? 0,
+    countdownMs: (j['countdown_ms'] as num?)?.toInt() ?? 0,
+    resultMs: (j['result_ms'] as num?)?.toInt() ?? 0,
+    chars: [
+      for (final c in (j['chars'] as List? ?? const []))
+        if (c is Map) MazeChar.fromJson(c.cast<String, dynamic>()),
+    ],
+    orbsLeft: {
+      for (final o in (j['orbs_left'] as List? ?? const []))
+        if (o is num) o.toInt(),
+    },
+    orbsBanked: (j['orbs_banked'] as num?)?.toInt() ?? 0,
+    orbsToOpen: (j['orbs_to_open'] as num?)?.toInt() ?? 14,
+    exitOpen: j['exit_open'] as bool? ?? false,
+    cherry: (j['cherry'] as Map?)?['state'] as String? ?? 'waiting',
+    powerMs: (j['power_ms'] as num?)?.toInt() ?? 0,
+    dashCharges: ((j['dash'] as Map?)?['charges'] as num?)?.toInt() ?? 0,
+    dashToward: ((j['dash'] as Map?)?['toward'] as num?)?.toInt() ?? 0,
+    surgeGhost: ((j['surge'] as Map?)?['ghost'] as num?)?.toInt(),
+    surgeMs: ((j['surge'] as Map?)?['ms'] as num?)?.toInt() ?? 0,
+    surgeReadyMs: ((j['surge'] as Map?)?['ready_ms'] as num?)?.toInt() ?? 0,
+    stun: [
+      for (final s in (j['stun'] as List? ?? const [0, 0]))
+        if (s is num) s.toInt(),
+    ],
+    runnerSlot: (j['runner_slot'] as num?)?.toInt() ?? 0,
+    wins: [
+      for (final w in (j['wins'] as List? ?? const [0, 0]))
+        if (w is num) w.toInt(),
+    ],
+    nowMs: (j['now_ms'] as num?)?.toInt() ?? 0,
+    banner: j['banner'] as String?,
+    reconnecting: j['reconnecting'] as bool? ?? false,
+    result: (j['result'] as Map?)?.cast<String, dynamic>(),
+  );
+
+  /// A finished match, rebuilt from the saved state: the result screen reads
+  /// the same fields a live snapshot carries.
+  factory MazeSnapshot.finished(Map<String, dynamic> saved, {int? mySlot}) {
+    final wins = [
+      for (final w in (saved['wins'] as List? ?? const [0, 0]))
+        if (w is num) w.toInt(),
+    ];
+    return MazeSnapshot(
+      phase: 'finished',
+      round: (saved['round'] as num?)?.toInt() ?? 2,
+      clockMs: 0,
+      countdownMs: 0,
+      resultMs: 0,
+      chars: const [],
+      orbsLeft: const <int>{},
+      orbsBanked: 0,
+      orbsToOpen: 14,
+      exitOpen: false,
+      cherry: 'waiting',
+      powerMs: 0,
+      dashCharges: 0,
+      dashToward: 0,
+      surgeGhost: null,
+      surgeMs: 0,
+      surgeReadyMs: 0,
+      stun: const [0, 0],
+      runnerSlot: (saved['runner_slot'] as num?)?.toInt() ?? (mySlot ?? 0),
+      wins: wins,
+      nowMs: 0,
+      banner: null,
+      reconnecting: false,
+      result: null,
+    );
+  }
+
+  MazeChar? charOf(String id) {
+    for (final c in chars) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+}
+
+/// The board a phone draws: the map and the snapshot that came with it, plus
+/// this phone's slot (0 creator, 1 partner) so it knows which side it plays.
+class MazeSession {
+  final MazeMap map;
+  final MazeSnapshot? snapshot;
+  final Map<String, dynamic>? saved;
+  final int? slot;
+
+  const MazeSession({
+    required this.map,
+    this.snapshot,
+    this.saved,
+    this.slot,
+  });
+
+  factory MazeSession.fromJson(Map<String, dynamic> j) => MazeSession(
+    map: MazeMap.fromJson(
+      (j['map'] as Map?)?.cast<String, dynamic>() ?? const {},
+    ),
+    snapshot: j['snapshot'] is Map
+        ? MazeSnapshot.fromJson((j['snapshot'] as Map).cast<String, dynamic>())
+        : null,
+    saved: (j['saved'] as Map?)?.cast<String, dynamic>(),
+    slot: (j['slot'] as num?)?.toInt(),
   );
 }
 
@@ -1523,6 +1755,24 @@ class BirdhouseApi {
         GameTally.fromJson(k as Map<String, dynamic>),
     ];
   }
+
+  // --- maze chase (game 20): a live match, server-owned ---
+
+  /// The map plus the current snapshot. Rejoining a live match lands here.
+  Future<MazeSession> mazeSession(String id) async =>
+      MazeSession.fromJson(await _call('GET', '/v1/games/$id/maze'));
+
+  /// Both phones arrive here; the second one starts the countdown.
+  Future<MazeSession> mazeJoin(String id) async =>
+      MazeSession.fromJson(await _call('POST', '/v1/games/$id/maze/join'));
+
+  /// Wanted directions and ability triggers only: the server owns positions.
+  Future<void> mazeInput(String id, List<Map<String, dynamic>> inputs) =>
+      _call('POST', '/v1/games/$id/maze/input', body: {'inputs': inputs});
+
+  /// Keeps this phone counted as present for the pause and cleanup rules.
+  Future<void> mazeBeat(String id) =>
+      _call('POST', '/v1/games/$id/maze/beat');
 
   // --- WebSocket: canvas strokes, presence and game events ---
 

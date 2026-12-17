@@ -165,7 +165,7 @@ class GameLink extends ChangeNotifier {
         _version,
       );
       _seq = res.seq;
-      recent.add(text);
+      if (!bookkeeping) recent.add(text);
       _adopt(res.game);
       return true;
     } on ApiException catch (e) {

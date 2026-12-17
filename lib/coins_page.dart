@@ -7,6 +7,7 @@ import 'promises_page.dart';
 import 'session.dart';
 import 'shop_page.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Love Coins: balances, the three levels (you, partner, Pip), the weekly
 /// goal and the coin ledger. Pushed route, no nav bar inside.
@@ -24,11 +25,7 @@ class _CoinsPageState extends State<CoinsPage> {
     if (api.configured && Couple.paired && !eco.ready) eco.refresh();
   }
 
-  void _toast(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
+  void _toast(String message) => showToast(context, message);
 
   Future<void> _moveToJar() async {
     final summary = eco.summary;

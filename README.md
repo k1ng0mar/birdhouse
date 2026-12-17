@@ -2,7 +2,7 @@
 
 A private app for two people in a long-distance relationship. One shared
 house: days together, a Daily Spark, love notes, a live drawing canvas,
-quiz packs, nineteen two-player boards, shared plans, memories and
+quiz packs, twenty two-player boards, shared plans, memories and
 home-screen widgets. Built for one couple, to the craft bar of a shipped
 product.
 
@@ -142,8 +142,12 @@ the first Android build as the thing that proves it.
 
 - Four in a Row, Battleship and Guess Who play across two phones through
   `/v1/games`; Battleship and Guess Who keep fleets and character picks
-  private until the match ends. The other sixteen boards remain pass-and-play
-  on one phone. Arcade rewards pay on finish or resign.
+  private until the match ends. Maze Chase runs live on both phones at
+  once: the server simulates at 20 ticks a second and broadcasts snapshots
+  over the socket, so it is the only board that turns the phone to
+  landscape. The other sixteen boards remain pass-and-play on one phone.
+  Arcade rewards pay on finish or resign; Maze Chase pays none (build spec,
+  game 20).
 - Live Distance is text (kilometres apart and last seen), not a map: no map
   SDK and no third-party tile requests.
 - Date ideas are a hand-written long-distance list; nothing is swiped.

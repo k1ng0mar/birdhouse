@@ -162,8 +162,17 @@ abstract final class Session {
   static Future<Me> restore() async {
     final me = await api.me();
     Couple.apply(me);
-    await syncTimezone();
-    if (me.paired) unawaited(eco.refresh());
+    if (me.paired) {
+      await syncTimezone();
+      unawaited(eco.refresh());
+    } else {
+      eco.clear();
+      try {
+        await WidgetBridge.clear();
+      } catch (_) {
+        // Still continue to pairing; the next sign-out clears again.
+      }
+    }
     return me;
   }
 
@@ -176,11 +185,19 @@ abstract final class Session {
       return;
     }
     try {
-      Couple.apply(await api.me());
-      await syncTimezone();
-      await LocationService.pushNow();
-      await eco.refresh();
-      await publishWidgets();
+      final me = await api.me();
+      Couple.apply(me);
+      if (me.paired) {
+        await syncTimezone();
+        await LocationService.pushNow();
+        await eco.refresh();
+        await publishWidgets();
+      } else {
+        // The partner unlinked the house: clear the home-screen widgets
+        // and cached coins so none of the shared data stays on this phone.
+        eco.clear();
+        await WidgetBridge.clear();
+      }
     } catch (_) {
       // Keep what we have: the shell is already showing real values.
     }
@@ -344,17 +361,21 @@ abstract final class Session {
       }
     }
     await api.forgetSession();
-    await WidgetBridge.clear();
+    try {
+      await WidgetBridge.clear();
+    } catch (_) {
+      // The next publish or launch clears the widget data again.
+    }
     Couple.reset();
     eco.clear();
     GameLink.closeAll();
     revision.value++;
   }
 
-  /// Ends the house for both and deletes everything shared in it, then
-  /// signs this phone out.
+  /// Ends the house for both and deletes everything shared in it. The
+  /// caller then signs out (the gate's onSignOut does the local cleanup);
+  /// doing it here too would sign out twice.
   static Future<void> unlink() async {
     await api.pairingUnlink();
-    await signOut();
   }
 }

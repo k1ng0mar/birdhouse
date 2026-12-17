@@ -116,13 +116,15 @@ abstract final class PushService {
 
   static Future<void> _onForeground(RemoteMessage message) async {
     final type = message.data['type'] as String? ?? '';
+    // Compose before the refresh: an unlink clears the partner name.
+    final copy = _copy(type);
     // Refresh what is on screen and on the widgets while we are here.
     await Session.refresh();
     try {
       await _local.show(
         DateTime.now().millisecondsSinceEpoch ~/ 1000,
         'Birdhouse',
-        _copy(type),
+        copy,
         const NotificationDetails(
           android: AndroidNotificationDetails(
             'birdhouse',

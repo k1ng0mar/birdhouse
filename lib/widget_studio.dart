@@ -196,8 +196,8 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
       1 => Nest.n0,
       2 => Nest.n900,
       3 => Nest.citron,
-      4 => Nest.partnerA(context),
-      5 => Nest.partnerB(context),
+      4 => Nest.cobalt,
+      5 => Nest.tangerineBase,
       6 => Nest.n950,
       7 => Nest.cobaltDeep,
       8 => Nest.tangerineDeep,
@@ -208,10 +208,16 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
     };
   }
 
-  Color _fgColor(int index) =>
-      index == 2 || index == 4 || (index >= 6 && index <= 9)
-      ? Nest.n0
-      : Nest.n900;
+  Color _fgColor(BuildContext context, int index) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return switch (index) {
+      // Matches WidgetData.fg in WidgetCommon.kt: paper text on Ink, Cobalt,
+      // and the four deep paid looks; ink on the light brand cards.
+      2 || 4 || 6 || 7 || 8 || 9 => Nest.n0,
+      1 || 3 || 5 => Nest.n900,
+      _ => dark ? Nest.n50 : Nest.n900,
+    };
+  }
 
   String _preview(BirdhouseWidgetKind kind) => switch (kind) {
     BirdhouseWidgetKind.daysTogether => '${Couple.daysTogether} days',
@@ -332,7 +338,7 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                                 16,
                                 20,
                                 FontWeight.w700,
-                                color: _fgColor(_bg[kind] ?? 0),
+                                color: _fgColor(context, _bg[kind] ?? 0),
                               ),
                             ),
                           ),

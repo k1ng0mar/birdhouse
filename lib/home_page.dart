@@ -10,6 +10,7 @@ import 'economy.dart';
 import 'notes_page.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Home, approved design 2026-12-15: wordmark and avatars, days and streak
 /// card, Daily Spark, partner note and doodle, next plan, game strip.
@@ -151,15 +152,17 @@ class _HomePageState extends State<HomePage> {
               const Spacer(),
               const _CoinPill(),
               const SizedBox(width: 10),
-              _Avatar(
-                initial: _initial(Couple.selfName),
+              InitialAvatar(
+                initial: initialOf(Couple.selfName),
                 color: Nest.partnerA(context),
+                ring: true,
               ),
               Transform.translate(
                 offset: const Offset(-10, 0),
-                child: _Avatar(
-                  initial: _initial(Couple.partnerName),
+                child: InitialAvatar(
+                  initial: initialOf(Couple.partnerName),
                   color: Nest.partnerB(context),
+                  ring: true,
                 ),
               ),
             ],
@@ -231,38 +234,12 @@ class _HomePageState extends State<HomePage> {
             colors: colors,
             icon: Icons.sports_esports_outlined,
             label: 'Games',
-            sublabel: 'Nineteen boards and quizzes for two',
+            sublabel: 'Twenty boards and quizzes for two',
             onTap: widget.onNavigate == null
                 ? null
                 : () => widget.onNavigate!(2),
           ),
         ],
-      ),
-    );
-  }
-}
-
-String _initial(String name) => name.isEmpty ? '?' : name[0].toUpperCase();
-
-class _Avatar extends StatelessWidget {
-  final String initial;
-  final Color color;
-  const _Avatar({required this.initial, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 40,
-      height: 40,
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: context.theme.colors.background, width: 2.5),
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        initial,
-        style: Nest.ui(16, 18, FontWeight.w700, color: Nest.n0),
       ),
     );
   }
@@ -562,9 +539,10 @@ class _NoteCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              _Avatar(
-                initial: _initial(Couple.partnerName),
+              InitialAvatar(
+                initial: initialOf(Couple.partnerName),
                 color: Nest.partnerB(context),
+                ring: true,
               ),
               const SizedBox(width: 8),
               Expanded(

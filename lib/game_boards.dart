@@ -9,6 +9,7 @@ import 'api_client.dart';
 import 'game_sync.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
 /// Game boards batch 1: Four in a Row, Find the Match, Dots and Boxes,
 /// Tower Together. Approved boards: shots/games-boards-v19/, DIRECTION.md.
@@ -21,6 +22,17 @@ String _name(int player) =>
 
 Color _color(BuildContext context, int player) =>
     player == 0 ? Nest.partnerA(context) : Nest.partnerB(context);
+
+/// Thousands separators for board scores: 1234 becomes "1,234".
+String fmtNumber(int value) {
+  final digits = '$value';
+  final buffer = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    if (i > 0 && (digits.length - i) % 3 == 0) buffer.write(',');
+    buffer.write(digits[i]);
+  }
+  return buffer.toString();
+}
 
 /// Shared chrome: back link, redesigned menu button (40px white rounded
 /// square, hairline border, three dots), title, score cards, turn banner.
@@ -71,104 +83,22 @@ class _GameShellState extends State<_GameShell> {
   // shortcut: no sound assets yet, the toggle is state only until sounds land.
   bool _muted = false;
 
-  void _say(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
-  }
-
-  Future<void> _sheet(String heading, List<Widget> children) {
-    return showDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        alignment: Alignment.topRight,
-        insetPadding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
-        backgroundColor: Nest.n900,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: SizedBox(
-          width: 280,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  heading,
-                  style: Nest.display(19, 23, FontWeight.w700, color: Nest.n0),
-                ),
-                const SizedBox(height: 8),
-                ...children,
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  void _say(String message) => showToast(context, message);
 
   Future<void> _menu() async {
     final link = widget.link;
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => Dialog(
-        alignment: Alignment.topRight,
-        insetPadding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
-        backgroundColor: Nest.n900,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: SizedBox(
-          width: 260,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _menuRow(context, Icons.help_outline, 'How to play', 'how'),
-                _menuRow(
-                  context,
-                  Icons.volume_off_outlined,
-                  'Mute sounds',
-                  'mute',
-                  trailing: _muted
-                      ? const Icon(Icons.check, size: 19, color: Nest.n0)
-                      : null,
-                ),
-                _menuRow(context, Icons.history, 'Recent turns', 'recent'),
-                if (link == null)
-                  _menuRow(context, Icons.swap_horiz, 'Pass turn', 'pass'),
-                if (link == null || link.active)
-                  _menuRow(
-                    context,
-                    Icons.flag_outlined,
-                    'Resign match',
-                    'resign',
-                    color: Nest.redDark,
-                  ),
-                if (link == null && widget.onLink != null)
-                  _menuRow(
-                    context,
-                    Icons.devices_outlined,
-                    'Play from two phones',
-                    'link',
-                  ),
-                if (link != null && link.invited)
-                  _menuRow(
-                    context,
-                    Icons.close,
-                    'Cancel invite',
-                    'cancel',
-                    color: Nest.redDark,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    final action = await showGameMenu(
+      context,
+      muted: _muted,
+      passTurn: link == null,
+      resign: link == null || link.active,
+      link: link == null && widget.onLink != null,
+      cancel: link != null && link.invited,
     );
     if (!mounted || action == null) return;
     switch (action) {
       case 'how':
-        await _sheet('How to play', [
+        await showGameSheet(context, 'How to play', [
           Text(
             widget.howToPlay,
             style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
@@ -178,7 +108,7 @@ class _GameShellState extends State<_GameShell> {
         setState(() => _muted = !_muted);
         _say(_muted ? 'Sounds muted.' : 'Sounds on.');
       case 'recent':
-        await _sheet('Recent turns', [
+        await showGameSheet(context, 'Recent turns', [
           if (widget.recentTurns.isEmpty)
             Text(
               'No turns yet. The first one is yours.',
@@ -204,35 +134,6 @@ class _GameShellState extends State<_GameShell> {
         await widget.link?.cancel();
         if (mounted) _say('Invite cancelled.');
     }
-  }
-
-  Widget _menuRow(
-    BuildContext context,
-    IconData icon,
-    String label,
-    String action, {
-    Color color = Nest.n0,
-    Widget? trailing,
-  }) {
-    return GestureDetector(
-      onTap: () => Navigator.of(context).pop(action),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(
-                label,
-                style: Nest.ui(16, 20, FontWeight.w600, color: color),
-              ),
-            ),
-            ?trailing,
-          ],
-        ),
-      ),
-    );
   }
 
   @override
@@ -353,6 +254,142 @@ class _GameShellState extends State<_GameShell> {
       ),
     );
   }
+}
+
+/// The standard game menu every board opens from its dots button:
+/// How to play, Mute sounds, Recent turns, Pass turn, Resign match in
+/// red. "Play from two phones" and "Cancel invite" join for a board that
+/// can link. Returns the chosen action, or null when it is dismissed.
+Future<String?> showGameMenu(
+  BuildContext context, {
+  required bool muted,
+  bool passTurn = false,
+  bool resign = true,
+  bool rematch = false,
+  bool link = false,
+  bool cancel = false,
+}) =>
+    showDialog<String>(
+      context: context,
+      builder: (context) => Dialog(
+        alignment: Alignment.topRight,
+        insetPadding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
+        backgroundColor: Nest.n900,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: SizedBox(
+          width: 260,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _menuRow(context, Icons.help_outline, 'How to play', 'how'),
+                _menuRow(
+                  context,
+                  Icons.volume_off_outlined,
+                  'Mute sounds',
+                  'mute',
+                  trailing: muted
+                      ? const Icon(Icons.check, size: 19, color: Nest.n0)
+                      : null,
+                ),
+                _menuRow(context, Icons.history, 'Recent turns', 'recent'),
+                if (passTurn)
+                  _menuRow(context, Icons.swap_horiz, 'Pass turn', 'pass'),
+                if (resign)
+                  _menuRow(
+                    context,
+                    Icons.flag_outlined,
+                    'Resign match',
+                    'resign',
+                    color: Nest.redDark,
+                  ),
+                if (rematch)
+                  _menuRow(context, Icons.refresh, 'Set up rematch', 'rematch'),
+                if (link)
+                  _menuRow(
+                    context,
+                    Icons.devices_outlined,
+                    'Play from two phones',
+                    'link',
+                  ),
+                if (cancel)
+                  _menuRow(
+                    context,
+                    Icons.close,
+                    'Cancel invite',
+                    'cancel',
+                    color: Nest.redDark,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+/// The panel the menu's How to play and Recent turns open: shared by
+/// every board so they all look the same.
+Future<void> showGameSheet(
+  BuildContext context,
+  String heading,
+  List<Widget> children,
+) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        alignment: Alignment.topRight,
+        insetPadding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
+        backgroundColor: Nest.n900,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: SizedBox(
+          width: 280,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  heading,
+                  style: Nest.display(19, 23, FontWeight.w700, color: Nest.n0),
+                ),
+                const SizedBox(height: 8),
+                ...children,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+Widget _menuRow(
+  BuildContext context,
+  IconData icon,
+  String label,
+  String action, {
+  Color color = Nest.n0,
+  Widget? trailing,
+}) {
+  return GestureDetector(
+    onTap: () => Navigator.of(context).pop(action),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              label,
+              style: Nest.ui(16, 20, FontWeight.w600, color: color),
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    ),
+  );
 }
 
 class _ScoreCard extends StatelessWidget {
@@ -681,9 +718,7 @@ class _FourInRowState extends State<FourInRowPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
+    if (mounted) showToast(context, message);
   }
 
   void _drop(int col) {

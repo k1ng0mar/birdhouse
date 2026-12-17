@@ -4,18 +4,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 // Game boards from batches 1 to 6. Most play locally; Four in a Row,
-// Battleship and Guess Who also support server-backed turns across phones.
+// Battleship, Guess Who and Maze Chase also play across two phones.
 import 'game_boards.dart';
 import 'game_boards2.dart';
 import 'game_boards3.dart';
 import 'game_boards4.dart';
 import 'game_boards5.dart';
 import 'game_boards6.dart';
+import 'maze_chase.dart';
 import 'quiz_pages.dart';
 import 'theme.dart';
 import 'api_client.dart';
 import 'game_sync.dart';
 import 'session.dart';
+import 'widgets.dart';
 
 /// Games, approved design 2026-12-15: the arcade tile grid with Quizzes
 /// first opening its own section. The All / Your turn / Answered tabs live
@@ -112,11 +114,19 @@ const _games = [
     icon: Icons.face,
     twoPhones: true,
   ),
+  _Game(
+    'Maze Chase',
+    'Versus',
+    _Tone.black,
+    icon: Icons.blur_circular,
+    twoPhones: true,
+  ),
 ];
 
 class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   List<GameInfo> _invites = const [];
   List<GameInfo> _opens = const [];
+  List<GameTally> _tallies = const [];
   StreamSubscription<Map<String, dynamic>>? _ws;
   bool _busy = false;
 
@@ -149,10 +159,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   }
 
   void _say(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
+    if (mounted) showToast(context, message);
   }
 
   /// Invites and open games of the kinds this build can play from two
@@ -175,6 +182,18 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
       });
     } on ApiException {
       // The tiles still work offline; the card simply is not shown.
+    }
+    try {
+      final summary = await api.gamesSummary();
+      if (!mounted) return;
+      setState(
+        () => _tallies = [
+          for (final t in summary)
+            if (t.played > 0) t,
+        ],
+      );
+    } on ApiException {
+      // Scores stay hidden; they are never invented.
     }
   }
 
@@ -255,7 +274,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 2),
               Text(
-                'Nineteen games plus quizzes for two.',
+                'Twenty games plus quizzes for two. Live, or take turns.',
                 style: Nest.ui(
                   15,
                   20,
@@ -319,12 +338,38 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
             ],
           ),
         ),
+        if (_tallies.isNotEmpty) ...[
+          const SizedBox(height: 22),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Running scores',
+                  style: Nest.display(
+                    24,
+                    28,
+                    FontWeight.w800,
+                    color: colors.foreground,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final t in _tallies) ...[
+                  _scoreRow(colors, t),
+                  Divider(height: 1, color: colors.border),
+                ],
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 18),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
             'Four in a Row, Battleship and Guess Who sync turns across two '
-            'phones. The other sixteen are pass-and-play on one phone.',
+            'phones. Maze Chase is live on both at once. The other sixteen '
+            'are pass-and-play on one phone.',
             textAlign: TextAlign.center,
             style: Nest.ui(
               13,
@@ -338,15 +383,52 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
     );
   }
 
+  /// One game's finished games, from the server's /v1/games/summary.
+  Widget _scoreRow(FColors colors, GameTally t) {
+    final line = [
+      '${t.played} played',
+      'You ${t.myWins}',
+      '${Couple.partnerName} ${t.partnerWins}',
+      if (t.draws > 0) '${t.draws} drawn',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _titleOf(t.kind),
+            style: Nest.ui(15, 20, FontWeight.w700, color: colors.foreground),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            line,
+            style: Nest.ui(
+              13,
+              18,
+              FontWeight.w500,
+              color: colors.mutedForeground,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// An invite to answer or an open game to continue, above the tiles.
   Widget _card(BuildContext context, GameInfo g, {required bool invited}) {
     final colors = context.theme.colors;
     final waiting = invited && g.mine;
+    // Maze Chase is played live on both phones at once, so "your move" and
+    // "setup in progress" never apply to it.
+    final live = g.kind == 'maze_chase';
     final line = invited
         ? (waiting
               ? 'Waiting for ${Couple.partnerName} to accept '
                     '${_titleOf(g.kind)}.'
               : '${Couple.partnerName} invited you to ${_titleOf(g.kind)}.')
+        : live
+        ? '${_titleOf(g.kind)} is live. Both phones in at once.'
         : (g.state['phase'] == 'setup'
               ? 'Setup in progress for ${_titleOf(g.kind)}.'
               : g.myTurn
@@ -402,7 +484,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
                 : [
                     _pill(
                       context,
-                      g.myTurn ? 'Play' : 'Open',
+                      g.myTurn || live ? 'Play' : 'Open',
                       () => _openGame(g),
                       filled: true,
                     ),
@@ -551,19 +633,24 @@ Widget? _pageFor(String name) => switch (name) {
   'Shikaku' => const ShikakuPage(),
   'Battleship' => const BattleshipPage(),
   'Guess Who?' => const GuessWhoPage(),
+  'Maze Chase' => const MazeChasePage(),
   _ => null,
 };
 
 /// Kinds with a linked two-phone board; other game invites stay hidden until
 /// their board can be opened here.
 bool _linkable(String kind) =>
-    kind == 'four_in_a_row' || kind == 'battleship' || kind == 'guess_who';
+    kind == 'four_in_a_row' ||
+    kind == 'battleship' ||
+    kind == 'guess_who' ||
+    kind == 'maze_chase';
 
 /// The board for a server-linked kind, or null when it is not available.
 Widget? _linkedPage(String kind, GameLink link) => switch (kind) {
   'four_in_a_row' => FourInRowPage(link: link),
   'battleship' => BattleshipPage(link: link),
   'guess_who' => GuessWhoPage(link: link),
+  'maze_chase' => MazeChasePage(link: link),
   _ => null,
 };
 
@@ -588,6 +675,7 @@ const _kindTitles = {
   'shikaku': 'Shikaku',
   'battleship': 'Battleship',
   'guess_who': 'Guess Who?',
+  'maze_chase': 'Maze Chase',
 };
 
 String _titleOf(String kind) => _kindTitles[kind] ?? kind;
