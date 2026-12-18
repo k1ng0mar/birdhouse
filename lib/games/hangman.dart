@@ -1,17 +1,24 @@
 /// Hangman, partner sets the word.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class HangmanPage extends StatefulWidget {
-  const HangmanPage({super.key});
+  const HangmanPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<HangmanPage> createState() => _HangmanState();
@@ -19,6 +26,7 @@ class HangmanPage extends StatefulWidget {
 
 class _HangmanState extends State<HangmanPage> {
   static const _maxWrong = 6;
+  static const _kind = 'hangman';
   final _wordController = TextEditingController();
   final _categoryController = TextEditingController();
   int _setter = 1; // partner sets first, as on the tile
@@ -29,8 +37,10 @@ class _HangmanState extends State<HangmanPage> {
   bool _setting = true;
   bool _over = false;
   bool _guesserWon = false;
+  bool _byResign = false;
   String? _hint;
   final List<String> _recent = [];
+  GameLink? _link;
 
   int get _guesser => 1 - _setter;
   int get _wrong => _guessed.where((letter) => !_word.contains(letter)).length;
@@ -40,13 +50,142 @@ class _HangmanState extends State<HangmanPage> {
       _word.split('').every((letter) => _guessed.contains(letter));
 
   @override
+  void initState() {
+    super.initState();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(HangmanPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
   void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
     _wordController.dispose();
     _categoryController.dispose();
     super.dispose();
   }
 
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'setter': f(_setter),
+      'setting': _setting,
+      'word': _word,
+      'category': _category,
+      'guessed': _guessed.toList()..sort(),
+      'over': _over,
+      'guesser_won': _guesserWon,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    _setter = f((s['setter'] as num?)?.toInt() ?? 0);
+    _setting = s['setting'] as bool? ?? true;
+    _word = s['word'] as String? ?? '';
+    _category = s['category'] as String? ?? '';
+    _guessed
+      ..clear()
+      ..addAll({
+        for (final letter in (s['guessed'] as List? ?? const []))
+          if (letter is String) letter,
+      });
+    _over = s['over'] as bool? ?? false;
+    _guesserWon = s['guesser_won'] as bool? ?? false;
+    _byResign = false;
+    // A resignation ends the game with no round result in the state.
+    if (link.status == 'finished' && !_over) {
+      _over = true;
+      final winner = link.isDraw ? null : (link.iWon ? 0 : 1);
+      _guesserWon = winner != null && winner == _guesser;
+      _byResign = true;
+    }
+  }
+
+  void _fresh() {
+    _setter = 0;
+    _setting = true;
+    _word = '';
+    _category = '';
+    _guessed.clear();
+    _over = false;
+    _guesserWon = false;
+    _byResign = false;
+    _hint = null;
+    _wordController.clear();
+    _categoryController.clear();
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
+  }
+
   void _startRound() {
+    final link = _link;
+    if (link != null && !link.myTurn) return;
     final word = _wordController.text.toUpperCase().replaceAll(
       RegExp('[^A-Z]'),
       '',
@@ -55,6 +194,7 @@ class _HangmanState extends State<HangmanPage> {
       setState(() => _hint = 'Pick a word of 3 to 12 letters.');
       return;
     }
+    var text = '';
     setState(() {
       _word = word;
       _category = _categoryController.text.trim().isEmpty
@@ -63,16 +203,21 @@ class _HangmanState extends State<HangmanPage> {
       _guessed.clear();
       _setting = false;
       _over = false;
+      _byResign = false;
       _hint = null;
-      _recent.add(
-        '${gamePlayerName(_setter)} set a ${word.length}-letter word. '
-        'Category: $_category.',
-      );
+      text =
+          '${gamePlayerName(_setter)} set a ${word.length}-letter word. '
+          'Category: $_category.';
+      _recent.add(text);
     });
+    if (link == null) return;
+    unawaited(link.move(text, _wire()));
   }
 
   void _guess(String letter) {
+    final link = _link;
     if (_setting || _over || _guessed.contains(letter)) return;
+    if (link != null && !link.myTurn) return;
     setState(() {
       _guessed.add(letter);
       if (_word.contains(letter)) {
@@ -95,9 +240,19 @@ class _HangmanState extends State<HangmanPage> {
         }
       }
     });
+    if (link == null || !_over) return;
+    // The whole round travels on the last guess: one move per letter would
+    // hand the server's turn back to the setter each time.
+    unawaited(link.finish(_guesserWon ? 'me' : 'partner', _wire()));
   }
 
   void _nextRound() {
+    final link = _link;
+    if (link != null) {
+      if (link.active || link.invited) return;
+      unawaited(_rematch());
+      return;
+    }
     setState(() {
       _setter = 1 - _setter;
       _setting = true;
@@ -125,7 +280,7 @@ class _HangmanState extends State<HangmanPage> {
           'over. The guesser taps letters. Every wrong letter draws '
           'another part of the figure, and $_maxWrong wrong guesses '
           'ends the round. Roles swap each round.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('${Couple.selfName} wins', '${_wins[0]}'),
         ('${Couple.partnerName} wins', '${_wins[1]}'),
@@ -141,14 +296,25 @@ class _HangmanState extends State<HangmanPage> {
                 '${gamePlayerName(_setter)} sets the word. No peeking, '
                     '${gamePlayerName(_guesser)}.'
           : _over
-          ? _guesserWon
+          ? _byResign
+                ? '${gamePlayerName(_guesserWon ? _guesser : _setter)} '
+                    'takes the round on a resignation.'
+                : _guesserWon
                 ? '${gamePlayerName(_guesser)} got it. The word was $_word.'
                 : 'Out of guesses. The word was $_word.'
+          : _link != null && _guesser != 0
+          ? '${gamePlayerName(_guesser)} guesses. '
+                '${gamePlayerName(_setter)} watches.'
           : 'Your guess, ${gamePlayerName(_guesser)}. '
                 '${gamePlayerName(_setter)} is watching.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _nextRound,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The round is finished. Play again to swap roles.';
         if (_setting) {
           setState(() {
@@ -160,6 +326,12 @@ class _HangmanState extends State<HangmanPage> {
         return 'No passing mid-word. Guess a letter, or resign the round.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Round resigned. ${Couple.partnerName} takes this one.';
+        }
         if (_over) return 'The round is already finished.';
         if (_setting) return 'Set a word first, then the round can end.';
         setState(() {
@@ -178,6 +350,7 @@ class _HangmanState extends State<HangmanPage> {
 
   Widget _settingBoard(BuildContext context) {
     final colors = context.theme.colors;
+    final waiting = _link != null && !_link!.myTurn;
     InputDecoration field(String label, String hint) => InputDecoration(
       labelText: label,
       hintText: hint,
@@ -236,21 +409,23 @@ class _HangmanState extends State<HangmanPage> {
             ),
             const SizedBox(height: 8),
             GestureDetector(
-              onTap: _startRound,
+              onTap: waiting ? null : _startRound,
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 decoration: BoxDecoration(
-                  color: colors.foreground,
+                  color: waiting ? colors.muted : colors.foreground,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  'Set word, hand over to ${gamePlayerName(_guesser)}',
+                  waiting
+                      ? 'Waiting for ${gamePlayerName(_setter)} to set the word'
+                      : 'Set word, hand over to ${gamePlayerName(_guesser)}',
                   style: Nest.ui(
                     16,
                     20,
                     FontWeight.w700,
-                    color: colors.background,
+                    color: waiting ? colors.mutedForeground : colors.background,
                   ),
                 ),
               ),

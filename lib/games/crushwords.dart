@@ -1,13 +1,17 @@
 /// Crushwords, Scrabble-style versus board.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 /// Word validation is a bundled in-code word list, no network and no
@@ -286,7 +290,10 @@ const _crushWordList =
     'MAPS GLOBE GLOBES ATLAS ATLASES';
 
 class CrushwordsPage extends StatefulWidget {
-  const CrushwordsPage({super.key});
+  const CrushwordsPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<CrushwordsPage> createState() => _CrushwordsState();
@@ -295,6 +302,7 @@ class CrushwordsPage extends StatefulWidget {
 class _CrushwordsState extends State<CrushwordsPage> {
   static const _size = 11;
   static const _center = 5 * _size + 5;
+  static const _kind = 'crushwords';
   static const _values = <String, int>{
     'A': 1,
     'B': 3,
@@ -368,6 +376,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
   int? _winner;
   bool _draw = false;
   String? _note;
+  GameLink? _link;
 
   bool get _over => _winner != null || _draw;
   bool get _boardEmpty => _board.every((cell) => cell == null);
@@ -376,6 +385,179 @@ class _CrushwordsState extends State<CrushwordsPage> {
   void initState() {
     super.initState();
     _deal();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(CrushwordsPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
+    super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'board': [..._board],
+      'bag': [..._bag],
+      'racks': [for (final i in [0, 1]) [..._racks[f(i)]]],
+      'scores': [for (final i in [0, 1]) _scores[f(i)]],
+      'turn': f(_turn),
+      'starter': f(_starter),
+      'winner': _winner == null ? null : f(_winner!),
+      'draw': _draw,
+      'scoreless': _scoreless,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final rawBoard = (s['board'] as List?) ?? const [];
+    final board = List<String?>.filled(_size * _size, null);
+    for (var i = 0; i < board.length && i < rawBoard.length; i++) {
+      final v = rawBoard[i];
+      if (v is String) board[i] = v;
+    }
+    _board = board;
+    _bag = [
+      for (final v in (s['bag'] as List?) ?? const [])
+        if (v is String) v,
+    ];
+    final rawRacks = (s['racks'] as List?) ?? const [];
+    List<String> rack(int i) {
+      final src = i < rawRacks.length ? rawRacks[i] : null;
+      return [
+        for (final v in (src is List ? src : const []))
+          if (v is String) v,
+      ];
+    }
+    _racks = [rack(f(0)), rack(f(1))];
+    final rawScores = (s['scores'] as List?) ?? const [];
+    int score(int i) =>
+        i < rawScores.length ? (rawScores[i] as num?)?.toInt() ?? 0 : 0;
+    _scores[0] = score(f(0));
+    _scores[1] = score(f(1));
+    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
+    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
+    _winner = (s['winner'] as num?) == null
+        ? null
+        : f((s['winner'] as num).toInt());
+    _draw = s['draw'] as bool? ?? false;
+    _scoreless = (s['scoreless'] as num?)?.toInt() ?? 0;
+    _pending.clear();
+    _selected = null;
+    _note = null;
+    // A resignation ends the game with no winner in the state.
+    if (link.status == 'finished' && _winner == null) {
+      if (link.isDraw) {
+        _draw = true;
+      } else {
+        _winner = link.iWon ? 0 : 1;
+      }
+    }
+  }
+
+  /// A fresh board from the same two phones; the host always starts.
+  void _fresh() {
+    _starter = 0;
+    _deal();
+  }
+
+  void _reset() {
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _starter = 1 - _starter;
+        _deal();
+        _recent.add('New board. ${gamePlayerName(_starter)} starts.');
+      });
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
+  }
+
+  /// Sends the turn. The winner can be either phone, so it is named from
+  /// this phone's view instead of assuming the mover won.
+  void _dispatch(String text) {
+    final link = _link;
+    if (link == null || text.isEmpty) return;
+    final wire = _wire();
+    if (_winner != null) {
+      unawaited(link.finish(_winner == 0 ? 'me' : 'partner', wire));
+    } else if (_draw) {
+      unawaited(link.finish('draw', wire));
+    } else {
+      unawaited(link.move(text, wire));
+    }
   }
 
   void _deal() {
@@ -444,6 +626,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
 
   void _tapCell(int cell) {
     if (_over) return;
+    if (_link != null && !_link!.myTurn) return;
     setState(() {
       _note = null;
       if (_pending.containsKey(cell)) {
@@ -460,6 +643,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
 
   void _tapRack(int index) {
     if (_over || _pending.values.contains(index)) return;
+    if (_link != null && !_link!.myTurn) return;
     setState(() {
       _note = null;
       _selected = _selected == index ? null : index;
@@ -592,8 +776,11 @@ class _CrushwordsState extends State<CrushwordsPage> {
   }
 
   void _playWord() {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
     final result = _evaluate();
+    var text = '';
     setState(() {
       if (result == null) return;
       final (score, word) = result;
@@ -608,7 +795,8 @@ class _CrushwordsState extends State<CrushwordsPage> {
       _selected = null;
       _scores[_turn] += score;
       _scoreless = 0;
-      _recent.add('${gamePlayerName(_turn)} played $word for $score.');
+      text = '${gamePlayerName(_turn)} played $word for $score.';
+      _recent.add(text);
       _note = null;
       if (_bag.isEmpty && _racks[_turn].isEmpty) {
         _finishByScore();
@@ -617,6 +805,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
       _refill(_turn);
       _turn = 1 - _turn;
     });
+    _dispatch(text);
   }
 
   void _finishByScore() {
@@ -645,7 +834,10 @@ class _CrushwordsState extends State<CrushwordsPage> {
   }
 
   void _swap() {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
+    var text = '';
     setState(() {
       final selected = _selected;
       if (selected == null) {
@@ -661,14 +853,17 @@ class _CrushwordsState extends State<CrushwordsPage> {
       _bag.add(old);
       _bag.shuffle(_random);
       _note = null;
-      _endTurnScoreless('${gamePlayerName(_turn)} swapped a tile.');
+      text = '${gamePlayerName(_turn)} swapped a tile.';
+      _endTurnScoreless(text);
     });
+    _dispatch(text);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    final rack = _racks[_turn];
+    // Two phones each show their own rack; the partner's stays hidden.
+    final rack = _link != null ? _racks[0] : _racks[_turn];
     return GameShell(
       title: 'Crushwords',
       subtitle: 'Versus. Build words off each other\'s letters.',
@@ -680,7 +875,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
           'a tile lands on them. Using all seven tiles scores 50 extra. '
           'The word list is small and bundled, so an uncommon word may '
           'be refused. Hand the phone over after your turn.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         (Couple.selfName, '${_scores[0]}'),
         (Couple.partnerName, '${_scores[1]}'),
@@ -693,18 +888,21 @@ class _CrushwordsState extends State<CrushwordsPage> {
           ? '${gamePlayerName(_winner!)} wins ${_scores[_winner!]} to '
                 '${_scores[1 - _winner!]}.'
           : _note ??
-                (_pending.isEmpty
+                (_link != null && _turn == 1
+                    ? '${Couple.partnerName} is playing.'
+                    : _pending.isEmpty
                     ? 'Your rack, ${gamePlayerName(_turn)}. '
                           '${_boardEmpty ? 'Cover the star.' : 'Build off the board.'}'
                     : '${_pending.length} tile${_pending.length == 1 ? '' : 's'} '
                           'down. Play it or tap a tile to lift it.'),
       gameOver: _over,
-      onPlayAgain: () => setState(() {
-        _starter = 1 - _starter;
-        _deal();
-        _recent.add('New board. ${gamePlayerName(_starter)} starts.');
-      }),
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
+      onPlayAgain: _reset,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The board is finished. Play again to keep going.';
         setState(() => _endTurnScoreless('${gamePlayerName(_turn)} passed.'));
         return _over
@@ -712,6 +910,12 @@ class _CrushwordsState extends State<CrushwordsPage> {
             : 'Turn passed to ${gamePlayerName(_turn)}.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Match resigned. ${Couple.partnerName} takes this one.';
+        }
         if (_over) return 'The board is already finished.';
         setState(() {
           _winner = 1 - _turn;

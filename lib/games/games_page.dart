@@ -79,6 +79,7 @@ final _games = [
     _Tone.cobalt,
     icon: Icons.grid_on,
     page: PairfallPage.new,
+    linked: _pairfallPageLinked,
   ),
   _Game(
     '2048',
@@ -87,6 +88,7 @@ final _games = [
     _Tone.muted,
     glyph: '2048',
     page: Game2048Page.new,
+    linked: _game2048PageLinked,
   ),
   _Game(
     'block_bloom',
@@ -95,6 +97,7 @@ final _games = [
     _Tone.tangerine,
     icon: Icons.local_florist,
     page: BlockBloomPage.new,
+    linked: _blockBloomPageLinked,
   ),
   _Game(
     'charades',
@@ -111,6 +114,7 @@ final _games = [
     _Tone.cobalt,
     icon: Icons.layers_outlined,
     page: TowerTogetherPage.new,
+    linked: _towerTogetherPageLinked,
   ),
   _Game(
     'word_connect',
@@ -119,6 +123,7 @@ final _games = [
     _Tone.muted,
     glyph: 'Aa',
     page: WordConnectPage.new,
+    linked: _wordConnectPageLinked,
   ),
   _Game(
     'shikaku',
@@ -127,6 +132,7 @@ final _games = [
     _Tone.cobalt,
     icon: Icons.dashboard_outlined,
     page: ShikakuPage.new,
+    linked: _shikakuPageLinked,
   ),
   _Game(
     'crushwords',
@@ -135,6 +141,7 @@ final _games = [
     _Tone.tangerine,
     glyph: 'W',
     page: CrushwordsPage.new,
+    linked: _crushwordsPageLinked,
   ),
   _Game(
     'sling_puck',
@@ -151,6 +158,7 @@ final _games = [
     _Tone.cobalt,
     icon: Icons.search,
     page: FindMatchPage.new,
+    linked: _findMatchPageLinked,
   ),
   _Game(
     'four_in_a_row',
@@ -168,6 +176,7 @@ final _games = [
     _Tone.black,
     glyph: '♞',
     page: ChessPage.new,
+    linked: _chessPageLinked,
   ),
   _Game(
     'number_connect',
@@ -176,6 +185,7 @@ final _games = [
     _Tone.tangerine,
     glyph: '8',
     page: NumberConnectPage.new,
+    linked: _numberConnectPageLinked,
   ),
   _Game(
     'hangman',
@@ -184,6 +194,7 @@ final _games = [
     _Tone.muted,
     glyph: '_ _ _',
     page: HangmanPage.new,
+    linked: _hangmanPageLinked,
   ),
   _Game(
     'table_tennis',
@@ -200,6 +211,7 @@ final _games = [
     _Tone.muted,
     glyph: '301',
     page: Darts301Page.new,
+    linked: _darts301PageLinked,
   ),
   _Game(
     'dots_and_boxes',
@@ -208,6 +220,7 @@ final _games = [
     _Tone.tangerine,
     icon: Icons.grid_on,
     page: DotsBoxesPage.new,
+    linked: _dotsBoxesPageLinked,
   ),
   _Game(
     'battleship',
@@ -242,6 +255,19 @@ Widget _fourInRowPageLinked(GameLink link) => FourInRowPage(link: link);
 Widget _battleshipPageLinked(GameLink link) => BattleshipPage(link: link);
 Widget _guessWhoPageLinked(GameLink link) => GuessWhoPage(link: link);
 Widget _mazeChasePageLinked(GameLink link) => MazeChasePage(link: link);
+Widget _pairfallPageLinked(GameLink link) => PairfallPage(link: link);
+Widget _game2048PageLinked(GameLink link) => Game2048Page(link: link);
+Widget _blockBloomPageLinked(GameLink link) => BlockBloomPage(link: link);
+Widget _towerTogetherPageLinked(GameLink link) => TowerTogetherPage(link: link);
+Widget _wordConnectPageLinked(GameLink link) => WordConnectPage(link: link);
+Widget _shikakuPageLinked(GameLink link) => ShikakuPage(link: link);
+Widget _crushwordsPageLinked(GameLink link) => CrushwordsPage(link: link);
+Widget _findMatchPageLinked(GameLink link) => FindMatchPage(link: link);
+Widget _chessPageLinked(GameLink link) => ChessPage(link: link);
+Widget _numberConnectPageLinked(GameLink link) => NumberConnectPage(link: link);
+Widget _hangmanPageLinked(GameLink link) => HangmanPage(link: link);
+Widget _darts301PageLinked(GameLink link) => Darts301Page(link: link);
+Widget _dotsBoxesPageLinked(GameLink link) => DotsBoxesPage(link: link);
 
 final _gameByKind = {for (final g in _games) g.kind: g};
 

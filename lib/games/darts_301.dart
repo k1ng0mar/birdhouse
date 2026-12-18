@@ -1,12 +1,16 @@
 /// Darts 301, versus countdown.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 /// Standard board order, clockwise from the top.
@@ -49,7 +53,10 @@ const _dartOrder = [
 }
 
 class Darts301Page extends StatefulWidget {
-  const Darts301Page({super.key});
+  const Darts301Page({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<Darts301Page> createState() => _Darts301State();
@@ -57,6 +64,7 @@ class Darts301Page extends StatefulWidget {
 
 class _Darts301State extends State<Darts301Page>
     with SingleTickerProviderStateMixin {
+  static const _kind = 'darts_301';
   final _random = math.Random();
   late final AnimationController _aim;
   List<int> _left = [301, 301];
@@ -72,6 +80,7 @@ class _Darts301State extends State<Darts301Page>
   int? _winner;
   String? _lastThrow;
   final List<String> _recent = [];
+  GameLink? _link;
 
   @override
   void initState() {
@@ -83,12 +92,148 @@ class _Darts301State extends State<Darts301Page>
     _aim.addListener(() {
       if (mounted && !_over) setState(() {});
     });
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(Darts301Page old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
   }
 
   @override
   void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
     _aim.dispose();
     super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'left': _left,
+      'player': f(_player),
+      'darts': _dartsLeft,
+      'marks': [
+        for (final p in [0, 1]) [for (final o in _marks[p]!) [o.dx, o.dy]],
+      ],
+      'over': _over,
+      'winner': _winner == null ? null : f(_winner!),
+      'last': _lastThrow,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final rawLeft = (s['left'] as List?) ?? const [];
+    if (rawLeft.length == 2) {
+      _left = [for (final v in rawLeft) (v as num?)?.toInt() ?? 301];
+    }
+    _player = f((s['player'] as num?)?.toInt() ?? 0);
+    _dartsLeft = (s['darts'] as num?)?.toInt() ?? 3;
+    final rawMarks = (s['marks'] as List?) ?? const [];
+    for (var p = 0; p < 2; p++) {
+      _marks[p]!.clear();
+      if (p < rawMarks.length && rawMarks[p] is List) {
+        for (final o in rawMarks[p] as List) {
+          if (o is List && o.length >= 2) {
+            _marks[p]!.add(
+              Offset((o[0] as num).toDouble(), (o[1] as num).toDouble()),
+            );
+          }
+        }
+      }
+    }
+    // Every sync lands on a turn boundary, so the new turn starts here.
+    _turnScore = 0;
+    _turnStart = _left[_player];
+    _over = s['over'] as bool? ?? false;
+    _winner = (s['winner'] as num?) == null
+        ? null
+        : f((s['winner'] as num).toInt());
+    _lastThrow = s['last'] as String?;
+    // A resignation ends the game with no winner in the state.
+    if (link.status == 'finished' && _winner == null) {
+      _winner = link.iWon ? 0 : 1;
+      _over = true;
+    }
+  }
+
+  void _fresh() {
+    _starter = 0;
+    _player = 0;
+    _left = [301, 301];
+    _dartsLeft = 3;
+    _turnScore = 0;
+    _turnStart = 301;
+    _marks[0]!.clear();
+    _marks[1]!.clear();
+    _over = false;
+    _winner = null;
+    _lastThrow = null;
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   /// The aim drifts in a lissajous over the board; timing the tap is
@@ -103,7 +248,9 @@ class _Darts301State extends State<Darts301Page>
   }
 
   void _throw() {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
     // A little scatter so no two throws land the same.
     final scatter = Offset(
       (_random.nextDouble() - 0.5) * 0.05,
@@ -111,6 +258,10 @@ class _Darts301State extends State<Darts301Page>
     );
     final landing = _aimPoint + scatter;
     final (points, label) = _dartScore(landing);
+    // The partner sees a turn when it ends: one move per dart would flip the
+    // server's turn after the first.
+    var text = '';
+    var turnOver = false;
     setState(() {
       if (_dartsLeft == 3) _marks[_player] = [];
       _marks[_player]!.add(landing);
@@ -129,23 +280,31 @@ class _Darts301State extends State<Darts301Page>
       if (remaining < 0 || remaining == 1) {
         // Bust: the whole turn comes back off the board.
         _left[_player] = _turnStart;
-        _recent.add(
-          '${gamePlayerName(_player)} bust on $label. '
-          'Back to $_turnStart.',
-        );
+        text =
+            '${gamePlayerName(_player)} bust on $label. '
+            'Back to $_turnStart.';
+        _recent.add(text);
         _lastThrow = 'Bust. ${gamePlayerName(_player)} is back to $_turnStart.';
         _endTurn();
+        turnOver = true;
         return;
       }
       _left[_player] = remaining;
       if (_dartsLeft == 0) {
-        _recent.add(
-          '${gamePlayerName(_player)} scored $_turnScore. '
-          '${_left[_player]} left.',
-        );
+        text =
+            '${gamePlayerName(_player)} scored $_turnScore. '
+            '${_left[_player]} left.';
+        _recent.add(text);
         _endTurn();
+        turnOver = true;
       }
     });
+    if (link == null) return;
+    if (_winner != null) {
+      unawaited(link.finish('me', _wire()));
+    } else if (turnOver) {
+      unawaited(link.move(text, _wire()));
+    }
   }
 
   void _endTurn() {
@@ -156,6 +315,12 @@ class _Darts301State extends State<Darts301Page>
   }
 
   void _playAgain() {
+    final link = _link;
+    if (link != null) {
+      if (link.active || link.invited) return;
+      unawaited(_rematch());
+      return;
+    }
     setState(() {
       _starter = 1 - _starter;
       _player = _starter;
@@ -183,7 +348,7 @@ class _Darts301State extends State<Darts301Page>
           'trebles count, bullseye is 50. Land on exactly zero to '
           'win. Go below zero, or leave yourself 1, and the turn '
           'busts back to where it started.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('${Couple.selfName} left', '${_left[0]}'),
         ('${Couple.partnerName} left', '${_left[1]}'),
@@ -194,13 +359,20 @@ class _Darts301State extends State<Darts301Page>
           ? '${gamePlayerName(_winner ?? _player)} takes the leg. '
                 '${_left[0]} to ${_left[1]}.'
           : _lastThrow == null
-          ? 'Your throw, ${gamePlayerName(_player)}. '
-                'Aim settles, then tap.'
+          ? (_link != null && _player != 0
+                ? '${gamePlayerName(_player)} throws. Aim settles, then tap.'
+                : 'Your throw, ${gamePlayerName(_player)}. '
+                      'Aim settles, then tap.')
           : '$_lastThrow ${gamePlayerName(_player)} to throw, '
                 '$_dartsLeft ${_dartsLeft == 1 ? 'dart' : 'darts'} left.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _playAgain,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The leg is finished. Play again for another.';
         setState(() {
           _recent.add(
@@ -213,6 +385,12 @@ class _Darts301State extends State<Darts301Page>
         return '${gamePlayerName(_player)} to throw.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Match resigned. ${Couple.partnerName} takes this one.';
+        }
         if (_over) return 'The leg is already finished.';
         setState(() {
           _over = true;

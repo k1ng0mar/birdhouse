@@ -1,13 +1,17 @@
 /// Word Connect, co-op crossword and letter wheel.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class _Puzzle {
@@ -24,7 +28,10 @@ class _Puzzle {
 }
 
 class WordConnectPage extends StatefulWidget {
-  const WordConnectPage({super.key});
+  const WordConnectPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<WordConnectPage> createState() => _WordConnectState();
@@ -84,6 +91,7 @@ class _WordConnectState extends State<WordConnectPage> {
     ),
   ];
 
+  static const _kind = 'word_connect';
   final _random = math.Random();
   int _level = 0;
   int _player = 0;
@@ -98,6 +106,7 @@ class _WordConnectState extends State<WordConnectPage> {
   bool _resigned = false;
   String? _feedback;
   final List<String> _recent = [];
+  GameLink? _link;
 
   _Puzzle get _puzzle => _puzzles[_level % _puzzles.length];
   int get _left => _puzzle.words.length - _found.length;
@@ -110,6 +119,128 @@ class _WordConnectState extends State<WordConnectPage> {
   void initState() {
     super.initState();
     _resetWheel();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(WordConnectPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
+    super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'level': _level,
+      'player': f(_player),
+      'found': {for (final e in _found.entries) e.key: f(e.value)},
+      'bonus': {for (final e in _bonusFound.entries) e.key: f(e.value)},
+      'over': _over,
+      'resigned': _resigned,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final level = (s['level'] as num?)?.toInt();
+    if (level != null) _level = level;
+    _player = f((s['player'] as num?)?.toInt() ?? 0);
+    _found
+      ..clear()
+      ..addAll({
+        for (final e in ((s['found'] as Map?) ?? const {}).entries)
+          if (e.key is String && e.value is num)
+            e.key as String: f((e.value as num).toInt()),
+      });
+    _bonusFound
+      ..clear()
+      ..addAll({
+        for (final e in ((s['bonus'] as Map?) ?? const {}).entries)
+          if (e.key is String && e.value is num)
+            e.key as String: f((e.value as num).toInt()),
+      });
+    _over = s['over'] as bool? ?? false;
+    _resigned = s['resigned'] as bool? ?? false;
+    // A resignation ends the game with no finish in the state.
+    if (link.status == 'finished' && !_over) {
+      _over = true;
+      _resigned = true;
+    }
+  }
+
+  void _fresh() {
+    _starter = 0;
+    _player = 0;
+    _loadLevel(_level + 1);
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   void _resetWheel() {
@@ -128,6 +259,12 @@ class _WordConnectState extends State<WordConnectPage> {
   }
 
   void _playAgain() {
+    final link = _link;
+    if (link != null) {
+      if (link.active || link.invited) return;
+      unawaited(_rematch());
+      return;
+    }
     setState(() {
       _starter = 1 - _starter;
       _player = _starter;
@@ -140,7 +277,10 @@ class _WordConnectState extends State<WordConnectPage> {
   }
 
   void _tapLetter(int pos) {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
+    String? landed;
     setState(() {
       if (_picked.isNotEmpty && _picked.last == pos) {
         _picked.removeLast();
@@ -149,11 +289,20 @@ class _WordConnectState extends State<WordConnectPage> {
       if (_picked.contains(pos)) return;
       _picked.add(pos);
       _feedback = null;
-      _checkWord();
+      landed = _checkWord();
     });
+    if (link == null || landed == null) return;
+    // A bonus word keeps the wheel, so only a target word travels: the
+    // server flips the turn on every move.
+    if (_over) {
+      unawaited(link.finish('me', _wire()));
+    } else {
+      unawaited(link.move(landed!, _wire()));
+    }
   }
 
-  void _checkWord() {
+  /// Returns the move line when a target word lands, null otherwise.
+  String? _checkWord() {
     final word = _currentWord;
     final isTarget = _puzzle.words.any((w) => w.$1 == word);
     if (isTarget && !_found.containsKey(word)) {
@@ -167,7 +316,7 @@ class _WordConnectState extends State<WordConnectPage> {
       } else {
         _player = 1 - _player;
       }
-      return;
+      return _feedback;
     }
     if (_puzzle.bonus.contains(word) && !_bonusFound.containsKey(word)) {
       _bonusFound[word] = _player;
@@ -175,6 +324,7 @@ class _WordConnectState extends State<WordConnectPage> {
       _recent.add(_feedback!);
       _picked.clear();
     }
+    return null;
   }
 
   void _submit() {
@@ -201,7 +351,7 @@ class _WordConnectState extends State<WordConnectPage> {
           'word to send it. Found words fill the crossword in the '
           'colour of whoever found them, and the turn passes. '
           'Bonus words count too. Clear the whole crossword together.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('${Couple.selfName} words', '${_wordsFor(0)}'),
         ('${Couple.partnerName} words', '${_wordsFor(1)}'),
@@ -216,11 +366,19 @@ class _WordConnectState extends State<WordConnectPage> {
                       '${_wordsFor(0)} to ${_wordsFor(1)}, '
                       '${_bonusFound.length} bonus.'
           : _feedback ??
-                'Your word, ${gamePlayerName(_player)}. '
-                    '$_left to find.',
+                (_link != null && _player != 0
+                    ? '${gamePlayerName(_player)} has the wheel. '
+                          '$_left to find.'
+                    : 'Your word, ${gamePlayerName(_player)}. '
+                          '$_left to find.'),
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _playAgain,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The crossword is finished. Play again for more.';
         setState(() {
           _picked.clear();
@@ -231,6 +389,12 @@ class _WordConnectState extends State<WordConnectPage> {
         return 'Wheel passed to ${gamePlayerName(_player)}.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Crossword left. The missing words are showing.';
+        }
         if (_over) return 'The crossword is already finished.';
         setState(() {
           _over = true;

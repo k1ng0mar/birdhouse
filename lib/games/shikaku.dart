@@ -4,13 +4,17 @@
 /// them. Boards grow in both directions: Easy 5×6, Medium 7×8, Hard 8×9.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 import 'shikaku_logic.dart';
 
@@ -44,13 +48,17 @@ class _Placed {
 }
 
 class ShikakuPage extends StatefulWidget {
-  const ShikakuPage({super.key});
+  const ShikakuPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<ShikakuPage> createState() => _ShikakuState();
 }
 
 class _ShikakuState extends State<ShikakuPage> {
+  static const _kind = 'shikaku';
   final _random = math.Random();
   _Difficulty _difficulty = _Difficulty.easy;
   late ShikakuPuzzle _puzzle;
@@ -58,16 +66,49 @@ class _ShikakuState extends State<ShikakuPage> {
   final List<String> _turns = [];
   int _player = 0;
   int _hints = 0;
+  bool _over = false;
   String? _feedback;
   ShikakuRect? _hintRect;
   // Drag in progress, in cells.
   (int, int)? _dragStart;
   (int, int)? _dragEnd;
+  GameLink? _link;
 
   @override
   void initState() {
     super.initState();
     _newPuzzle(_difficulty);
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(ShikakuPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
+    super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
   }
 
   void _newPuzzle(_Difficulty difficulty) {
@@ -83,10 +124,143 @@ class _ShikakuState extends State<ShikakuPage> {
     _turns.clear();
     _player = 0;
     _hints = 0;
+    _over = false;
     _feedback = null;
     _hintRect = null;
     _dragStart = null;
     _dragEnd = null;
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'difficulty': _difficulty.index,
+      'puzzle': [
+        _puzzle.width,
+        _puzzle.height,
+        [for (final c in _puzzle.clues) [c.x, c.y, c.area]],
+        [for (final r in _puzzle.solution) [r.x, r.y, r.w, r.h]],
+      ],
+      'placed': [
+        for (final p in _placed)
+          [p.rect.x, p.rect.y, p.rect.w, p.rect.h, f(p.player)],
+      ],
+      'player': f(_player),
+      'over': _over,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final di = (s['difficulty'] as num?)?.toInt() ?? _difficulty.index;
+    if (di >= 0 && di < _Difficulty.values.length) {
+      _difficulty = _Difficulty.values[di];
+    }
+    final raw = (s['puzzle'] as List?) ?? const [];
+    if (raw.length >= 4 && raw[0] is num && raw[1] is num) {
+      final clues = <ShikakuClue>[];
+      for (final c in (raw[2] as List? ?? const [])) {
+        if (c is List && c.length >= 3) {
+          clues.add(
+            ShikakuClue(
+              (c[0] as num).toInt(),
+              (c[1] as num).toInt(),
+              (c[2] as num).toInt(),
+            ),
+          );
+        }
+      }
+      final solution = <ShikakuRect>[];
+      for (final r in (raw[3] as List? ?? const [])) {
+        if (r is List && r.length >= 4) {
+          solution.add(
+            ShikakuRect(
+              (r[0] as num).toInt(),
+              (r[1] as num).toInt(),
+              (r[2] as num).toInt(),
+              (r[3] as num).toInt(),
+            ),
+          );
+        }
+      }
+      _puzzle = ShikakuPuzzle(
+        (raw[0] as num).toInt(),
+        (raw[1] as num).toInt(),
+        clues,
+        solution,
+      );
+    }
+    _placed.clear();
+    for (final p in (s['placed'] as List? ?? const [])) {
+      if (p is List && p.length >= 5) {
+        _placed.add(
+          _Placed(
+            ShikakuRect(
+              (p[0] as num).toInt(),
+              (p[1] as num).toInt(),
+              (p[2] as num).toInt(),
+              (p[3] as num).toInt(),
+            ),
+            f((p[4] as num).toInt()),
+          ),
+        );
+      }
+    }
+    _player = f((s['player'] as num?)?.toInt() ?? 0);
+    _over = s['over'] as bool? ?? false;
+    _feedback = null;
+    _hintRect = null;
+    _dragStart = null;
+    _dragEnd = null;
+    // A resignation ends the game with an unfinished board.
+    if (link.status == 'finished' && !_over) _over = true;
+  }
+
+  void _fresh() => _newPuzzle(_difficulty);
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   bool get _solved => isShikakuSolved(
@@ -123,13 +297,15 @@ class _ShikakuState extends State<ShikakuPage> {
   }
 
   void _release() {
+    final link = _link;
     final rect = _preview;
     _dragStart = null;
     _dragEnd = null;
-    if (rect == null || _solved) {
+    if (rect == null || _solved || (link != null && !link.myTurn)) {
       setState(() {});
       return;
     }
+    String? text;
     // A tap on a placed rectangle removes it, whoever placed it.
     if (rect.area == 1) {
       final hit = _placed.indexWhere(
@@ -137,9 +313,14 @@ class _ShikakuState extends State<ShikakuPage> {
       );
       if (hit >= 0) {
         final removed = _placed.removeAt(hit);
-        _turns.add('${gamePlayerName(_player)} lifted a ${removed.rect.area}.');
+        text = '${gamePlayerName(_player)} lifted a ${removed.rect.area}.';
+        _turns.add(text);
         _feedback = 'Rectangle lifted. Drag to redraw it.';
+        // Linked: the server flips the turn on every move, so the lift
+        // hands the wheel to the partner.
+        if (link != null) _player = 1 - _player;
         setState(() {});
+        if (link != null) unawaited(link.move(text, _wire()));
         return;
       }
     }
@@ -157,22 +338,32 @@ class _ShikakuState extends State<ShikakuPage> {
     } else {
       _placed.add(_Placed(rect, _player));
       _hintRect = null;
-      _turns.add(
-        '${gamePlayerName(_player)} placed the ${rect.area} '
-        '(${rect.w} by ${rect.h}).',
-      );
+      text =
+          '${gamePlayerName(_player)} placed the ${rect.area} '
+          '(${rect.w} by ${rect.h}).';
+      _turns.add(text);
       _feedback = null;
       if (!_solved) _player = 1 - _player;
     }
     setState(() {});
+    if (link == null || text == null) return;
+    if (_solved) {
+      unawaited(link.finish('me', _wire()));
+    } else {
+      unawaited(link.move(text, _wire()));
+    }
   }
 
   void _undo() {
+    final link = _link;
     if (_placed.isEmpty) return;
+    if (link != null && !link.myTurn) return;
     final removed = _placed.removeLast();
     _player = removed.player;
-    _feedback = 'Undone. ${gamePlayerName(_player)} draws again.';
+    final text = 'Undone. ${gamePlayerName(_player)} draws again.';
+    _feedback = text;
     setState(() {});
+    if (link != null) unawaited(link.move(text, _wire()));
   }
 
   void _hint() {
@@ -182,6 +373,18 @@ class _ShikakuState extends State<ShikakuPage> {
     _hintRect = hint;
     _feedback = 'One rectangle is outlined. Drag over it to place it.';
     setState(() {});
+  }
+
+  /// New board: a fresh puzzle on one phone, a rematch invite from two.
+  void _newBoard(_Difficulty difficulty) {
+    final link = _link;
+    if (link == null) {
+      setState(() => _newPuzzle(difficulty));
+      return;
+    }
+    if (link.active || link.invited) return;
+    setState(() => _difficulty = difficulty);
+    unawaited(_rematch());
   }
 
   @override
@@ -197,7 +400,7 @@ class _ShikakuState extends State<ShikakuPage> {
           'your rectangles must cover the whole board with no gaps and no '
           'overlaps. Tap a placed rectangle to lift it. You take turns '
           'placing, and each rectangle keeps the colour of whoever drew it.',
-      recentTurns: _turns,
+      recentTurns: _link?.recent ?? _turns,
       scores: [
         ('Placed', '${_placed.length} of ${_puzzle.clues.length}'),
         (Couple.selfName, '${_placedBy(0)}'),
@@ -207,17 +410,30 @@ class _ShikakuState extends State<ShikakuPage> {
       bannerText: solved
           ? 'Solved together${_hints == 0 ? ', no hints' : ', $_hints hint${_hints == 1 ? '' : 's'}'}. '
                 '${Couple.selfName} ${_placedBy(0)}, ${Couple.partnerName} ${_placedBy(1)}.'
+          : _over
+          ? 'Board left unfinished. Play again for a fresh one.'
           : _feedback ??
                 '${gamePlayerName(_player)}, drag a rectangle around a clue.',
-      gameOver: solved,
-      onPlayAgain: () => setState(() => _newPuzzle(_difficulty)),
+      gameOver: solved || _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
+      onPlayAgain: () => _newBoard(_difficulty),
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (solved) return 'Already solved. Play again for a new board.';
         setState(() => _player = 1 - _player);
         _turns.add('${gamePlayerName(1 - _player)} passed.');
         return '${gamePlayerName(_player)} to draw.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Board left unfinished. ${Couple.partnerName} takes this one.';
+        }
         setState(() => _newPuzzle(_difficulty));
         return 'Board cleared. Fresh puzzle, same size.';
       },
@@ -230,7 +446,7 @@ class _ShikakuState extends State<ShikakuPage> {
                 if (difficulty != _Difficulty.easy) const SizedBox(width: 8),
                 Expanded(
                   child: GestureDetector(
-                    onTap: () => setState(() => _newPuzzle(difficulty)),
+                    onTap: () => _newBoard(difficulty),
                     child: Container(
                       // §17: touch targets are at least 48 high.
                       constraints: const BoxConstraints(minHeight: 48),
@@ -335,7 +551,7 @@ class _ShikakuState extends State<ShikakuPage> {
                 child: _action(
                   colors,
                   'New puzzle',
-                  () => setState(() => _newPuzzle(_difficulty)),
+                  () => _newBoard(_difficulty),
                 ),
               ),
             ],

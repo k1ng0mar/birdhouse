@@ -1,14 +1,18 @@
 /// Tower Together.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class _Block {
@@ -28,7 +32,10 @@ class _Falling {
 }
 
 class TowerTogetherPage extends StatefulWidget {
-  const TowerTogetherPage({super.key});
+  const TowerTogetherPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<TowerTogetherPage> createState() => _TowerState();
@@ -42,6 +49,7 @@ class _TowerState extends State<TowerTogetherPage>
   // Shared best, seeded from the board design. Persists for the session.
   // In memory only: the server keeps no per-board best scores.
   static int _best = 23;
+  static const _kind = 'tower_together';
 
   late final Ticker _ticker;
   Duration _lastTick = Duration.zero;
@@ -57,6 +65,7 @@ class _TowerState extends State<TowerTogetherPage>
   bool _over = false;
   bool _resigned = false;
   final List<String> _recent = [];
+  GameLink? _link;
 
   int get _height => _layers.length - 1;
   bool get _slideX => _layers.length.isOdd; // axis alternates each layer
@@ -66,13 +75,100 @@ class _TowerState extends State<TowerTogetherPage>
   void initState() {
     super.initState();
     _resetTower();
+    _link = widget.link;
+    _bind();
     _ticker = createTicker(_tick)..start();
   }
 
   @override
+  void didUpdateWidget(TowerTogetherPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
   void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
     _ticker.dispose();
     super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'layers': [
+        for (final b in _layers)
+          {
+            'x': b.x,
+            'z': b.z,
+            'w': b.w,
+            'd': b.d,
+            'player': b.player < 0 ? -1 : f(b.player),
+          },
+      ],
+      'turn': f(_turn),
+      'combo': _combo,
+      'perfects': _perfects,
+      'over': _over,
+      'resigned': _resigned,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final raw = (s['layers'] as List?) ?? const [];
+    final layers = <_Block>[];
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final player = (entry['player'] as num?)?.toInt() ?? -1;
+      layers.add(
+        _Block(
+          (entry['x'] as num?)?.toDouble() ?? 0,
+          (entry['z'] as num?)?.toDouble() ?? 0,
+          (entry['w'] as num?)?.toDouble() ?? _full,
+          (entry['d'] as num?)?.toDouble() ?? _full,
+          player < 0 ? -1 : f(player),
+        ),
+      );
+    }
+    _layers = layers.isEmpty ? [_Block(0, 0, _full, _full, -1)] : layers;
+    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
+    _combo = (s['combo'] as num?)?.toInt() ?? 0;
+    _perfects = (s['perfects'] as num?)?.toInt() ?? 0;
+    _over = s['over'] as bool? ?? false;
+    _resigned = s['resigned'] as bool? ?? false;
+    // The block restarts its slide for whoever drops next.
+    _pos = _dir > 0 ? -_range : _range;
+    // A resignation ends the game; a fallen tower arrives with over set.
+    if (link.status == 'finished' && !_over) {
+      _over = true;
+      _resigned = !link.isDraw;
+    }
   }
 
   void _resetTower() {
@@ -87,6 +183,56 @@ class _TowerState extends State<TowerTogetherPage>
     _camera = 0;
     _over = false;
     _resigned = false;
+  }
+
+  void _reset() {
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _resetTower();
+        _recent.add('New tower. ${Couple.selfName} drops first.');
+      });
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _resetTower();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _resetTower();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   void _tick(Duration elapsed) {
@@ -120,18 +266,22 @@ class _TowerState extends State<TowerTogetherPage>
   }
 
   void _drop() {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
     final top = _layers.last;
     final block = _moving;
     final delta = _slideX ? block.x - top.x : block.z - top.z;
     final size = _slideX ? top.w : top.d;
     final overlap = size - delta.abs();
+    var text = '';
     setState(() {
       if (overlap <= 0) {
         // Complete miss: the whole block falls, the tower ends.
         _falling.add(_Falling(block, _layers.length));
         _finish(resigned: false);
-        _recent.add('${gamePlayerName(_turn)} missed. Tower ends at $_height.');
+        text = '${gamePlayerName(_turn)} missed. Tower ends at $_height.';
+        _recent.add(text);
         return;
       }
       if (delta.abs() <= _perfectWindow) {
@@ -149,9 +299,9 @@ class _TowerState extends State<TowerTogetherPage>
             ..z = top.z
             ..d = grown;
         }
-        _recent.add(
-          '${gamePlayerName(_turn)} dropped it perfect. Combo x$_combo.',
-        );
+        text =
+            '${gamePlayerName(_turn)} dropped it perfect. Combo x$_combo.';
+        _recent.add(text);
       } else {
         _combo = 0;
         // Slice the overhang: keep the overlap, drop the rest.
@@ -172,13 +322,22 @@ class _TowerState extends State<TowerTogetherPage>
             ..z = keptCentre
             ..d = overlap;
         }
-        _recent.add('${gamePlayerName(_turn)} placed layer ${_height + 1}.');
+        text = '${gamePlayerName(_turn)} placed layer ${_height + 1}.';
+        _recent.add(text);
       }
       _layers.add(block);
       if (_height > _best) _best = _height;
       _turn = 1 - _turn;
       _pos = _dir > 0 ? -_range : _range;
     });
+    if (link == null) return;
+    final wire = _wire();
+    if (_over) {
+      // Co-op: a fallen tower ends the game with no winner.
+      unawaited(link.finish('draw', wire));
+    } else {
+      unawaited(link.move(text, wire));
+    }
   }
 
   void _finish({required bool resigned}) {
@@ -198,7 +357,7 @@ class _TowerState extends State<TowerTogetherPage>
           'layer. Tap the board to drop it. Whatever hangs over the edge '
           'slices off and falls. Land it dead on for a perfect ring, and '
           'a combo grows the block back. Miss completely and the tower ends.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('Height', '$_height'),
         ('Best', '$_best'),
@@ -213,11 +372,13 @@ class _TowerState extends State<TowerTogetherPage>
           ? 'Combo x$_combo. ${gamePlayerName(_turn)} drops next.'
           : '${gamePlayerName(_turn)} drops next. Tap the board when it lines up.',
       gameOver: _over,
-      onPlayAgain: () => setState(() {
-        _resetTower();
-        _recent.add('New tower. ${Couple.selfName} drops first.');
-      }),
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
+      onPlayAgain: _reset,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The tower is finished. Play again to rebuild.';
         setState(() {
           _recent.add('${gamePlayerName(_turn)} passed the drop.');
@@ -226,6 +387,12 @@ class _TowerState extends State<TowerTogetherPage>
         return 'Drop passed to ${gamePlayerName(_turn)}.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Tower left standing at $_height.';
+        }
         if (_over) return 'The tower is already finished.';
         setState(() {
           _finish(resigned: true);

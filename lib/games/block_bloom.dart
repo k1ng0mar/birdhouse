@@ -1,14 +1,18 @@
 /// Block Bloom, Color Blocks mechanic.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../format.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 /// A tray piece: cell offsets from its top-left, plus a colour index
@@ -43,7 +47,10 @@ const _shapes = <List<(int, int)>>[
 ];
 
 class BlockBloomPage extends StatefulWidget {
-  const BlockBloomPage({super.key});
+  const BlockBloomPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<BlockBloomPage> createState() => _BlockBloomState();
@@ -51,6 +58,7 @@ class BlockBloomPage extends StatefulWidget {
 
 class _BlockBloomState extends State<BlockBloomPage> {
   static const _n = 8;
+  static const _kind = 'block_bloom';
   // Shared best, seeded from the board design. Persists for the session.
   // In memory only: the server keeps no per-board best scores.
   static int _best = 2860;
@@ -67,11 +75,179 @@ class _BlockBloomState extends State<BlockBloomPage> {
   bool _over = false;
   bool _resigned = false;
   final List<String> _recent = [];
+  GameLink? _link;
 
   @override
   void initState() {
     super.initState();
     _refill();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(BlockBloomPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
+    super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'cells': [..._cells],
+      'tray': [
+        for (final p in _tray)
+          p == null
+              ? null
+              : {
+                  'tone': p.tone,
+                  'cells': [
+                    for (final (r, c) in p.cells) [r, c],
+                  ],
+                },
+      ],
+      'score': _score,
+      'streak': _streak,
+      'turn': f(_turn),
+      'lastPlacedBy': _lastPlacedBy == null ? null : f(_lastPlacedBy!),
+      'over': _over,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final raw = (s['cells'] as List?) ?? const [];
+    final cells = List.filled(_n * _n, -1);
+    for (var i = 0; i < cells.length && i < raw.length; i++) {
+      cells[i] = (raw[i] as num?)?.toInt() ?? -1;
+    }
+    _cells = cells;
+    _tray = _readTray(s['tray']);
+    // A partner's state is read as data: an empty tray would leave this
+    // phone with no piece to place, so it refills.
+    if (_tray.every((p) => p == null)) _refill();
+    // The mover leaves the tray on the first piece they could still place.
+    _selected = _tray.indexWhere((p) => p != null);
+    _score = (s['score'] as num?)?.toInt() ?? 0;
+    _streak = (s['streak'] as num?)?.toInt() ?? 0;
+    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
+    final last = (s['lastPlacedBy'] as num?)?.toInt();
+    _lastPlacedBy = last == null ? null : f(last);
+    _over = s['over'] as bool? ?? false;
+    _hint = null;
+    _resigned = false;
+    // A resignation ends the game with the board still live in the state.
+    if (link.status == 'finished' && !_over) {
+      _over = true;
+      _resigned = true;
+    }
+  }
+
+  /// The three tray slots as sent: a null slot or a piece's tone and cells.
+  /// A partner's state is read as data, so a slot that would not render
+  /// (no cells) comes back empty rather than crashing the board.
+  List<_Piece?> _readTray(Object? raw) {
+    final list = raw is List ? raw : const [];
+    final tray = <_Piece?>[];
+    for (var i = 0; i < 3; i++) {
+      final slot = i < list.length ? list[i] : null;
+      if (slot is! Map) {
+        tray.add(null);
+        continue;
+      }
+      final cells = <(int, int)>[];
+      for (final c in (slot['cells'] as List? ?? const [])) {
+        if (c is List && c.length >= 2) {
+          cells.add(((c[0] as num).toInt(), (c[1] as num).toInt()));
+        }
+      }
+      tray.add(
+        cells.isEmpty
+            ? null
+            : _Piece(cells, (slot['tone'] as num?)?.toInt() ?? 0),
+      );
+    }
+    return tray;
+  }
+
+  void _fresh() {
+    _cells = List.filled(_n * _n, -1);
+    _score = 0;
+    _streak = 0;
+    _turn = 0;
+    _lastPlacedBy = null;
+    _hint = null;
+    _over = false;
+    _resigned = false;
+    _refill();
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   void _refill() {
@@ -83,18 +259,16 @@ class _BlockBloomState extends State<BlockBloomPage> {
   }
 
   void _reset() {
-    setState(() {
-      _cells = List.filled(_n * _n, -1);
-      _score = 0;
-      _streak = 0;
-      _turn = 0;
-      _lastPlacedBy = null;
-      _hint = null;
-      _over = false;
-      _resigned = false;
-      _refill();
-      _recent.add('New board. ${Couple.selfName} places first.');
-    });
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _fresh();
+        _recent.add('New board. ${Couple.selfName} places first.');
+      });
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
   }
 
   bool _fits(_Piece piece, int row, int col) {
@@ -121,12 +295,14 @@ class _BlockBloomState extends State<BlockBloomPage> {
 
   void _place(int trayIndex, int row, int col) {
     if (_over) return;
+    if (_link != null && !_link!.myTurn) return;
     final piece = _tray[trayIndex];
     if (piece == null) return;
     if (!_fits(piece, row, col)) {
       setState(() => _hint = 'That piece does not fit there.');
       return;
     }
+    var text = '';
     setState(() {
       for (final (dr, dc) in piece.cells) {
         _cells[(row + dr) * _n + col + dc] = piece.tone;
@@ -165,12 +341,11 @@ class _BlockBloomState extends State<BlockBloomPage> {
           piece.cells.length * 10 + lines * 80 * math.max<int>(1, _streak);
       _score += gained;
       if (_score > _best) _best = _score;
-      _recent.add(
-        lines > 0
-            ? '${gamePlayerName(_turn)} cleared $lines '
-                  '${lines == 1 ? 'line' : 'lines'}, streak x$_streak.'
-            : '${gamePlayerName(_turn)} placed a piece.',
-      );
+      text = lines > 0
+          ? '${gamePlayerName(_turn)} cleared $lines '
+                '${lines == 1 ? 'line' : 'lines'}, streak x$_streak.'
+          : '${gamePlayerName(_turn)} placed a piece.';
+      _recent.add(text);
       if (_tray.every((p) => p == null)) _refill();
       _selected = _tray.indexWhere((p) => p != null);
       _turn = 1 - _turn;
@@ -179,6 +354,13 @@ class _BlockBloomState extends State<BlockBloomPage> {
         _recent.add('Nothing fits. Final score ${formatNumber(_score)}.');
       }
     });
+    if (_link == null) return;
+    final wire = _wire();
+    if (_over) {
+      unawaited(_link!.finish('me', wire));
+    } else {
+      unawaited(_link!.move(text, wire));
+    }
   }
 
   Color _toneColor(BuildContext context, int tone) => switch (tone) {
@@ -223,7 +405,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
           'tap a square to place it there. Fill a whole row or column '
           'to clear it. Clearing on back-to-back turns builds the '
           'streak multiplier. The board ends when no piece fits.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('Score', formatNumber(_score)),
         ('Best', formatNumber(_best)),
@@ -236,8 +418,13 @@ class _BlockBloomState extends State<BlockBloomPage> {
                 : 'Nothing fits. ${formatNumber(_score)} together.'
           : _hint ?? 'Your piece, ${gamePlayerName(_turn)}.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The board is finished. Play again to keep going.';
         setState(() {
           _recent.add('${gamePlayerName(_turn)} passed the piece.');
@@ -246,6 +433,12 @@ class _BlockBloomState extends State<BlockBloomPage> {
         return 'Piece passed to ${gamePlayerName(_turn)}.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Board left at ${formatNumber(_score)}.';
+        }
         if (_over) return 'The board is already finished.';
         setState(() {
           _over = true;

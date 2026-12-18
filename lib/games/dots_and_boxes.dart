@@ -1,17 +1,24 @@
 /// Dots and Boxes, 6x6.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class DotsBoxesPage extends StatefulWidget {
-  const DotsBoxesPage({super.key});
+  const DotsBoxesPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<DotsBoxesPage> createState() => _DotsBoxesState();
@@ -19,6 +26,7 @@ class DotsBoxesPage extends StatefulWidget {
 
 class _DotsBoxesState extends State<DotsBoxesPage> {
   static const _n = 6; // boxes per side
+  static const _kind = 'dots_and_boxes';
   // h[row][col]: edge above box row, row 0..6. v[row][col]: left of box col.
   List<List<bool>> _h = [];
   List<List<bool>> _v = [];
@@ -28,6 +36,7 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
   int _starter = 0;
   int? _winner;
   final List<String> _recent = [];
+  GameLink? _link;
 
   int _boxes(int player) =>
       _owner.expand((r) => r).where((o) => o == player).length;
@@ -37,6 +46,113 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
   void initState() {
     super.initState();
     _clear();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(DotsBoxesPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
+  }
+
+  @override
+  void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
+    super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'h': [for (final row in _h) [...row]],
+      'v': [for (final row in _v) [...row]],
+      'owner': [
+        for (final row in _owner) [for (final o in row) o < 0 ? -1 : f(o)],
+      ],
+      'lastEdge': _lastEdge == null
+          ? null
+          : [_lastEdge!.$1, _lastEdge!.$2, _lastEdge!.$3, f(_lastEdge!.$4)],
+      'turn': f(_turn),
+      'starter': f(_starter),
+      'winner': _winner == null || _winner! < 0 ? _winner : f(_winner!),
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    bool grid(Object? list, int rows, int size) =>
+        list is List &&
+        list.length == rows &&
+        list.every((r) => r is List && r.length == size);
+    final s = link.state;
+    final h = s['h'];
+    final v = s['v'];
+    final owner = s['owner'];
+    // A state this board cannot draw keeps the local one instead.
+    if (!grid(h, _n + 1, _n) || !grid(v, _n, _n + 1) || !grid(owner, _n, _n)) {
+      return;
+    }
+    _h = [
+      for (final row in h as List) [for (final e in row as List) e == true],
+    ];
+    _v = [
+      for (final row in v as List) [for (final e in row as List) e == true],
+    ];
+    _owner = [
+      for (final row in owner as List)
+        [
+          for (final e in row as List)
+            ((e as num?)?.toInt() ?? -1) < 0 ? -1 : f((e as num).toInt()),
+        ],
+    ];
+    final le = s['lastEdge'] as List?;
+    _lastEdge = le == null || le.length < 4
+        ? null
+        : (
+            (le[0] as bool?) ?? false,
+            (le[1] as num?)?.toInt() ?? 0,
+            (le[2] as num?)?.toInt() ?? 0,
+            f((le[3] as num?)?.toInt() ?? 0),
+          );
+    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
+    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
+    final w = (s['winner'] as num?)?.toInt();
+    _winner = w == null ? null : (w < 0 ? -1 : f(w));
+    // A resignation ends the game with no winner in the state.
+    if (link.status == 'finished' && _winner == null) {
+      _winner = link.isDraw ? -1 : (link.iWon ? 0 : 1);
+    }
+  }
+
+  void _fresh() {
+    _clear();
+    _turn = 0;
+    _starter = 0;
   }
 
   void _clear() {
@@ -48,20 +164,67 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
   }
 
   void _reset() {
-    setState(() {
-      _clear();
-      _starter = 1 - _starter;
-      _turn = _starter;
-      _recent.add('New board. ${gamePlayerName(_starter)} draws first.');
-    });
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _clear();
+        _starter = 1 - _starter;
+        _turn = _starter;
+        _recent.add('New board. ${gamePlayerName(_starter)} draws first.');
+      });
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   bool _boxClosed(int r, int c) =>
       _h[r][c] && _h[r + 1][c] && _v[r][c] && _v[r][c + 1];
 
   void _play(bool horizontal, int r, int c) {
+    final link = _link;
     if (_over) return;
+    if (link != null && !link.myTurn) return;
     if (horizontal ? _h[r][c] : _v[r][c]) return;
+    var text = '';
+    var again = false;
     setState(() {
       if (horizontal) {
         _h[r][c] = true;
@@ -86,10 +249,11 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
         }
       }
       if (claimed > 0) {
-        _recent.add(
-          '${gamePlayerName(_turn)} closed $claimed '
-          '${claimed == 1 ? 'box' : 'boxes'} and goes again.',
-        );
+        text =
+            '${gamePlayerName(_turn)} closed $claimed '
+            '${claimed == 1 ? 'box' : 'boxes'} and goes again.';
+        _recent.add(text);
+        again = true;
         if (_boxes(0) + _boxes(1) == _n * _n) {
           _winner = _boxes(0) == _boxes(1)
               ? -1
@@ -101,10 +265,24 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           );
         }
       } else {
-        _recent.add('${gamePlayerName(_turn)} drew a line.');
+        text = '${gamePlayerName(_turn)} drew a line.';
+        _recent.add(text);
         _turn = 1 - _turn;
       }
     });
+    if (link == null) return;
+    // A claimed box keeps the turn, so the wire waits for the turn to end:
+    // the link hands the turn over, and the partner would draw the line.
+    if (_winner != null) {
+      unawaited(
+        link.finish(
+          _winner! < 0 ? 'draw' : _winner == 0 ? 'me' : 'partner',
+          _wire(),
+        ),
+      );
+    } else if (!again) {
+      unawaited(link.move(text, _wire()));
+    }
   }
 
   void _tap(Offset local, double size) {
@@ -135,7 +313,7 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           'Tap between two dots to draw a line. Close the fourth side of '
           'a box to claim it in your colour and draw again. '
           'Most boxes on the 6 by 6 board wins.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('${Couple.selfName} boxes', '${_boxes(0)}'),
         ('${Couple.partnerName} boxes', '${_boxes(1)}'),
@@ -150,8 +328,13 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           ? 'Your line, ${Couple.selfName}.'
           : '${Couple.partnerName} draws next.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The board is finished. Play again to keep going.';
         setState(() {
           _recent.add('${gamePlayerName(_turn)} passed.');
@@ -160,6 +343,12 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
         return 'Turn passed to ${gamePlayerName(_turn)}.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Match resigned. ${Couple.partnerName} takes this one.';
+        }
         if (_over) return 'The board is already finished.';
         setState(() {
           _winner = 1 - _turn;

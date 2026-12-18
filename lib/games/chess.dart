@@ -1,24 +1,32 @@
 /// Chess, turn-based, no clock. Rules and legality come from dartchess, the board widget from chessground, themed to Nest black and white.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:chessground/chessground.dart' as cg;
 import 'package:dartchess/dartchess.dart' as dc;
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class ChessPage extends StatefulWidget {
-  const ChessPage({super.key});
+  const ChessPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<ChessPage> createState() => _ChessState();
 }
 
 class _ChessState extends State<ChessPage> {
+  static const _kind = 'chess';
   dc.Position _position = dc.Chess.initial;
   late final cg.ChessboardController _controller;
   dc.Move? _lastMove;
@@ -29,9 +37,19 @@ class _ChessState extends State<ChessPage> {
   bool _draw = false;
   String? _endNote;
   int? _drawOfferedBy;
+  GameLink? _link;
 
   bool get _over => _winner != null || _draw;
-  int get _turn => _position.turn == dc.Side.white ? 0 : 1;
+
+  /// White is Couple.selfName: this phone in pass-and-play, the host
+  /// across two phones.
+  bool get _whiteIsMe => _link == null || _link!.isHost;
+
+  int get _turn {
+    final white = _position.turn == dc.Side.white;
+    return white == _whiteIsMe ? 0 : 1;
+  }
+
   int get _moveNumber => _plies ~/ 2 + 1;
 
   // Nest monochrome board. The approved mock inverts glyphs on pure
@@ -64,22 +82,53 @@ class _ChessState extends State<ChessPage> {
   @override
   void initState() {
     super.initState();
+    _link = widget.link;
     _controller = cg.ChessboardController(game: _gameData());
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(ChessPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
   }
 
   @override
   void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    // The partner took Black, so their board starts on their side.
+    if (!link.isHost) _orientation = dc.Side.black;
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
   }
 
   cg.GameData _gameData() {
     return cg.GameData(
       fen: _position.fen,
       lastMove: _lastMove,
-      // Local pass-and-play: whoever is to move may move. White is
+      // Pass-and-play: whoever is to move may move. Linked: only this
+      // phone's turn, so the partner's pieces stay put. White is
       // Couple.selfName, black is Couple.partnerName.
-      playerSide: _over ? cg.PlayerSide.none : cg.PlayerSide.both,
+      playerSide: _over || (_link != null && !_link!.myTurn)
+          ? cg.PlayerSide.none
+          : cg.PlayerSide.both,
       validMoves: dc.makeLegalMoves(_position),
       sideToMove: _position.turn,
       kingSquareInCheck: _position.isCheck
@@ -88,19 +137,111 @@ class _ChessState extends State<ChessPage> {
     );
   }
 
+  // --- linked game: the server's state, the host's 0 ---
+
+  /// Parses a FEN without the legality check: the board keeps positions
+  /// this phone played, including one a draw offer passed mid-check.
+  dc.Position _positionFrom(String fen) {
+    final setup = dc.Setup.parseFen(fen);
+    return dc.Chess(
+      board: setup.board,
+      pockets: setup.pockets,
+      turn: setup.turn,
+      castles: dc.Castles.fromSetup(setup),
+      epSquare: setup.epSquare,
+      halfmoves: setup.halfmoves,
+      fullmoves: setup.fullmoves,
+    );
+  }
+
+  /// A linked draw offer hands the turn to the partner, so the board
+  /// passes with it: the side to move flips without a move being played.
+  dc.Position _passTurn() {
+    final parts = _position.fen.split(' ');
+    parts[1] = parts[1] == 'w' ? 'b' : 'w';
+    parts[3] = '-'; // the pass gives up any en passant
+    return _positionFrom(parts.join(' '));
+  }
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'fen': _position.fen,
+      'lastMove': _lastMove?.uci,
+      'plies': _plies,
+      'winner': _winner == null ? null : f(_winner!),
+      'draw': _draw,
+      'endNote': _endNote,
+      'drawOfferedBy': _drawOfferedBy == null ? null : f(_drawOfferedBy!),
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final fen = s['fen'] as String?;
+    if (fen != null) {
+      try {
+        _position = _positionFrom(fen);
+      } catch (_) {
+        // A state this board cannot draw keeps the local position.
+        return;
+      }
+    }
+    final lm = s['lastMove'] as String?;
+    _lastMove = lm != null && lm.length >= 4 ? dc.Move.parse(lm) : null;
+    _plies = (s['plies'] as num?)?.toInt() ?? 0;
+    _winner = (s['winner'] as num?) == null
+        ? null
+        : f((s['winner'] as num).toInt());
+    _draw = s['draw'] as bool? ?? false;
+    _endNote = s['endNote'] as String?;
+    _drawOfferedBy = (s['drawOfferedBy'] as num?) == null
+        ? null
+        : f((s['drawOfferedBy'] as num).toInt());
+    // A resignation ends the game with no winner in the state.
+    if (link.status == 'finished' && _winner == null && !_draw) {
+      if (link.isDraw) {
+        _draw = true;
+      } else {
+        _winner = link.iWon ? 0 : 1;
+        _endNote ??= '${gamePlayerName(1 - _winner!)} resigned.';
+      }
+    }
+    _controller.updatePosition(_gameData(), animate: false, resetPremove: true);
+  }
+
+  void _fresh() {
+    _position = dc.Chess.initial;
+    _lastMove = null;
+    _plies = 0;
+    _winner = null;
+    _draw = false;
+    _endNote = null;
+    _drawOfferedBy = null;
+  }
+
   void _onMove(dc.Move move, {bool? viaDragAndDrop}) {
+    final link = _link;
     if (_over || !_position.isLegal(move)) return;
+    if (link != null && !link.myTurn) return;
     final mover = _turn;
     final (next, san) = _position.makeSan(move);
+    var text = '';
     setState(() {
       _position = next;
       _lastMove = move;
       _plies++;
       _drawOfferedBy = null; // moving declines a draw offer
-      _recent.add(
-        '${_plies.isOdd ? '${(_plies + 1) ~/ 2}.' : '${_plies ~/ 2}...'} '
-        '${gamePlayerName(mover)} played $san.',
-      );
+      text =
+          '${_plies.isOdd ? '${(_plies + 1) ~/ 2}.' : '${_plies ~/ 2}...'} '
+          '${gamePlayerName(mover)} played $san.';
+      _recent.add(text);
       if (_position.isCheckmate) {
         _winner = mover;
         _endNote = 'Checkmate.';
@@ -116,21 +257,77 @@ class _ChessState extends State<ChessPage> {
       }
     });
     _controller.updatePosition(_gameData());
+    if (link == null) return;
+    final wire = _wire();
+    if (_winner != null) {
+      unawaited(link.finish('me', wire));
+    } else if (_draw) {
+      unawaited(link.finish('draw', wire));
+    } else {
+      unawaited(link.move(text, wire));
+    }
   }
 
   void _reset() {
-    setState(() {
-      _position = dc.Chess.initial;
-      _lastMove = null;
-      _plies = 0;
-      _winner = null;
-      _draw = false;
-      _endNote = null;
-      _drawOfferedBy = null;
-      _orientation = dc.Side.white;
-      _recent.add('New game. ${Couple.selfName} has White.');
-    });
-    _controller.updatePosition(_gameData(), animate: false, resetPremove: true);
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _position = dc.Chess.initial;
+        _lastMove = null;
+        _plies = 0;
+        _winner = null;
+        _draw = false;
+        _endNote = null;
+        _drawOfferedBy = null;
+        _orientation = dc.Side.white;
+        _recent.add('New game. ${Couple.selfName} has White.');
+      });
+      _controller.updatePosition(
+        _gameData(),
+        animate: false,
+        resetPremove: true,
+      );
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
   }
 
   /// Captured pieces as glyphs, like the approved board's score cards.
@@ -167,8 +364,11 @@ class _ChessState extends State<ChessPage> {
       dc.Role.queen: board.queens,
     };
     // Pieces this player has taken are the opponent's missing pieces.
-    final opponent = player == 0 ? board.black : board.white;
-    final glyphs = player == 0 ? blackGlyphs : whiteGlyphs;
+    // White sits with player 0 in pass-and-play and with the host in a
+    // linked game.
+    final isWhite = (player == 0) == _whiteIsMe;
+    final opponent = isWhite ? board.black : board.white;
+    final glyphs = isWhite ? blackGlyphs : whiteGlyphs;
     final taken = StringBuffer();
     for (final role in initial.keys) {
       final remaining = (sets[role]! & opponent).size;
@@ -190,7 +390,7 @@ class _ChessState extends State<ChessPage> {
           'promotion asks which piece you want. Flip the board when '
           'you hand the phone over. Offer a draw and your partner '
           'accepts or just moves.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('${Couple.selfName} took', _capturedBy(0)),
         ('${Couple.partnerName} took', _capturedBy(1)),
@@ -209,11 +409,23 @@ class _ChessState extends State<ChessPage> {
           : 'Your move, ${gamePlayerName(_turn)}'
                 '${_turn == 0 ? ' (White)' : ' (Black)'}.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
-      onPassTurn: () => _over
-          ? 'The game is finished. Play again to keep going.'
-          : 'No passing in chess. Move, offer a draw, or resign.',
+      onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
+        if (_over) return 'The game is finished. Play again to keep going.';
+        return 'No passing in chess. Move, offer a draw, or resign.';
+      },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Match resigned. ${Couple.partnerName} takes this one.';
+        }
         if (_over) return 'The game is already finished.';
         setState(() {
           _winner = 1 - _turn;
@@ -272,19 +484,42 @@ class _ChessState extends State<ChessPage> {
                   label: _drawOfferedBy != null ? 'Accept draw' : 'Offer draw',
                   onTap: _over
                       ? null
-                      : () => setState(() {
-                          if (_drawOfferedBy != null) {
-                            _draw = true;
-                            _endNote = 'Draw agreed.';
-                            _recent.add('Draw agreed.');
-                            _controller.updatePosition(_gameData());
+                      : () {
+                          final link = _link;
+                          if (link != null && !link.myTurn) return;
+                          setState(() {
+                            if (_drawOfferedBy != null) {
+                              _draw = true;
+                              _endNote = 'Draw agreed.';
+                              _recent.add('Draw agreed.');
+                              _controller.updatePosition(_gameData());
+                            } else {
+                              _drawOfferedBy = _turn;
+                              _recent.add(
+                                '${gamePlayerName(_turn)} offered a draw.',
+                              );
+                              // The offer hands the turn over, so the board
+                              // passes with it.
+                              if (link != null) {
+                                _position = _passTurn();
+                                _controller.updatePosition(_gameData());
+                              }
+                            }
+                          });
+                          if (link == null) return;
+                          final wire = _wire();
+                          if (_draw) {
+                            unawaited(link.finish('draw', wire));
                           } else {
-                            _drawOfferedBy = _turn;
-                            _recent.add(
-                              '${gamePlayerName(_turn)} offered a draw.',
+                            unawaited(
+                              link.move(
+                                '${gamePlayerName(_drawOfferedBy!)} '
+                                'offered a draw.',
+                                wire,
+                              ),
                             );
                           }
-                        }),
+                        },
                   primary: false,
                 ),
               ),

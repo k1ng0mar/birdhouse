@@ -7,11 +7,18 @@ import 'dart:math' as math;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../format.dart';
+import '../session.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class PairfallPage extends StatefulWidget {
-  const PairfallPage({super.key});
+  const PairfallPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<PairfallPage> createState() => _PairfallState();
@@ -32,6 +39,7 @@ class _PairfallState extends State<PairfallPage> {
     [(0, 2), (1, 0), (1, 1), (1, 2)], // L
   ];
   static const _linePoints = [0, 100, 300, 500, 800];
+  static const _kind = 'pairfall';
 
   final _random = math.Random();
   // Settled cells: -1 empty, otherwise the player who placed the piece.
@@ -50,18 +58,168 @@ class _PairfallState extends State<PairfallPage> {
   String? _lastEvent;
   Timer? _timer;
   final List<String> _recent = [];
+  GameLink? _link;
 
   @override
   void initState() {
     super.initState();
     _resetBoard();
     _startTimer();
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
+  void didUpdateWidget(PairfallPage old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      _link?.removeListener(_onLink);
+      _link = widget.link;
+      _bind();
+    }
   }
 
   @override
   void dispose() {
+    _link?.removeListener(_onLink);
+    _link?.close();
     _timer?.cancel();
     super.dispose();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    _load();
+    link.addListener(_onLink);
+  }
+
+  void _onLink() {
+    if (!mounted) return;
+    setState(_load);
+  }
+
+  // --- linked game: the server's state, the host's 0 ---
+
+  Map<String, dynamic> _wire() {
+    final flip = _link != null && !_link!.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    return {
+      'grid': [
+        for (final row in _grid)
+          for (final c in row) c < 0 ? -1 : f(c),
+      ],
+      'piece': [
+        for (final (r, c) in _piece) [r, c],
+      ],
+      'px': _px,
+      'py': _py,
+      'player': f(_player),
+      'starter': f(_starter),
+      'score': _score,
+      'lines': _lines,
+      'over': _over,
+      'lastEvent': _lastEvent,
+    };
+  }
+
+  /// Redraws from the server's state, in this phone's colours.
+  void _load() {
+    final link = _link;
+    if (link == null) return;
+    final flip = !link.isHost;
+    int f(int p) => flip ? 1 - p : p;
+    final s = link.state;
+    final raw = (s['grid'] as List?) ?? const [];
+    _grid = List.generate(_rows, (r) {
+      return List.generate(_cols, (c) {
+        final i = r * _cols + c;
+        final v = i < raw.length ? (raw[i] as num?)?.toInt() ?? -1 : -1;
+        return v < 0 ? -1 : f(v);
+      });
+    });
+    final piece = (s['piece'] as List?) ?? const [];
+    _piece = [
+      for (final p in piece)
+        if (p is List && p.length >= 2)
+          ((p[0] as num).toInt(), (p[1] as num).toInt()),
+    ];
+    _px = (s['px'] as num?)?.toInt() ?? 0;
+    _py = (s['py'] as num?)?.toInt() ?? 0;
+    // A partner's state is read as data: a piece outside the well would
+    // index past the grid the first time it locks, so it respawns instead.
+    final placed =
+        _piece.isNotEmpty &&
+        _piece.every((c) => _px + c.$2 >= 0 && _px + c.$2 < _cols) &&
+        _piece.every((c) => _py + c.$1 < _rows);
+    if (!placed) _spawn();
+    _player = f((s['player'] as num?)?.toInt() ?? 0);
+    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
+    _score = (s['score'] as num?)?.toInt() ?? 0;
+    _lines = (s['lines'] as num?)?.toInt() ?? 0;
+    _lastEvent = s['lastEvent'] as String?;
+    _over = s['over'] as bool? ?? false;
+    _resigned = false;
+    // A resignation ends the game with the stack still live in the state.
+    if (link.status == 'finished' && !_over) {
+      _over = true;
+      _resigned = true;
+    }
+  }
+
+  void _fresh() {
+    _starter = 0;
+    _resetBoard();
+    _startTimer();
+  }
+
+  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// from Games; this board leaves rather than sit on a dead board.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _fresh();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _fresh();
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+    } on ApiException catch (e) {
+      _say(e.message);
+    }
+  }
+
+  void _say(String message) {
+    if (mounted) showToast(context, message);
+  }
+
+  /// One placement is one turn: the well after the lock goes to the partner.
+  void _dispatch() {
+    final link = _link;
+    if (link == null) return;
+    final wire = _wire();
+    if (_over) {
+      unawaited(link.finish('me', wire));
+    } else {
+      unawaited(link.move(_lastEvent ?? 'Placed a piece.', wire));
+    }
   }
 
   void _startTimer() {
@@ -84,12 +242,18 @@ class _PairfallState extends State<PairfallPage> {
   }
 
   void _playAgain() {
-    setState(() {
-      _starter = 1 - _starter;
-      _resetBoard();
-      _recent.add('New stack. ${gamePlayerName(_starter)} places first.');
-    });
-    _startTimer();
+    final link = _link;
+    if (link == null) {
+      setState(() {
+        _starter = 1 - _starter;
+        _resetBoard();
+        _recent.add('New stack. ${gamePlayerName(_starter)} places first.');
+      });
+      _startTimer();
+      return;
+    }
+    if (link.active || link.invited) return;
+    unawaited(_rematch());
   }
 
   bool _collides(List<(int, int)> cells, int px, int py) {
@@ -117,13 +281,19 @@ class _PairfallState extends State<PairfallPage> {
 
   void _tick() {
     if (_over || _paused || !mounted) return;
+    // shortcut: only the turn's phone runs gravity, so the partner's copy
+    // waits at the spawn; relay per tick if watching the fall matters.
+    if (_link != null && !_link!.myTurn) return;
+    var locked = false;
     setState(() {
       if (!_collides(_piece, _px, _py + 1)) {
         _py++;
       } else {
         _lock();
+        locked = true;
       }
     });
+    if (locked) _dispatch();
   }
 
   void _lock() {
@@ -159,6 +329,7 @@ class _PairfallState extends State<PairfallPage> {
 
   void _move(int dx) {
     if (_over || _paused) return;
+    if (_link != null && !_link!.myTurn) return;
     setState(() {
       if (!_collides(_piece, _px + dx, _py)) _px += dx;
     });
@@ -166,6 +337,7 @@ class _PairfallState extends State<PairfallPage> {
 
   void _rotate() {
     if (_over || _paused) return;
+    if (_link != null && !_link!.myTurn) return;
     final height = _piece.map((c) => c.$1).reduce(math.max) + 1;
     final rotated = [for (final (r, c) in _piece) (c, height - 1 - r)];
     setState(() {
@@ -182,6 +354,7 @@ class _PairfallState extends State<PairfallPage> {
 
   void _drop() {
     if (_over || _paused) return;
+    if (_link != null && !_link!.myTurn) return;
     setState(() {
       while (!_collides(_piece, _px, _py + 1)) {
         _py++;
@@ -189,6 +362,7 @@ class _PairfallState extends State<PairfallPage> {
       }
       _lock();
     });
+    _dispatch();
   }
 
   int get _ghostY {
@@ -210,7 +384,7 @@ class _PairfallState extends State<PairfallPage> {
           'spin it, drop it. Fill a whole row to clear it. The stack '
           'speeds up as you clear lines, and the game ends when it '
           'reaches the top.',
-      recentTurns: _recent,
+      recentTurns: _link?.recent ?? _recent,
       scores: [
         ('Score', formatNumber(_score)),
         ('Best', formatNumber(math.max(_best, _score))),
@@ -227,8 +401,13 @@ class _PairfallState extends State<PairfallPage> {
           ? '${gamePlayerName(_player)} places the first piece.'
           : '$_lastEvent ${gamePlayerName(_player)} is placing.',
       gameOver: _over,
+      link: _link,
+      onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _playAgain,
       onPassTurn: () {
+        if (_link != null) {
+          return 'Turns follow the two phones. Play to hand it over.';
+        }
         if (_over) return 'The stack is finished. Play again to restart.';
         setState(() {
           _recent.add(
@@ -240,6 +419,12 @@ class _PairfallState extends State<PairfallPage> {
         return '${gamePlayerName(_player)} places this piece instead.';
       },
       onResign: () {
+        final link = _link;
+        if (link != null) {
+          if (!link.active) return 'Nothing to resign.';
+          unawaited(link.resign());
+          return 'Stack left at ${formatNumber(_score)}.';
+        }
         if (_over) return 'The stack is already finished.';
         setState(() {
           _over = true;
