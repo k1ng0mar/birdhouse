@@ -148,7 +148,12 @@ in place; the release build additionally needs the keystore above.
   private until the match ends. Maze Chase runs live on both phones at
   once: the server simulates at 20 ticks a second and broadcasts snapshots
   over the socket, so it is the only board that turns the phone to
-  landscape. The other sixteen boards remain pass-and-play on one phone.
+  landscape. Thirteen more boards take the same turn model (Pairfall, 2048,
+  Block Bloom, Tower Together, Word Connect, Shikaku, Crushwords, Find the
+  Match, Chess, Number Connect, Hangman, Darts 301, Dots and Boxes).
+  Charades, Sling Puck and Table Tennis stay pass-and-play on one phone:
+  each is continuous rather than turn-based, so they need a stroke relay or
+  a server live engine instead.
   Arcade rewards pay on finish or resign; Maze Chase pays none (build spec,
   game 20).
 - Live Distance is text (kilometres apart and last seen), not a map: no map

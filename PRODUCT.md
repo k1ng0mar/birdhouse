@@ -31,7 +31,7 @@ Two Android phones (his: a mid-range phone / Android). Daily-use rituals: mornin
 - Accounts: username + password with a one-time recovery code; no email, phone number or third-party sign-in. Pairing by single-use invite code joins the two accounts into one house.
 - Undecided: iOS (builds, untested).
 - UI stack: **Forui** component base (shadcn-style, themed to the pinned monochrome system) and **home_widget** for the ten Glance home-screen widgets. Motion uses Flutter's own animation APIs; no animation package is installed.
-- Remaining from spec §16: date-idea swiping, seasonal content, languages, and two-phone play for the sixteen pass-and-play boards.
+- Remaining from spec §16: date-idea swiping and seasonal content. Two-phone play ships on seventeen of twenty boards; Charades needs a live stroke relay, Sling Puck and Table Tennis a server live engine like Maze Chase's, so those three stay pass-and-play. Languages are dropped: both users speak English.
 
 ## Brand Commitments
 
