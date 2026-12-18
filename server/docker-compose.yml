@@ -43,9 +43,9 @@ services:
       R2_MEDIA_PRESIGN_TTL_SECS: ${R2_MEDIA_PRESIGN_TTL_SECS:-600}
     # FCM service account JSON: put the file at ./secrets/fcm.json
     # (0600, never committed), set FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm.json
-    # in .env, and uncomment:
-    # volumes:
-    #   - ./secrets/fcm.json:/run/secrets/fcm.json:ro
+    # in .env. Both done 2026-12-18, so the mount is live.
+    volumes:
+      - ./secrets/fcm.json:/run/secrets/fcm.json:ro
     ports:
       - "127.0.0.1:8080:8080"
     mem_limit: 512m
