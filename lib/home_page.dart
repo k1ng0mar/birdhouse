@@ -10,6 +10,7 @@ import 'demo_data.dart';
 import 'economy.dart';
 import 'format.dart';
 import 'notes_page.dart';
+import 'seasonal.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -245,6 +246,11 @@ class _HomePageState extends State<HomePage> {
                 ? null
                 : () => widget.onNavigate!(2),
           ),
+          // Absent out of season, so it never shifts the layout above it.
+          if (Seasonal.inSeason()) ...[
+            const SizedBox(height: 14),
+            const SeasonalCard(),
+          ],
         ],
       ),
     );
@@ -341,6 +347,9 @@ class _DaysCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The streak flame burns ice-blue through December (spec 13).
+    final fill = Seasonal.flameFill();
+    final ink = Seasonal.flameText();
     return _Card(
       child: Row(
         children: [
@@ -372,13 +381,13 @@ class _DaysCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: Nest.citron,
+              color: fill,
               borderRadius: BorderRadius.circular(999),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.bolt, size: 17, color: Nest.citronDeep),
+                Icon(Icons.bolt, size: 17, color: ink),
                 const SizedBox(width: 4),
                 Text(
                   '${Couple.streak} day streak',
@@ -386,7 +395,7 @@ class _DaysCard extends StatelessWidget {
                     14,
                     18,
                     FontWeight.w700,
-                    color: Nest.citronDeep,
+                    color: ink,
                   ),
                 ),
               ],

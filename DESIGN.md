@@ -43,7 +43,7 @@ Spacing steps 4/8/12/16/24/32/48 · screen side margin 24 · cards radius 20 · 
 
 ## Signature moves
 
-1. **The days card** — days together in Cabinet 52/54/800 with "days together · since …" beneath, and the citron streak pill beside it: the one place citron appears on Home.
+1. **The days card** — days together in Cabinet 52/54/800 with "days together · since …" beneath, and the citron streak pill beside it: the one place citron appears on Home. In December the pill turns ice blue (#CFE9FF / #0B4A6E) under the seasonal look, and citron comes back in January.
 2. **People are their colour** — every partner artifact carries its author's initial avatar in that partner's accent (cobalt you, tangerine your partner) next to the name, so colour is never the only signal.
 3. **The inverting primary button** — black pill on white, white pill on black. Game boards use the same pill (`GameButton` in `lib/games/game_shell.dart`), muted with grey text while disabled.
 4. **The bottom bar** — Home / Draw / Games / Plans / Profile, active tab in main-text colour, never an accent. The Games tab holds the quiz packs and the arcade boards.

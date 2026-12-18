@@ -14,12 +14,14 @@ import 'home_page.dart';
 import 'plans_page.dart';
 import 'profile_page.dart';
 import 'push.dart';
+import 'seasonal.dart';
 import 'session.dart';
 import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Session.loadSettings();
+  await Advent.load();
   runApp(const BirdhouseApp());
 }
 
@@ -182,36 +184,47 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     final colors = context.theme.colors;
     return Listener(
       onPointerDown: (_) => _wake(),
-      child: FScaffold(
-        childPad: false,
-        footer: _chromeHidden
-            ? null
-            : _navTucked
-            ? _tuckedButton(colors)
-            : FBottomNavigationBar(
+      // Snow sits over everything and takes no touches (spec 13); the
+      // passthrough fit keeps the scaffold's layout exactly as it was.
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          FScaffold(
+            childPad: false,
+            footer: _chromeHidden
+                ? null
+                : _navTucked
+                ? _tuckedButton(colors)
+                : FBottomNavigationBar(
+                    index: _tab,
+                    onChange: _goTo,
+                    children: [
+                      for (var i = 0; i < _labels.length; i++)
+                        FBottomNavigationBarItem(
+                          icon: Icon(_icons[i]),
+                          label: Text(_labels[i]),
+                        ),
+                    ],
+                  ),
+            child: SafeArea(
+              child: IndexedStack(
                 index: _tab,
-                onChange: _goTo,
                 children: [
                   for (var i = 0; i < _labels.length; i++)
-                    FBottomNavigationBarItem(
-                      icon: Icon(_icons[i]),
-                      label: Text(_labels[i]),
-                    ),
+                    // Only the open tab and the ones opened before are built:
+                    // a tab's page is kept mounted from its first visit on.
+                    _pages[i] != null || i == _tab
+                        ? _page(i)
+                        : const SizedBox.shrink(),
                 ],
               ),
-        child: SafeArea(
-          child: IndexedStack(
-            index: _tab,
-            children: [
-              for (var i = 0; i < _labels.length; i++)
-                // Only the open tab and the ones opened before are built:
-                // a tab's page is kept mounted from its first visit on.
-                _pages[i] != null || i == _tab
-                    ? _page(i)
-                    : const SizedBox.shrink(),
-            ],
+            ),
           ),
-        ),
+          if (Seasonal.inSeason())
+            const Positioned.fill(
+              child: IgnorePointer(child: Snowfall()),
+            ),
+        ],
       ),
     );
   }
