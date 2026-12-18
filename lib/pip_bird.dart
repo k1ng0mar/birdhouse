@@ -42,21 +42,9 @@ extension PipMoodLabel on PipMood {
 /// except the hat, which the crown replaces.
 enum PipAccessory { none, crown, scarf, hat, glasses, backpack }
 
-extension PipAccessoryLabel on PipAccessory {
-  String get label => name[0].toUpperCase() + name.substring(1);
-}
-
 /// Motion loops. Blink rides along in every loop when the eyes are open.
 /// Null on [PipBird.animation] derives the loop from the mood.
 enum PipAnimation { idleFloat, hop, flap, sleep, happyBounce }
-
-extension PipAnimationLabel on PipAnimation {
-  String get label => switch (this) {
-    PipAnimation.idleFloat => 'Idle float',
-    PipAnimation.happyBounce => 'Happy bounce',
-    _ => name[0].toUpperCase() + name.substring(1),
-  };
-}
 
 class PipBird extends StatefulWidget {
   const PipBird({
@@ -324,11 +312,13 @@ class _PipPainter extends CustomPainter {
 
   /// Sick drains toward grey. Visual only, never a punishment state.
   double get _sick => _mood(PipMood.sick);
-  Color get _body => _sick == 0 ? body : Color.lerp(body, Nest.n400, 0.4 * _sick)!;
-  Color get _wing => _sick == 0 ? wing : Color.lerp(wing, Nest.n400, 0.4 * _sick)!;
+  Color get _body =>
+      _sick == 0 ? body : Color.lerp(body, Nest.n400, 0.4 * _sick)!;
+  Color get _wing =>
+      _sick == 0 ? wing : Color.lerp(wing, Nest.n400, 0.4 * _sick)!;
 
-  Paint _fill(Color color, [double opacity = 1]) =>
-      Paint()..color = opacity >= 1 ? color : color.withValues(alpha: color.a * opacity);
+  Paint _fill(Color color, [double opacity = 1]) => Paint()
+    ..color = opacity >= 1 ? color : color.withValues(alpha: color.a * opacity);
 
   Paint _stroke(Color color, double width, [double opacity = 1]) => Paint()
     ..color = opacity >= 1 ? color : color.withValues(alpha: color.a * opacity)
@@ -430,9 +420,9 @@ class _PipPainter extends CustomPainter {
 
     // Tufts step aside for anything worn on the head, and for sick.
     final tufts =
-        1 -
+        1.0 -
         math.min(
-          1,
+          1.0,
           _acc(PipAccessory.crown) +
               _acc(PipAccessory.hat) +
               _mood(PipMood.levelUp) +
@@ -471,7 +461,7 @@ class _PipPainter extends CustomPainter {
     if (hat > 0.01) _hat(canvas, hat);
     // The crown is worn for the crown accessory and for a level-up.
     final crown = math.min(
-      1,
+      1.0,
       _acc(PipAccessory.crown) + _mood(PipMood.levelUp),
     );
     if (crown > 0.01) _crown(canvas, crown);
@@ -533,14 +523,13 @@ class _PipPainter extends CustomPainter {
     _ => 0.0,
   };
 
-  double _wingLoopOf(PipAnimation a, double wave, double bounce) =>
-      switch (a) {
-        PipAnimation.flap => math.sin(phase * math.pi * 4) * 0.36,
-        PipAnimation.hop => bounce * 0.24,
-        PipAnimation.happyBounce => bounce * 0.16,
-        PipAnimation.sleep => wave * 0.02,
-        PipAnimation.idleFloat => wave * 0.06,
-      };
+  double _wingLoopOf(PipAnimation a, double wave, double bounce) => switch (a) {
+    PipAnimation.flap => math.sin(phase * math.pi * 4) * 0.36,
+    PipAnimation.hop => bounce * 0.24,
+    PipAnimation.happyBounce => bounce * 0.16,
+    PipAnimation.sleep => wave * 0.02,
+    PipAnimation.idleFloat => wave * 0.06,
+  };
 
   double _tiltOf(PipMood m) => switch (m) {
     PipMood.sad => 0.055,
@@ -1069,11 +1058,7 @@ class _PipPainter extends CustomPainter {
     );
     canvas.drawRRect(pack, _fill(Nest.cobaltDark, opacity));
     canvas.drawRRect(pack, _stroke(ink, 3.8, opacity));
-    canvas.drawCircle(
-      const Offset(0, -16),
-      6,
-      _fill(Nest.cobaltDark, opacity),
-    );
+    canvas.drawCircle(const Offset(0, -16), 6, _fill(Nest.cobaltDark, opacity));
     canvas.drawCircle(const Offset(0, -16), 6, _stroke(ink, 3.4, opacity));
     canvas.drawLine(
       const Offset(-16, -4),

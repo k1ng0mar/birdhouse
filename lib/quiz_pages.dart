@@ -43,7 +43,9 @@ class _QuizzesPageState extends State<QuizzesPage> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _error = e is ApiException ? e.message : 'Could not load quizzes.',
+          () => _error = e is ApiException
+              ? e.message
+              : 'Could not load quizzes.',
         );
       }
     }
@@ -211,7 +213,7 @@ class _QuizzesPageState extends State<QuizzesPage> {
                   )
                 else
                   for (final pack in packs) ...[
-                    _packRow(context, colors, pack),
+                    _packRow(colors, pack),
                     Divider(height: 1, color: colors.border),
                   ],
               ],
@@ -329,7 +331,9 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _error = e is ApiException ? e.message : 'Could not load the quiz.',
+          () => _error = e is ApiException
+              ? e.message
+              : 'Could not load the quiz.',
         );
       }
     }
@@ -354,7 +358,9 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _error = e is ApiException ? e.message : 'Could not send answers.',
+          () => _error = e is ApiException
+              ? e.message
+              : 'Could not send answers.',
         );
       }
     } finally {
@@ -489,12 +495,7 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
             ),
             child: Text(
               q.options[i],
-              style: Nest.ui(
-                16,
-                21,
-                FontWeight.w600,
-                color: colors.foreground,
-              ),
+              style: Nest.ui(16, 21, FontWeight.w600, color: colors.foreground),
             ),
           ),
         ),
@@ -525,7 +526,9 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
                 minimumSize: const Size.fromHeight(52),
                 shape: const StadiumBorder(),
               ),
-              child: Text(_busy ? 'Sealing…' : (last ? 'Seal my answers' : 'Next')),
+              child: Text(
+                _busy ? 'Sealing…' : (last ? 'Seal my answers' : 'Next'),
+              ),
             ),
           ),
         ],
@@ -557,7 +560,12 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
             'Your ${quiz.questions.length} answers stay hidden until '
             '${Couple.partnerName} finishes theirs. Then you both see the '
             'results together.',
-            style: Nest.ui(15, 21, FontWeight.w500, color: colors.mutedForeground),
+            style: Nest.ui(
+              15,
+              21,
+              FontWeight.w500,
+              color: colors.mutedForeground,
+            ),
           ),
         ],
       ),
@@ -668,12 +676,7 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
         Expanded(
           child: Text(
             '$who: $text',
-            style: Nest.ui(
-              14,
-              20,
-              FontWeight.w500,
-              color: colors.foreground,
-            ),
+            style: Nest.ui(14, 20, FontWeight.w500, color: colors.foreground),
           ),
         ),
       ],

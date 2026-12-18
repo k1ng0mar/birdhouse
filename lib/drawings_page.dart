@@ -33,14 +33,19 @@ class _DrawingsPageState extends State<DrawingsPage> {
     }
     try {
       final list = await api.drawings();
-      if (mounted) setState(() {
-        _drawings = list;
-        _error = null;
-      });
+      if (mounted) {
+        setState(() {
+          _drawings = list;
+          _error = null;
+        });
+      }
     } catch (e) {
       if (mounted) {
-        setState(() => _error =
-            e is ApiException ? e.message : 'Could not load drawings.');
+        setState(
+          () => _error = e is ApiException
+              ? e.message
+              : 'Could not load drawings.',
+        );
       }
     }
   }
@@ -72,8 +77,9 @@ class _DrawingsPageState extends State<DrawingsPage> {
       await Session.publishWidgets();
     } catch (e) {
       if (mounted) {
-        setState(() => _error =
-            e is ApiException ? e.message : 'Could not delete.');
+        setState(
+          () => _error = e is ApiException ? e.message : 'Could not delete.',
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -49,7 +49,8 @@ abstract final class Nest {
       _dark(context) ? tangerineDark : tangerineDeep;
   static Color streakColor(BuildContext context) =>
       _dark(context) ? citronDark : citron;
-  static Color online(BuildContext context) => _dark(context) ? greenDark : green;
+  static Color online(BuildContext context) =>
+      _dark(context) ? greenDark : green;
 
   static bool _dark(BuildContext context) =>
       MediaQuery.platformBrightnessOf(context) == Brightness.dark;
@@ -105,24 +106,30 @@ abstract final class Nest {
   }
 
   /// Cabinet Grotesk, the display voice: counter (56/60/800), titles, questions.
-  static TextStyle display(double size, double height, FontWeight weight,
-          {Color? color}) =>
-      TextStyle(
-        fontFamily: 'Cabinet Grotesk',
-        fontSize: size,
-        height: height / size,
-        fontWeight: weight,
-        color: color,
-      );
+  static TextStyle display(
+    double size,
+    double height,
+    FontWeight weight, {
+    Color? color,
+  }) => TextStyle(
+    fontFamily: 'Cabinet Grotesk',
+    fontSize: size,
+    height: height / size,
+    fontWeight: weight,
+    color: color,
+  );
 
   /// Switzer, the UI voice.
-  static TextStyle ui(double size, double height, FontWeight weight,
-          {Color? color}) =>
-      TextStyle(
-        fontFamily: 'Switzer',
-        fontSize: size,
-        height: height / size,
-        fontWeight: weight,
-        color: color,
-      );
+  static TextStyle ui(
+    double size,
+    double height,
+    FontWeight weight, {
+    Color? color,
+  }) => TextStyle(
+    fontFamily: 'Switzer',
+    fontSize: size,
+    height: height / size,
+    fontWeight: weight,
+    color: color,
+  );
 }

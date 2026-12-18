@@ -140,9 +140,11 @@ class _PipPageState extends State<PipPage> {
                             );
                           } catch (e) {
                             if (mounted) {
-                              setState(() => _error = e is ApiException
-                                  ? e.message
-                                  : 'Could not change that.');
+                              setState(
+                                () => _error = e is ApiException
+                                    ? e.message
+                                    : 'Could not change that.',
+                              );
                             }
                           }
                         },
@@ -153,9 +155,8 @@ class _PipPageState extends State<PipPage> {
           TextButton(
             onPressed: () {
               Navigator.of(context).pop();
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ShopPage()),
-              );
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const ShopPage()));
             },
             child: const Text('Shop'),
           ),
@@ -474,9 +475,9 @@ class _PipPageState extends State<PipPage> {
                   ),
                 ),
                 GestureDetector(
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ShopPage()),
-                  ),
+                  onTap: () => Navigator.of(
+                    context,
+                  ).push(MaterialPageRoute(builder: (_) => const ShopPage())),
                   behavior: HitTestBehavior.opaque,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(

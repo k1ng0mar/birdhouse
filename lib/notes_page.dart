@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'format.dart';
 import 'session.dart';
 import 'theme.dart';
 
@@ -41,7 +42,10 @@ class _NotesPageState extends State<NotesPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e is ApiException ? e.message : 'Could not load notes.');
+        setState(
+          () =>
+              _error = e is ApiException ? e.message : 'Could not load notes.',
+        );
       }
     }
   }
@@ -73,7 +77,9 @@ class _NotesPageState extends State<NotesPage> {
       await Session.publishWidgets();
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e is ApiException ? e.message : 'Could not delete.');
+        setState(
+          () => _error = e is ApiException ? e.message : 'Could not delete.',
+        );
       }
     }
   }
@@ -184,9 +190,7 @@ class _NotesPageState extends State<NotesPage> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              note.mine
-                                  ? Couple.selfName
-                                  : Couple.partnerName,
+                              note.mine ? Couple.selfName : Couple.partnerName,
                               style: Nest.ui(
                                 14,
                                 18,
@@ -197,7 +201,7 @@ class _NotesPageState extends State<NotesPage> {
                           ),
                           if (note.createdAt != null)
                             Text(
-                              _when(note.createdAt!),
+                              formatDayTime(note.createdAt!),
                               style: Nest.ui(
                                 13,
                                 17,
@@ -255,24 +259,4 @@ class _NotesPageState extends State<NotesPage> {
       ),
     );
   }
-}
-
-String _when(DateTime d) {
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  final hh = d.hour.toString().padLeft(2, '0');
-  final mm = d.minute.toString().padLeft(2, '0');
-  return '${d.day} ${months[d.month - 1]} · $hh:$mm';
 }

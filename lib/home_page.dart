@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'app_config.dart';
 import 'coins_page.dart';
 import 'demo_data.dart';
 import 'economy.dart';
+import 'format.dart';
 import 'notes_page.dart';
 import 'session.dart';
 import 'theme.dart';
@@ -68,9 +70,11 @@ class _HomePageState extends State<HomePage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _sparkError = e is ApiException
-            ? e.message
-            : 'Could not load today\'s Spark.');
+        setState(
+          () => _sparkError = e is ApiException
+              ? e.message
+              : 'Could not load today\'s Spark.',
+        );
       }
     }
     try {
@@ -116,9 +120,11 @@ class _HomePageState extends State<HomePage> {
       unawaited(Session.publishWidgets());
     } catch (e) {
       if (mounted) {
-        setState(() => _sparkError = e is ApiException
-            ? e.message
-            : 'Could not send your answer.');
+        setState(
+          () => _sparkError = e is ApiException
+              ? e.message
+              : 'Could not send your answer.',
+        );
       }
     }
   }
@@ -293,8 +299,9 @@ class _PresenceLine extends StatelessWidget {
       text = '${Couple.partnerName} is online';
       dot = Nest.online(context);
     } else if (Couple.partnerLastSeen != null) {
-      text = '${Couple.partnerName} was last seen '
-          '${_ago(Couple.partnerLastSeen!)}';
+      text =
+          '${Couple.partnerName} was last seen '
+          '${formatAgo(Couple.partnerLastSeen!)}';
       dot = colors.mutedForeground;
     } else {
       text = '${Couple.partnerName} has not opened the app yet';
@@ -465,9 +472,12 @@ class _SparkCard extends StatelessWidget {
         children: [
           Text(
             'DAILY SPARK',
-            style: Nest.ui(12, 16, FontWeight.w700, color: Nest.n0).copyWith(
-              letterSpacing: 1.2,
-            ),
+            style: Nest.ui(
+              12,
+              16,
+              FontWeight.w700,
+              color: Nest.n0,
+            ).copyWith(letterSpacing: 1.2),
           ),
           const SizedBox(height: 10),
           Text(
@@ -586,8 +596,10 @@ class _NoteCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             note?.createdAt == null
-                ? (api.configured ? 'on your widget' : 'on your widget since 7:04')
-                : 'on your widget ${_ago(note!.createdAt!)}',
+                ? (api.configured
+                      ? 'on your widget'
+                      : 'on your widget since 7:04')
+                : 'on your widget ${formatAgo(note!.createdAt!)}',
             style: Nest.ui(
               12,
               16,
@@ -599,16 +611,6 @@ class _NoteCard extends StatelessWidget {
       ),
     );
   }
-}
-
-/// "just now", "20 min ago", "3 h ago", "yesterday", "4 days ago".
-String _ago(DateTime then) {
-  final diff = DateTime.now().difference(then);
-  if (diff.inMinutes < 1) return 'just now';
-  if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
-  if (diff.inHours < 24) return '${diff.inHours} h ago';
-  if (diff.inDays == 1) return 'yesterday';
-  return '${diff.inDays} days ago';
 }
 
 /// The partner's latest drawing, from /v1/drawings.
@@ -694,11 +696,7 @@ class _DoodlePainter extends CustomPainter {
       ..strokeWidth = 3.5
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    canvas.drawCircle(
-      Offset(size.width - 24, 22),
-      13,
-      stroke..color = sun,
-    );
+    canvas.drawCircle(Offset(size.width - 24, 22), 13, stroke..color = sun);
     final path = Path()
       ..moveTo(14, 84)
       ..lineTo(14, 44)
@@ -730,40 +728,6 @@ class _PlanRow extends StatelessWidget {
     this.onTap,
   });
 
-  static const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  static const _months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
-  String _when(DateTime d) {
-    final hh = d.hour.toString().padLeft(2, '0');
-    final mm = d.minute.toString().padLeft(2, '0');
-    return '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]} · $hh:$mm';
-  }
-
-  String _countdown(DateTime d) {
-    final today = DateTime.now();
-    final days = DateTime(
-      d.year,
-      d.month,
-      d.day,
-    ).difference(DateTime(today.year, today.month, today.day)).inDays;
-    if (days >= 1) return days == 1 ? 'tomorrow' : 'in $days days';
-    if (days == 0) return 'today';
-    return 'just passed';
-  }
-
   @override
   Widget build(BuildContext context) {
     final configured = api.configured;
@@ -774,7 +738,7 @@ class _PlanRow extends StatelessWidget {
     final when = configured
         ? (p?.startsAt == null
               ? 'Add one from Plans'
-              : '${_when(p!.startsAt!)} · ${_countdown(p.startsAt!)}')
+              : '${formatWeekdayTime(p!.startsAt!)} · ${formatCountdown(p.startsAt!)}')
         : Demo.nextPlanWhen;
     return _Card(
       onTap: onTap,
@@ -893,7 +857,6 @@ class _ShortcutRow extends StatelessWidget {
   }
 }
 
-
 /// Love Coins balance, sitting in the header. Tap for the coins page.
 class _CoinPill extends StatelessWidget {
   const _CoinPill();
@@ -906,9 +869,9 @@ class _CoinPill extends StatelessWidget {
       builder: (context, _) {
         final coins = eco.summary?.coinsYou;
         return GestureDetector(
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const CoinsPage()),
-          ),
+          onTap: () =>
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const CoinsPage())),
           behavior: HitTestBehavior.opaque,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

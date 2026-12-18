@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'format.dart';
 import 'session.dart';
 import 'theme.dart';
 
@@ -12,42 +13,6 @@ import 'theme.dart';
 /// memories, and hand-written long-distance date ideas. Everything except
 /// the ideas comes from the server: /v1/plans, /v1/bucket and /v1/memories.
 /// Colour means a person: cobalt is you, tangerine is your partner.
-
-const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-const _months = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
-String _fmtWhen(DateTime d) {
-  final hh = d.hour.toString().padLeft(2, '0');
-  final mm = d.minute.toString().padLeft(2, '0');
-  return '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]} · $hh:$mm';
-}
-
-String _fmtDate(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
-
-String _countdown(DateTime d) {
-  final today = DateTime.now();
-  final days = DateTime(
-    d.year,
-    d.month,
-    d.day,
-  ).difference(DateTime(today.year, today.month, today.day)).inDays;
-  if (days >= 1) return days == 1 ? 'tomorrow' : 'in $days days';
-  if (days == 0) return 'today';
-  return 'passed';
-}
 
 class PlansPage extends StatefulWidget {
   const PlansPage({super.key});
@@ -92,8 +57,10 @@ class _PlansPageState extends State<PlansPage> {
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _error =
-            e is ApiException ? e.message : 'Could not load plans.');
+        setState(
+          () =>
+              _error = e is ApiException ? e.message : 'Could not load plans.',
+        );
       }
     }
     try {
@@ -123,7 +90,8 @@ class _PlansPageState extends State<PlansPage> {
     } catch (e) {
       if (mounted) {
         setState(
-          () => _error = e is ApiException ? e.message : 'Something went wrong.',
+          () =>
+              _error = e is ApiException ? e.message : 'Something went wrong.',
         );
       }
       return false;
@@ -219,12 +187,19 @@ class _PlansPageState extends State<PlansPage> {
         final media = await api.uploadMedia(photo.bytes, photo.type);
         mediaIds.add(media.id);
       }
-      await api.createMemory(
-        title: draft.title,
-        body: draft.body,
-        happenedOn: isoDate(draft.date),
-        mediaIds: mediaIds,
-      );
+      try {
+        await api.createMemory(
+          title: draft.title,
+          body: draft.body,
+          happenedOn: isoDate(draft.date),
+          mediaIds: mediaIds,
+        );
+      } catch (_) {
+        for (final id in mediaIds) {
+          await api.discardMedia(id);
+        }
+        rethrow;
+      }
       await Session.publishWidgets();
     });
   }
@@ -249,13 +224,18 @@ class _PlansPageState extends State<PlansPage> {
         for (final m in memory.media)
           if (m.id.isNotEmpty) m.id,
       ];
-      await api.replaceMemory(
-        memory.id,
-        title: draft.title,
-        body: draft.body,
-        happenedOn: isoDate(draft.date),
-        mediaIds: mediaId == null ? null : [mediaId, ...existing],
-      );
+      try {
+        await api.replaceMemory(
+          memory.id,
+          title: draft.title,
+          body: draft.body,
+          happenedOn: isoDate(draft.date),
+          mediaIds: mediaId == null ? null : [mediaId, ...existing],
+        );
+      } catch (_) {
+        if (mediaId != null) await api.discardMedia(mediaId);
+        rethrow;
+      }
       await Session.publishWidgets();
     });
   }
@@ -292,7 +272,8 @@ class _PlansPageState extends State<PlansPage> {
     final plans = _plans ?? const <Plan>[];
     final upcoming = plans.where((p) => p.status == 'planned').toList()
       ..sort(
-        (a, b) => (a.startsAt ?? DateTime(0)).compareTo(b.startsAt ?? DateTime(0)),
+        (a, b) =>
+            (a.startsAt ?? DateTime(0)).compareTo(b.startsAt ?? DateTime(0)),
       );
     final past = plans.where((p) => p.status != 'planned').toList()
       ..sort(
@@ -668,7 +649,7 @@ class _NextPlanCard extends StatelessWidget {
                   Text(
                     p == null
                         ? 'Tap to add one'
-                        : '${_fmtWhen(p.startsAt!)} · ${_countdown(p.startsAt!)}',
+                        : '${formatWeekdayTime(p.startsAt!)} · ${formatCountdown(p.startsAt!)}',
                     style: Nest.ui(
                       14,
                       19,
@@ -721,29 +702,28 @@ class _PlanRow extends StatelessWidget {
                     plan.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: Nest.ui(
-                      16,
-                      22,
-                      FontWeight.w600,
-                      color: cancelled
-                          ? colors.mutedForeground
-                          : colors.foreground,
-                    ).copyWith(
-                      decoration: cancelled || done
-                          ? TextDecoration.lineThrough
-                          : null,
-                    ),
+                    style:
+                        Nest.ui(
+                          16,
+                          22,
+                          FontWeight.w600,
+                          color: cancelled
+                              ? colors.mutedForeground
+                              : colors.foreground,
+                        ).copyWith(
+                          decoration: cancelled || done
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     [
-                      if (plan.startsAt != null) _fmtWhen(plan.startsAt!),
+                      if (plan.startsAt != null)
+                        formatWeekdayTime(plan.startsAt!),
                       if (plan.location != null && plan.location!.isNotEmpty)
                         plan.location!,
-                      if (done)
-                        'done'
-                      else if (cancelled)
-                        'cancelled',
+                      if (done) 'done' else if (cancelled) 'cancelled',
                     ].join(' · '),
                     style: Nest.ui(
                       13,
@@ -1068,15 +1048,14 @@ class _PlanDialogState extends State<_PlanDialog> {
             TextButton.icon(
               onPressed: _pickWhen,
               icon: const Icon(Icons.calendar_today_outlined, size: 18),
-              label: Text(_fmtWhen(_when)),
+              label: Text(formatWeekdayTime(_when)),
             ),
             if (editing && status == 'planned')
               Wrap(
                 spacing: 8,
                 children: [
                   TextButton(
-                    onPressed: () =>
-                        Navigator.pop(context, _draftWith('done')),
+                    onPressed: () => Navigator.pop(context, _draftWith('done')),
                     child: const Text('Mark done'),
                   ),
                   TextButton(
@@ -1165,7 +1144,7 @@ class _BucketDialogState extends State<_BucketDialog> {
           TextButton.icon(
             onPressed: _pickDate,
             icon: const Icon(Icons.calendar_today_outlined, size: 18),
-            label: Text(_date == null ? 'Optional date' : _fmtDate(_date!)),
+            label: Text(_date == null ? 'Optional date' : formatDate(_date!)),
           ),
         ],
       ),
@@ -1303,7 +1282,7 @@ class _MemoryDialogState extends State<_MemoryDialog> {
             TextButton.icon(
               onPressed: _pickDate,
               icon: const Icon(Icons.calendar_today_outlined, size: 18),
-              label: Text(_fmtDate(_date)),
+              label: Text(formatDate(_date)),
             ),
             TextButton.icon(
               onPressed: _pickPhoto,
@@ -1317,12 +1296,7 @@ class _MemoryDialogState extends State<_MemoryDialog> {
             if (_error != null)
               Text(
                 _error!,
-                style: Nest.ui(
-                  13,
-                  18,
-                  FontWeight.w500,
-                  color: Nest.red,
-                ),
+                style: Nest.ui(13, 18, FontWeight.w500, color: Nest.red),
               ),
           ],
         ),

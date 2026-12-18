@@ -17,7 +17,7 @@ import 'widget_bridge.dart';
 /// Widget Studio: every widget with a live preview from the couple's own
 /// data, a card colour (or a photo background) per widget, and an "Add to
 /// home screen" button. Styles live in the widget prefs the Glance widgets
-/// read (bh_style_<kind>_bg / _photo). No custom fonts: Glance widgets
+/// read (`bh_style_<kind>_bg` / `_photo`). No custom fonts: Glance widgets
 /// cannot load them.
 class WidgetStudioPage extends StatefulWidget {
   const WidgetStudioPage({super.key});
@@ -94,9 +94,8 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                 () => _notice =
                     '$label is a shop look. Buy it, or have your partner gift it to you.',
               );
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ShopPage()),
-              );
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const ShopPage()));
             },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -113,9 +112,7 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                 child: Icon(
                   Icons.lock_outline,
                   size: 12,
-                  color: selected
-                      ? colors.background
-                      : colors.mutedForeground,
+                  color: selected ? colors.background : colors.mutedForeground,
                 ),
               ),
             Text(
@@ -202,9 +199,7 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
       7 => Nest.cobaltDeep,
       8 => Nest.tangerineDeep,
       9 => Nest.citronDeep,
-      _ => dark
-          ? Nest.n900
-          : Nest.n50,
+      _ => dark ? Nest.n900 : Nest.n50,
     };
   }
 
@@ -361,7 +356,8 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                                   spacing: 6,
                                   runSpacing: 6,
                                   children: [
-                                    for (final entry in widgetBackgrounds.entries)
+                                    for (final entry
+                                        in widgetBackgrounds.entries)
                                       _bgChip(
                                         kind: kind,
                                         label: entry.key,

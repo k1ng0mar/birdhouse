@@ -126,7 +126,11 @@ class Eco extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> promiseAct(String id, String action, {DateTime? startsAt}) async {
+  Future<void> promiseAct(
+    String id,
+    String action, {
+    DateTime? startsAt,
+  }) async {
     await api.promiseAction(id, action, startsAt: startsAt);
     await refresh();
   }

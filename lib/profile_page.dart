@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 
 import 'api_client.dart';
 import 'coins_page.dart';
+import 'format.dart';
 import 'location.dart';
 import 'pip_page.dart';
 import 'push.dart';
@@ -18,9 +19,11 @@ import 'widgets.dart';
 /// cobalt is you, tangerine is your partner.
 /// Every row here does something real: anniversary, widgets, notifications,
 /// location sharing, recovery code, password, sign out, unlink, delete.
+enum _SignOutChoice { thisPhone, everywhere }
+
 class ProfilePage extends StatefulWidget {
   /// Back to the sign-in screens. The gate owns the switch.
-  final VoidCallback onSignOut;
+  final SignOut onSignOut;
 
   const ProfilePage({super.key, required this.onSignOut});
 
@@ -231,10 +234,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SelectableText(
-              code,
-              style: Nest.display(24, 30, FontWeight.w800),
-            ),
+            SelectableText(code, style: Nest.display(24, 30, FontWeight.w800)),
             const SizedBox(height: 8),
             const Text(
               'Shown once. Save it somewhere safe: with no email reset, this '
@@ -333,28 +333,36 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   }
 
   Future<void> _confirmSignOut() async {
-    final confirmed = await showDialog<bool>(
+    final choice = await showDialog<_SignOutChoice>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
         content: const Text(
           'The home-screen widgets go back to their setup placeholder and '
           'this phone forgets the session. Your house, notes, drawings and '
-          'streak stay on the server, waiting for you to sign in again.',
+          'streak stay on the server, waiting for you to sign in again.\n\n'
+          'Everywhere also signs out every other phone using this account.',
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
           ),
+          TextButton(
+            onPressed: api.configured
+                ? () => Navigator.pop(context, _SignOutChoice.everywhere)
+                : null,
+            child: const Text('Everywhere'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(context, _SignOutChoice.thisPhone),
             child: const Text('Sign out'),
           ),
         ],
       ),
     );
-    if (confirmed == true) widget.onSignOut();
+    if (choice == null) return;
+    widget.onSignOut(everywhere: choice == _SignOutChoice.everywhere);
   }
 
   Future<void> _showPartner() async {
@@ -375,7 +383,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 Couple.partnerOnline
                     ? 'Online now'
                     : Couple.partnerLastSeen != null
-                    ? 'Last seen ${_ago(Couple.partnerLastSeen!)}'
+                    ? 'Last seen ${formatAgo(Couple.partnerLastSeen!)}'
                     : 'Not seen yet',
                 style: Nest.ui(
                   16,
@@ -536,7 +544,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                             ? (Couple.partnerOnline
                                   ? 'online now'
                                   : Couple.partnerLastSeen != null
-                                  ? 'last seen ${_ago(Couple.partnerLastSeen!)}'
+                                  ? 'last seen ${formatAgo(Couple.partnerLastSeen!)}'
                                   : 'not seen yet')
                             : 'demo mode',
                         style: Nest.ui(
@@ -557,9 +565,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         _Row(
           label: 'Pip',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const PipPage()),
-          ),
+          onTap: () =>
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const PipPage())),
           trailing: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [_Chevron()],
@@ -567,9 +575,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         ),
         _Row(
           label: 'Love Coins',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const CoinsPage()),
-          ),
+          onTap: () =>
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const CoinsPage())),
           trailing: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [_Value('Coins & shop'), _Chevron()],
@@ -577,9 +585,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         ),
         _Row(
           label: 'Widgets',
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const WidgetStudioPage()),
-          ),
+          onTap: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const WidgetStudioPage())),
           trailing: const Row(
             mainAxisSize: MainAxisSize.min,
             children: [_Value('Studio'), _Chevron()],
@@ -667,15 +675,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       ],
     );
   }
-}
-
-String _ago(DateTime then) {
-  final diff = DateTime.now().difference(then);
-  if (diff.inMinutes < 1) return 'just now';
-  if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
-  if (diff.inHours < 24) return '${diff.inHours} h ago';
-  if (diff.inDays == 1) return 'yesterday';
-  return '${diff.inDays} days ago';
 }
 
 class _Row extends StatelessWidget {

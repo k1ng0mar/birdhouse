@@ -279,9 +279,8 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   void _openDrawings() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const DrawingsPage()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const DrawingsPage()));
   }
 
   /// Renders the canvas to a square PNG for the widget and the gallery.
@@ -321,7 +320,12 @@ class _DrawPageState extends State<DrawPage> {
       final bytes = await _renderPng();
       if (bytes == null) throw const ApiException('invalid_drawing');
       final media = await api.uploadMedia(bytes, 'image/png');
-      await api.createDrawing(media.id);
+      try {
+        await api.createDrawing(media.id);
+      } catch (_) {
+        await api.discardMedia(media.id);
+        rethrow;
+      }
       await Session.publishWidgets();
       if (mounted) _toast('Sent to ${Couple.partnerName}\'s widget.');
     } catch (e) {
@@ -765,9 +769,7 @@ class _DrawPageState extends State<DrawPage> {
           const Icon(Icons.send, size: 18),
           const SizedBox(width: 10),
           Text(
-            _sending
-                ? 'Sending…'
-                : 'Send to ${Couple.partnerName}\'s widget',
+            _sending ? 'Sending…' : 'Send to ${Couple.partnerName}\'s widget',
             style: Nest.ui(16, 20, FontWeight.w600),
           ),
         ],

@@ -299,7 +299,8 @@ class _AuthFlowState extends State<AuthFlow> {
           // shortcut: demo mode cycles placeholder codes.
           const placeholders = ['R4T8WN2K', 'P3X6KD9Q', 'W9Q2HT7M'];
           if (mounted) {
-            _inviteCode = placeholders[_placeholderCodes++ % placeholders.length];
+            _inviteCode =
+                placeholders[_placeholderCodes++ % placeholders.length];
           }
           return _inviteCode;
         },
@@ -856,11 +857,14 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
                 icon: Icons.file_download_outlined,
                 onTap:
                     widget.onSaveCode ??
-                    () => Share.share(
-                      'Birdhouse recovery code for ${widget.username}: '
-                      '${widget.recoveryCode}\n\n'
-                      'Keep it somewhere safe: it is the only way back in if '
-                      'you forget your password.',
+                    () => SharePlus.instance.share(
+                      ShareParams(
+                        text:
+                            'Birdhouse recovery code for ${widget.username}: '
+                            '${widget.recoveryCode}\n\n'
+                            'Keep it somewhere safe: it is the only way back '
+                            'in if you forget your password.',
+                      ),
                     ),
               ),
             ),
@@ -1021,9 +1025,12 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
       return;
     }
     // Share sheet; the code is the whole invite (single use, 24h).
-    await Share.share(
-      'Join my Birdhouse house. Open Birdhouse, sign in, and enter this '
-      'invite code: $_inviteCode',
+    await SharePlus.instance.share(
+      ShareParams(
+        text:
+            'Join my Birdhouse house. Open Birdhouse, sign in, and enter this '
+            'invite code: $_inviteCode',
+      ),
     );
   }
 
@@ -1321,7 +1328,7 @@ class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
             icon: Icons.content_copy_outlined,
             onTap: () async {
               await Clipboard.setData(ClipboardData(text: code));
-              if (mounted) _snack(context, 'Recovery code copied.');
+              if (context.mounted) _snack(context, 'Recovery code copied.');
             },
           ),
           const Spacer(),
@@ -1387,7 +1394,8 @@ class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
 
 // Shared pieces, matching login.html.
 
-void _snack(BuildContext context, String message) => showToast(context, message);
+void _snack(BuildContext context, String message) =>
+    showToast(context, message);
 
 /// There is no email reset; the recovery code is the only way back.
 /// (Sign-in links to [RecoverPasswordPage] through `onForgotPassword`.)

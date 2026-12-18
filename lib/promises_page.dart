@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 
 import 'api_client.dart';
 import 'economy.dart';
+import 'format.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -28,14 +29,17 @@ class _PromisesPageState extends State<PromisesPage> {
   Future<void> _act(String id, String action, {DateTime? startsAt}) async {
     try {
       await eco.promiseAct(id, action, startsAt: startsAt);
-      if (mounted) _toast(switch (action) {
-        'accept' => 'Promise accepted. Set a date when you are ready.',
-        'decline' => 'Declined. The coins went back to ${Couple.partnerName}.',
-        'cancel' => 'Cancelled. Coins refunded.',
-        'schedule' => 'Scheduled and added to Plans.',
-        'redeem' => 'Redeemed. Enjoy it.',
-        _ => 'Done.',
-      });
+      if (mounted) {
+        _toast(switch (action) {
+          'accept' => 'Promise accepted. Set a date when you are ready.',
+          'decline' =>
+            'Declined. The coins went back to ${Couple.partnerName}.',
+          'cancel' => 'Cancelled. Coins refunded.',
+          'schedule' => 'Scheduled and added to Plans.',
+          'redeem' => 'Redeemed. Enjoy it.',
+          _ => 'Done.',
+        });
+      }
     } catch (e) {
       if (mounted) {
         _toast(e is ApiException ? e.message : 'Could not update the promise.');
@@ -62,7 +66,13 @@ class _PromisesPageState extends State<PromisesPage> {
     await _act(
       p.id,
       'schedule',
-      startsAt: DateTime(date.year, date.month, date.day, time.hour, time.minute),
+      startsAt: DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      ),
     );
   }
 
@@ -206,7 +216,7 @@ class _PromisesPageState extends State<PromisesPage> {
                             if (p.planStartsAt != null) ...[
                               const SizedBox(height: 6),
                               Text(
-                                'In Plans · ${_when(p.planStartsAt!)}',
+                                'In Plans · ${formatDayTime(p.planStartsAt!)}',
                                 style: Nest.ui(
                                   13,
                                   18,
@@ -249,16 +259,30 @@ class _PromisesPageState extends State<PromisesPage> {
       if (p.isRecipient) {
         buttons.add(_pill('Redeem', () => _act(p.id, 'redeem'), colors));
       } else {
-        buttons.add(Text(
-          '${Couple.partnerName} redeems this when you do it.',
-          style: Nest.ui(13, 18, FontWeight.w500, color: colors.mutedForeground),
-        ));
+        buttons.add(
+          Text(
+            '${Couple.partnerName} redeems this when you do it.',
+            style: Nest.ui(
+              13,
+              18,
+              FontWeight.w500,
+              color: colors.mutedForeground,
+            ),
+          ),
+        );
       }
     } else if (p.state == 'completed') {
-      buttons.add(Text(
-        'Done${p.completedAt == null ? '' : ' · ${_when(p.completedAt!)}'}',
-        style: Nest.ui(13, 18, FontWeight.w600, color: colors.mutedForeground),
-      ));
+      buttons.add(
+        Text(
+          'Done${p.completedAt == null ? '' : ' · ${formatDayTime(p.completedAt!)}'}',
+          style: Nest.ui(
+            13,
+            18,
+            FontWeight.w600,
+            color: colors.mutedForeground,
+          ),
+        ),
+      );
     }
     return buttons;
   }
@@ -301,33 +325,8 @@ class _PromisesPageState extends State<PromisesPage> {
       ),
       child: Text(
         label,
-        style: Nest.ui(
-          12,
-          16,
-          FontWeight.w700,
-          color: colors.mutedForeground,
-        ),
+        style: Nest.ui(12, 16, FontWeight.w700, color: colors.mutedForeground),
       ),
     );
   }
-}
-
-String _when(DateTime d) {
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  final hh = d.hour.toString().padLeft(2, '0');
-  final mm = d.minute.toString().padLeft(2, '0');
-  return '${d.day} ${months[d.month - 1]} · $hh:$mm';
 }

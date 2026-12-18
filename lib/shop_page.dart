@@ -39,11 +39,18 @@ class _ShopPageState extends State<ShopPage> {
     }
   }
 
-  Future<void> _buy(ShopItem item, {required String target, String payFrom = 'personal'}) {
+  Future<void> _buy(
+    ShopItem item, {
+    required String target,
+    String payFrom = 'personal',
+  }) {
     final done = target == 'partner'
         ? 'Sent to ${Couple.partnerName}.'
         : 'Bought ${item.title}.';
-    return _run(() => eco.buy(item.key, target: target, payFrom: payFrom), done);
+    return _run(
+      () => eco.buy(item.key, target: target, payFrom: payFrom),
+      done,
+    );
   }
 
   Future<void> _equip(ShopItem item) {
@@ -485,9 +492,7 @@ class _ShopPageState extends State<ShopPage> {
             14,
             18,
             FontWeight.w700,
-            color: onTap == null
-                ? colors.mutedForeground
-                : colors.background,
+            color: onTap == null ? colors.mutedForeground : colors.background,
           ),
         ),
       ),

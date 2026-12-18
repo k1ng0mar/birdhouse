@@ -155,7 +155,7 @@ class WidgetSnapshot {
 ///   bh_next_plan_title String, bh_next_plan_at_ms int,
 ///   bh_distance_km double, bh_partner_seen_at_ms int,
 ///   bh_memory_title String, bh_memory_path String, bh_memory_at_ms int,
-///   bh_hide_text bool, bh_style_<kind>_bg int, bh_style_<kind>_photo String.
+///   `bh_hide_text` bool, `bh_style_<kind>_bg` int, `bh_style_<kind>_photo` String.
 ///
 /// Widget prefs are plaintext app-private storage, readable by anyone
 /// holding the phone via the widgets themselves (audit M3). Never publish
@@ -268,7 +268,10 @@ abstract final class WidgetBridge {
     String? photoPath,
   }) async {
     if (!_isAndroid) return;
-    await HomeWidget.saveWidgetData<int>('bh_style_${kind.target}_bg', background);
+    await HomeWidget.saveWidgetData<int>(
+      'bh_style_${kind.target}_bg',
+      background,
+    );
     await HomeWidget.saveWidgetData<String>(
       'bh_style_${kind.target}_photo',
       photoPath ?? '',
