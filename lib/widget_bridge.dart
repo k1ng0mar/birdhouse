@@ -26,7 +26,7 @@ enum BirdhouseWidgetKind {
   final String target;
   final String label;
 
-  String get qualifiedReceiver => 'app.birdhouse.birdhouse.widgets.$receiver';
+  String get qualifiedReceiver => 'com.thatonebird.birdhouse.widgets.$receiver';
 }
 
 /// Card colours Widget Studio offers. 0 keeps the widget's own card colour;

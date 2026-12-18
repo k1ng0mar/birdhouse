@@ -43,7 +43,7 @@ plugins {
 }
 
 android {
-    namespace = "app.birdhouse.birdhouse"
+    namespace = "com.thatonebird.birdhouse"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -55,7 +55,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.birdhouse.birdhouse"
+        applicationId = "com.thatonebird.birdhouse"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // From pubspec.yaml's version.

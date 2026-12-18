@@ -1,4 +1,4 @@
-package app.birdhouse.birdhouse.widgets
+package com.thatonebird.birdhouse.widgets
 
 import HomeWidgetGlanceState
 import HomeWidgetGlanceStateDefinition
@@ -33,7 +33,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import app.birdhouse.birdhouse.MainActivity
+import com.thatonebird.birdhouse.MainActivity
 import es.antonborri.home_widget.actionStartActivity
 import java.io.File
 import java.util.Calendar

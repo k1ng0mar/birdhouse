@@ -38,7 +38,7 @@ Push needs a Firebase project, and the Android build fails without its
 config file:
 
 1. Create a Firebase project and add an Android app with the application
-   id `app.birdhouse.birdhouse`.
+   id `com.thatonebird.birdhouse`.
 2. Download `google-services.json` into `android/app/` (gitignored).
 3. On the server, set `FCM_SERVICE_ACCOUNT_FILE` (and optionally
    `FCM_PROJECT_ID`) to a service account JSON with the Cloud Messaging

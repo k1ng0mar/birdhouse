@@ -1,4 +1,4 @@
-package app.birdhouse.birdhouse.widgets
+package com.thatonebird.birdhouse.widgets
 
 import HomeWidgetGlanceWidgetReceiver
 import android.content.Context

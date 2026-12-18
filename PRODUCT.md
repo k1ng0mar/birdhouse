@@ -35,7 +35,7 @@ Two Android phones (his: a mid-range phone / Android). Daily-use rituals: mornin
 
 ## Brand Commitments
 
-Name: Birdhouse (confirmed). The partners' in-app identities: Bird & Yo. Display name "Birdhouse", package `birdhouse`, org `app.birdhouse`.
+Name: Birdhouse (confirmed). The partners' in-app identities: Bird & Yo. Display name "Birdhouse", Dart package `birdhouse`, application id `com.thatonebird.birdhouse` (matches the Firebase Android app; a build of `app.birdhouse.birdhouse` fails `processDebugGoogleServices`).
 
 **Pinned visual world (user-pinned 2026-12-14, beats any roll):** "Black and white interface. Colour comes from the couple: their photos, doodles and two personal accents. No cream." Neutral ramp #FFFFFF→#0C0C0E; Cobalt #2F55F5 = partner A, Tangerine #FF6A2B = partner B, Citron #F2DC1D = streak only, green/red = status semantics; Cabinet Grotesk (display) + Switzer (UI) from Fontshare; full rules in docs/product-spec.md §17 and .impeccable/reference/pinned-design-language.png.
 

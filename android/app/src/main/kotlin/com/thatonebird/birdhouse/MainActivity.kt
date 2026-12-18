@@ -1,4 +1,4 @@
-package app.birdhouse.birdhouse
+package com.thatonebird.birdhouse
 
 import io.flutter.embedding.android.FlutterActivity
 
