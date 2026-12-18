@@ -250,6 +250,8 @@ pub fn router(state: AppState) -> Router {
             "/v1/media/{id}",
             get(house::media_get).delete(house::media_delete),
         )
+        .route("/v1/ideas/state", get(house::ideas_state))
+        .route("/v1/ideas/vote", post(house::ideas_vote))
         .route(
             "/v1/location",
             get(house::location_get)

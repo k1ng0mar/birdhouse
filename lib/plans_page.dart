@@ -10,8 +10,9 @@ import 'session.dart';
 import 'theme.dart';
 
 /// Plans, approved design shots/plans-v4: next date, countdown, bucket list,
-/// memories, and hand-written long-distance date ideas. Everything except
-/// the ideas comes from the server: /v1/plans, /v1/bucket and /v1/memories.
+/// memories, and hand-written long-distance date ideas with per-partner
+/// votes (spec 9). Everything except the idea text comes from the server:
+/// /v1/plans, /v1/bucket, /v1/memories and /v1/ideas.
 /// Colour means a person: cobalt is you, tangerine is your partner.
 
 class PlansPage extends StatefulWidget {
@@ -25,8 +26,12 @@ class _PlansPageState extends State<PlansPage> {
   List<Plan>? _plans;
   List<BucketItem>? _bucket;
   List<MemoryItem>? _memories;
+  Map<String, IdeaVote>? _ideaVotes;
   String? _error;
   bool _busy = false;
+
+  // Keeps the deck's place when a line above it appears after load.
+  final _deckKey = GlobalKey();
 
   @override
   void initState() {
@@ -74,6 +79,12 @@ class _PlansPageState extends State<PlansPage> {
       if (mounted) setState(() => _memories = memories);
     } catch (_) {
       // Same.
+    }
+    try {
+      final votes = await api.ideasState();
+      if (mounted) setState(() => _ideaVotes = votes);
+    } catch (_) {
+      // Leave the deck unlabelled rather than guessing at a partner's vote.
     }
   }
 
@@ -265,6 +276,19 @@ class _PlansPageState extends State<PlansPage> {
     });
   }
 
+  /// Posts one swipe. No server or no house yet: the card still moves on,
+  /// but nothing claims the vote went anywhere.
+  Future<void> _vote(String idea, bool liked) async {
+    if (!api.configured || !Couple.paired) return;
+    await _guard(() async {
+      await api.ideasVote(idea, liked);
+    });
+  }
+
+  Future<void> _addIdeaToBucket(String title) => _guard(() async {
+    await api.createBucketItem(title: title);
+  });
+
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
@@ -283,6 +307,11 @@ class _PlansPageState extends State<PlansPage> {
     final next = upcoming.isEmpty ? null : upcoming.first;
     final bucket = _bucket ?? const <BucketItem>[];
     final memories = _memories ?? const <MemoryItem>[];
+    final canVote = configured && Couple.paired;
+    final matched = [
+      for (final idea in _ideas)
+        if (canVote && (_ideaVotes?[idea.$1]?.matched ?? false)) idea,
+    ];
 
     return RefreshIndicator(
       onRefresh: Session.refresh,
@@ -457,8 +486,14 @@ class _PlansPageState extends State<PlansPage> {
           _SectionHeader(title: 'Date ideas', colors: colors),
           const SizedBox(height: 10),
           Text(
-            'Hand-written ideas for two people in different places. Nothing '
-            'here is shared or swiped.',
+            canVote
+                ? 'Swipe right to like, left to pass. Ideas you both like '
+                      'land in Matches below.'
+                : configured
+                ? 'Hand-written ideas for two people in different places. '
+                      'Pair up to like ideas with your partner.'
+                : 'Hand-written ideas for two people in different places. '
+                      'Browse them here; likes need a server.',
             style: Nest.ui(
               14,
               20,
@@ -466,40 +501,37 @@ class _PlansPageState extends State<PlansPage> {
               color: colors.mutedForeground,
             ),
           ),
-          const SizedBox(height: 10),
-          for (final idea in _ideas) ...[
-            Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: colors.muted,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    idea.$1.toUpperCase(),
-                    style: Nest.ui(
-                      12,
-                      16,
-                      FontWeight.w700,
-                      color: colors.mutedForeground,
-                    ).copyWith(letterSpacing: 1.1),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    idea.$2,
-                    style: Nest.ui(
-                      16,
-                      22,
-                      FontWeight.w600,
-                      color: colors.foreground,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          const SizedBox(height: 14),
+          _IdeaDeck(
+            key: _deckKey,
+            votes: _ideaVotes ?? const {},
+            canVote: canVote,
+            onDecide: _vote,
+          ),
+          if (canVote) ...[
+            const SizedBox(height: 26),
+            _SectionHeader(title: 'Matches', colors: colors),
+            const SizedBox(height: 8),
+            if (matched.isEmpty)
+              Text(
+                'No matches yet. Both of you have to like the same idea.',
+                style: Nest.ui(
+                  15,
+                  21,
+                  FontWeight.w500,
+                  color: colors.mutedForeground,
+                ),
+              )
+            else
+              for (final idea in matched) ...[
+                _MatchRow(
+                  idea: idea,
+                  colors: colors,
+                  onList: bucket.any((b) => b.title == idea.$3),
+                  onAdd: _busy ? null : () => _addIdeaToBucket(idea.$3),
+                ),
+                const SizedBox(height: 10),
+              ],
           ],
         ],
       ),
@@ -507,31 +539,367 @@ class _PlansPageState extends State<PlansPage> {
   }
 }
 
-/// Hand-written long-distance ideas (spec §9 allows a list rather than an
-/// AI service for the first version).
-const _ideas = <(String, String)>[
+/// Hand-written long-distance ideas (spec 9 allows a list rather than an
+/// AI service for the first version). The first field is the slug the two
+/// phones send as the vote id; it must stay stable, so it is never the
+/// list index, which shifts when the list changes.
+const _ideas = <(String, String, String)>[
   (
+    'cook-along',
     'From anywhere · 2 hours',
     'Cook the same recipe, cameras on, the loser washes up on call.',
   ),
   (
+    'same-film',
     'From anywhere · one evening',
     'Same film, press play on three. Stay on call, no pausing without asking.',
   ),
   (
+    'guided-walk',
     'From anywhere · 1 hour',
     'One of you walks, the other picks every turn. End where the road decides.',
   ),
   (
+    'video-tour',
     'From anywhere · 20 minutes',
     'Show each other one street, one market or one view on video, narrated '
         'like a tour only you get.',
   ),
   (
+    'song-week',
     'From anywhere · a week',
     'Send each other a song a week and listen together on call once.',
   ),
 ];
+
+/// The swipe deck (spec 9): the top card follows the finger and flies off
+/// past a threshold, with Pass/Like buttons underneath for anyone who cannot
+/// swipe. Hand-rolled on one AnimationController, no swipe package.
+class _IdeaDeck extends StatefulWidget {
+  final Map<String, IdeaVote> votes;
+  final bool canVote;
+  final Future<void> Function(String idea, bool liked) onDecide;
+
+  const _IdeaDeck({
+    super.key,
+    required this.votes,
+    required this.canVote,
+    required this.onDecide,
+  });
+
+  @override
+  State<_IdeaDeck> createState() => _IdeaDeckState();
+}
+
+class _IdeaDeckState extends State<_IdeaDeck>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _flight = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  );
+  Animatable<double>? _arc; // set while a throw or a spring-back runs
+  double _drag = 0;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _flight.addListener(_redraw);
+  }
+
+  @override
+  void dispose() {
+    _flight.dispose();
+    super.dispose();
+  }
+
+  void _redraw() => setState(() {});
+
+  double get _offset => _arc == null ? _drag : _arc!.transform(_flight.value);
+
+  void _throwOff(double to, String slug, bool liked) {
+    _arc = Tween<double>(begin: _offset, end: to);
+    _flight.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
+      setState(() {
+        _index++;
+        _drag = 0;
+        _arc = null;
+      });
+      _flight.value = 0;
+      widget.onDecide(slug, liked);
+    });
+  }
+
+  void _springBack() {
+    _arc = Tween<double>(begin: _offset, end: 0);
+    _flight.forward(from: 0).whenComplete(() {
+      if (!mounted) return;
+      setState(() {
+        _drag = 0;
+        _arc = null;
+      });
+      _flight.value = 0;
+    });
+  }
+
+  void _dragTo(DragUpdateDetails d) {
+    if (_flight.isAnimating) return;
+    setState(() => _drag += d.delta.dx);
+  }
+
+  void _dragEnd(DragEndDetails d) {
+    if (_flight.isAnimating || _index >= _ideas.length) return;
+    final width = MediaQuery.sizeOf(context).width;
+    final velocity = d.primaryVelocity ?? 0;
+    if (_drag.abs() > width * 0.28 || velocity.abs() > 700) {
+      final liked = velocity.abs() > 600 ? velocity > 0 : _drag > 0;
+      _throwOff(liked ? width * 1.2 : -width * 1.2, _ideas[_index].$1, liked);
+    } else {
+      _springBack();
+    }
+  }
+
+  void _tap(bool liked) {
+    if (_flight.isAnimating || _index >= _ideas.length) return;
+    final width = MediaQuery.sizeOf(context).width;
+    _throwOff(liked ? width * 1.2 : -width * 1.2, _ideas[_index].$1, liked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    if (_index >= _ideas.length) {
+      return Container(
+        height: 230,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: colors.muted,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              'That is all the ideas.',
+              style: Nest.ui(
+                16,
+                22,
+                FontWeight.w600,
+                color: colors.foreground,
+              ),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _index = 0),
+              child: const Text('Start over'),
+            ),
+          ],
+        ),
+      );
+    }
+    final idea = _ideas[_index];
+    final behind = _index + 1 < _ideas.length ? _ideas[_index + 1] : null;
+    final offset = _offset;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 242,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (behind != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 12,
+                  child: _card(behind, colors, top: false),
+                ),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: Transform.rotate(
+                  angle: offset / 600,
+                  child: GestureDetector(
+                    onHorizontalDragUpdate: _dragTo,
+                    onHorizontalDragEnd: _dragEnd,
+                    child: _card(idea, colors, top: true),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            _roundButton(
+              icon: Icons.close,
+              label: 'Pass',
+              enabled: widget.canVote,
+              colors: colors,
+              onTap: () => _tap(false),
+            ),
+            const SizedBox(width: 14),
+            _roundButton(
+              icon: Icons.favorite,
+              label: 'Like',
+              enabled: widget.canVote,
+              colors: colors,
+              onTap: () => _tap(true),
+            ),
+            const Spacer(),
+            Text(
+              '${_ideas.length - _index} left',
+              style: Nest.ui(
+                13,
+                17,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _card(
+    (String, String, String) idea,
+    FColors colors, {
+    required bool top,
+  }) {
+    final vote = widget.votes[idea.$1];
+    return Container(
+      height: 230,
+      padding: const EdgeInsets.all(18),
+      decoration: top
+          ? BoxDecoration(
+              color: colors.muted,
+              borderRadius: BorderRadius.circular(20),
+            )
+          : BoxDecoration(
+              color: colors.background,
+              border: Border.all(color: colors.border),
+              borderRadius: BorderRadius.circular(20),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            idea.$2.toUpperCase(),
+            style: Nest.ui(
+              12,
+              16,
+              FontWeight.w700,
+              color: colors.mutedForeground,
+            ).copyWith(letterSpacing: 1.1),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Text(
+              idea.$3,
+              maxLines: 5,
+              overflow: TextOverflow.ellipsis,
+              style: Nest.ui(16, 22, FontWeight.w600, color: colors.foreground),
+            ),
+          ),
+          if (vote != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _voteChip(
+                  'You',
+                  vote.me,
+                  Nest.partnerA(context),
+                  Nest.partnerAText(context),
+                ),
+                const SizedBox(width: 8),
+                _voteChip(
+                  'Partner',
+                  vote.partner,
+                  Nest.partnerB(context),
+                  Nest.partnerBText(context),
+                ),
+                if (vote.matched) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    'Match',
+                    style: Nest.ui(
+                      12,
+                      16,
+                      FontWeight.w700,
+                      color: Nest.online(context),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _voteChip(
+    String label,
+    bool liked,
+    Color color,
+    Color textColor,
+  ) {
+    final colors = context.theme.colors;
+    final fg = liked ? textColor : colors.mutedForeground;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: liked ? color.withValues(alpha: 0.14) : null,
+        border: Border.all(color: liked ? color : colors.border),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(liked ? Icons.check : Icons.close, size: 12, color: fg),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: Nest.ui(12, 16, FontWeight.w600, color: fg),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _roundButton({
+    required IconData icon,
+    required String label,
+    required bool enabled,
+    required FColors colors,
+    required VoidCallback onTap,
+  }) => GestureDetector(
+    onTap: enabled ? onTap : null,
+    child: Semantics(
+      button: true,
+      label: label,
+      child: Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: colors.border, width: 1.5),
+        ),
+        child: Icon(
+          icon,
+          size: 24,
+          color: enabled
+              ? colors.foreground
+              : colors.mutedForeground.withValues(alpha: 0.45),
+        ),
+      ),
+    ),
+  );
+}
 
 class _SectionHeader extends StatelessWidget {
   final String title;
@@ -829,6 +1197,64 @@ class _BucketRow extends StatelessWidget {
                   color: colors.mutedForeground,
                 ),
               ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MatchRow extends StatelessWidget {
+  final (String, String, String) idea;
+  final FColors colors;
+  final bool onList;
+  final VoidCallback? onAdd;
+
+  const _MatchRow({
+    required this.idea,
+    required this.colors,
+    required this.onList,
+    this.onAdd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: colors.muted,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            idea.$3,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: Nest.ui(16, 22, FontWeight.w600, color: colors.foreground),
+          ),
+          const SizedBox(height: 10),
+          if (onList)
+            Row(
+              children: [
+                Icon(Icons.check, size: 16, color: colors.mutedForeground),
+                const SizedBox(width: 6),
+                Text(
+                  'On your bucket list',
+                  style: Nest.ui(
+                    13,
+                    17,
+                    FontWeight.w500,
+                    color: colors.mutedForeground,
+                  ),
+                ),
+              ],
+            )
+          else
+            FilledButton(
+              onPressed: onAdd,
+              child: const Text('Add to bucket list'),
             ),
         ],
       ),

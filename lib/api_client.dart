@@ -221,6 +221,14 @@ class BucketItem {
   );
 }
 
+/// One idea's votes on the two phones (spec 9). A match is both true.
+class IdeaVote {
+  final bool me;
+  final bool partner;
+  const IdeaVote(this.me, this.partner);
+  bool get matched => me && partner;
+}
+
 /// One uploaded photo or video in the private bucket.
 class MediaItem {
   final String id;
@@ -1347,6 +1355,32 @@ class BirdhouseApi {
   );
 
   Future<void> deleteBucketItem(String id) => _call('DELETE', '/v1/bucket/$id');
+
+  // --- date ideas (spec 9) ---
+
+  /// Votes on every idea, keyed by the idea's slug: `me` and `partner`.
+  Future<Map<String, IdeaVote>> ideasState() async =>
+      _ideaVotes((await _call('GET', '/v1/ideas/state'))['votes'] as Map? ?? const {});
+
+  /// Sets my vote for [idea]. The answer carries the whole state again, so
+  /// one call refreshes both sides.
+  Future<Map<String, IdeaVote>> ideasVote(String idea, bool liked) async =>
+      _ideaVotes(
+        (await _call(
+          'POST',
+          '/v1/ideas/vote',
+          body: {'idea': idea, 'liked': liked},
+        ))['votes'] as Map? ?? const {},
+      );
+
+  static Map<String, IdeaVote> _ideaVotes(Map raw) => {
+    for (final e in raw.entries)
+      if (e.value is Map)
+        e.key.toString(): IdeaVote(
+          ((e.value as Map)['me'] as bool?) ?? false,
+          ((e.value as Map)['partner'] as bool?) ?? false,
+        ),
+  };
 
   // --- house: memories and media ---
 

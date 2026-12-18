@@ -123,6 +123,13 @@ row per partner, overwritten, deleted when sharing is switched off). `PUT`
 takes `{lat, lng}` with range checks and a 240/hour limit; `GET` returns
 the partner's latest point and `updated_at`, or null.
 
+Date ideas: `GET /v1/ideas/state` returns the house's votes as
+`{votes: {idea: {me, partner}}}`; an idea appears once either partner
+voted on it. `POST /v1/ideas/vote` `{idea, liked}` overwrites my vote and
+answers with the same map. `idea` is an opaque client-chosen id, 1-64
+chars, never checked against content; a match is an idea with both sides
+true, derived in the client. 600 votes/hour/user.
+
 Love Coins (economy): `GET /v1/economy` (read-only: balances you/partner/
 house, the three levels you/partner/Pip with XP, into-level and title, Pip's
 accessory and habitat, weekly goal progress, earn/xp config, pending
