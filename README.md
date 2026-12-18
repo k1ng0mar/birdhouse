@@ -7,13 +7,15 @@ home-screen widgets. Built for one couple, to the craft bar of a shipped
 product.
 
 Everything the two of you write stays between the two of you. No ads, no
-analytics, no trackers, no session replay. Pairing is the only identity.
+analytics, no trackers, no session replay. No email or phone number: a
+username, a password and the pairing are the whole identity.
 
 ## What is in the tree
 
 | Path | What it is |
 |---|---|
-| `lib/` | The Flutter app (Android first; iOS builds but is untested) |
+| `lib/` | The Flutter app (Android first; iOS builds but is untested): one file per screen or service |
+| `lib/games/` | The Games tab: catalogue (`games_page.dart`), shared board chrome (`game_shell.dart`), two-phone sync (`game_link.dart`) and one file per board |
 | `server/` | The Rust backend: axum + Postgres, self-hosted |
 | `docs/product-spec.md` | The feature spec and the pinned design language (§17) |
 | `DESIGN.md` | The design tokens as built |
@@ -74,7 +76,8 @@ Behaviour worth knowing:
   recovery code sets a new password and issues a fresh code.
 - In Profile: anniversary (day one), Widget Studio, hide note text, push
   notifications, location sharing (off by default), a new recovery code,
-  password change, sign out, unlink and delete account.
+  password change, sign out (this phone, or everywhere: every session of the
+  account is revoked on the server), unlink and delete account.
 - **Unlink** ends the house for both and deletes everything shared in it
   (notes, plans, drawings, photos, memories, bucket list, games, canvas,
   streak). Both accounts stay and either can pair again.
@@ -135,8 +138,8 @@ flutter build apk --release --dart-define=BIRDHOUSE_SERVER=https://api.your-host
 Install it on both phones (`adb install -r app-release.apk`, or copy the file
 across) and pair once.
 
-The widget Kotlin has never been compiled on a machine with a JDK, so treat
-the first Android build as the thing that proves it.
+A debug APK builds (widget Kotlin included) with any `google-services.json`
+in place; the release build additionally needs the keystore above.
 
 ## What is local on purpose
 

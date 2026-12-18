@@ -43,16 +43,15 @@ Spacing steps 4/8/12/16/24/32/48 · screen side margin 24 · cards radius 20 · 
 
 ## Signature moves
 
-1. **The monumental counter** — days together in Cabinet 56/60/800 is the Home hero; it enters with one authored fade+slide (flutter_animate, easeOutExpo).
-2. **Conversation topology** — partner artifacts render as chat bubbles: partner left-aligned, own right-aligned, one tight tail corner each (bottom-left partner, bottom-right own), max 70% width.
-3. **Whose-turn accenting** — turn semantics carry the partner's accent as Deep-ramp text ("Yo answered · your turn").
-4. **The inverting primary button** — black pill on white, white pill on black.
-5. **The bottom bar** — Home / Draw / Games / Plans / Profile, active tab in main-text colour, never an accent. The Games tab holds the quiz packs and the arcade boards.
+1. **The days card** — days together in Cabinet 52/54/800 with "days together · since …" beneath, and the citron streak pill beside it: the one place citron appears on Home.
+2. **People are their colour** — every partner artifact carries its author's initial avatar in that partner's accent (cobalt you, tangerine your partner) next to the name, so colour is never the only signal.
+3. **The inverting primary button** — black pill on white, white pill on black. Game boards use the same pill (`GameButton` in `lib/games/game_shell.dart`), muted with grey text while disabled.
+4. **The bottom bar** — Home / Draw / Games / Plans / Profile, active tab in main-text colour, never an accent. The Games tab holds the quiz packs and the arcade boards.
 
 ## Stack
 
-Flutter 3.50 (Android). **Forui** component base (FScaffold, FBottomNavigationBar, FButton with pill-radius override) themed via custom `FColors` from this ramp; **flutter_animate** for motion; **home_widget** for home-screen widgets (the Glance Kotlin side is in `android/app/src/main/kotlin/.../widgets/`); tokens in `lib/theme.dart` (`Nest`), the couple's own values in `lib/session.dart`.
+Flutter 3.50 (Android). **Forui** component base (FScaffold, FBottomNavigationBar, FButton) themed via custom `FColors` from this ramp; **home_widget** for home-screen widgets (the Glance Kotlin side is in `android/app/src/main/kotlin/.../widgets/`); tokens in `lib/theme.dart` (`Nest`), display formatting in `lib/format.dart`, the couple's own values in `lib/session.dart`. Game boards share their chrome through `lib/games/game_shell.dart`.
 
 ## Provenance
 
-Built code-led from the user's pin; decision round held 2026-12-14 (assigned Painted Birdhouse, superseded by the pin). Home shipped after finish review: `disposition: fix` → three fixes (sender contrast, conversation topology, Deep-ramp turn line) → verdict `disposition: ship` covering the three fixes. Evidence: `.impeccable/review/` (phone-light, phone-dark, phone-dark-font13 + PROVENANCE.md).
+Visual world pinned by the user 2026-12-14 (`docs/product-spec.md` §17 and the board at `.impeccable/reference/pinned-design-language.png`). Home layout is the approved design of 2026-12-15 (wordmark and avatars, days and streak card, Daily Spark, partner note and doodle, next plan, game strip).
