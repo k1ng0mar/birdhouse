@@ -10,10 +10,15 @@ import 'package:path_provider/path_provider.dart';
 import 'api_client.dart';
 import 'demo_data.dart';
 import 'economy.dart';
-import 'game_sync.dart';
+import 'format.dart';
+import 'games/game_link.dart';
 import 'location.dart';
 import 'push.dart';
 import 'widget_bridge.dart';
+
+/// Leaves the shell for the sign-in screens; [everywhere] revokes every
+/// session of the account, not just this phone's.
+typedef SignOut = void Function({bool everywhere});
 
 /// What the server owns, mirrored into one place the screens read.
 ///
@@ -48,21 +53,6 @@ abstract final class Couple {
   /// My IANA timezone as the server has it.
   static String? timezone;
 
-  static const _months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
   /// First letter up: usernames are handles ("bird"), the UI says "Bird".
   static String display(String handle) => handle.isEmpty
       ? handle
@@ -87,8 +77,7 @@ abstract final class Couple {
         : DateTime.tryParse(me.togetherSince!);
     if (since != null) {
       sinceDate = since;
-      togetherSince =
-          '${since.day} ${_months[since.month - 1]} ${since.year}';
+      togetherSince = formatDate(since);
     }
   }
 
@@ -285,7 +274,8 @@ abstract final class Session {
       final plans = await api.plans(status: 'planned');
       final now = DateTime.now();
       final upcoming =
-          plans.where((p) => p.startsAt != null && p.startsAt!.isAfter(now))
+          plans
+              .where((p) => p.startsAt != null && p.startsAt!.isAfter(now))
               .toList()
             ..sort((a, b) => a.startsAt!.compareTo(b.startsAt!));
       if (upcoming.isNotEmpty) {
@@ -346,8 +336,10 @@ abstract final class Session {
   }
 
   /// Sign out of this session and leave nothing of the couple on the home
-  /// screen or on disk that the next person could read.
-  static Future<void> signOut() async {
+  /// screen or on disk that the next person could read. [everywhere]
+  /// revokes every session of this account on the server (audit H2), so a
+  /// lost phone is signed out too.
+  static Future<void> signOut({bool everywhere = false}) async {
     if (api.configured) {
       try {
         await PushService.disable();
@@ -355,7 +347,7 @@ abstract final class Session {
         // Firebase not in this build.
       }
       try {
-        await api.logout();
+        await (everywhere ? api.logoutAll() : api.logout());
       } on ApiException {
         // Offline or already revoked: forgetting locally is still correct.
       }

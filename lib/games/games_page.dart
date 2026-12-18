@@ -1,23 +1,34 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
-// Game boards from batches 1 to 6. Most play locally; Four in a Row,
-// Battleship, Guess Who and Maze Chase also play across two phones.
-import 'game_boards.dart';
-import 'game_boards2.dart';
-import 'game_boards3.dart';
-import 'game_boards4.dart';
-import 'game_boards5.dart';
-import 'game_boards6.dart';
+import '../api_client.dart';
+import '../quiz_pages.dart';
+import '../session.dart';
+import '../theme.dart';
+import '../widgets.dart';
+import 'battleship.dart';
+import 'block_bloom.dart';
+import 'charades.dart';
+import 'chess.dart';
+import 'crushwords.dart';
+import 'darts_301.dart';
+import 'dots_and_boxes.dart';
+import 'find_the_match.dart';
+import 'four_in_a_row.dart';
+import 'game_2048.dart';
+import 'game_link.dart';
+import 'guess_who.dart';
+import 'hangman.dart';
 import 'maze_chase.dart';
-import 'quiz_pages.dart';
-import 'theme.dart';
-import 'api_client.dart';
-import 'game_sync.dart';
-import 'session.dart';
-import 'widgets.dart';
+import 'number_connect.dart';
+import 'pairfall.dart';
+import 'shikaku.dart';
+import 'sling_puck.dart';
+import 'table_tennis.dart';
+import 'tower_together.dart';
+import 'word_connect.dart';
 
 /// Games, approved design 2026-12-15: the arcade tile grid with Quizzes
 /// first opening its own section. The All / Your turn / Answered tabs live
@@ -34,94 +45,205 @@ class GamesPage extends StatefulWidget {
 
 enum _Tone { black, cobalt, tangerine, muted }
 
+/// One game: its server kind (GAME_KINDS in server/src/house.rs), the tile,
+/// and the board it opens. [linked] is the two-phone board for kinds the
+/// server referees; the rest are pass-and-play.
 class _Game {
+  final String kind;
   final String name;
   final String mode; // 'Co-op' or 'Versus'
   final _Tone tone;
   final IconData? icon;
   final String? glyph;
-  final bool twoPhones;
+  final Widget Function() page;
+  final Widget Function(GameLink link)? linked;
   const _Game(
+    this.kind,
     this.name,
     this.mode,
     this.tone, {
+    required this.page,
     this.icon,
     this.glyph,
-    this.twoPhones = false,
+    this.linked,
   });
+
+  bool get twoPhones => linked != null;
 }
 
-const _games = [
-  _Game('Pairfall', 'Co-op', _Tone.cobalt, icon: Icons.grid_on),
-  _Game('2048', 'Co-op', _Tone.muted, glyph: '2048'),
+final _games = [
   _Game(
+    'pairfall',
+    'Pairfall',
+    'Co-op',
+    _Tone.cobalt,
+    icon: Icons.grid_on,
+    page: PairfallPage.new,
+  ),
+  _Game(
+    '2048',
+    '2048',
+    'Co-op',
+    _Tone.muted,
+    glyph: '2048',
+    page: Game2048Page.new,
+  ),
+  _Game(
+    'block_bloom',
     'Block Bloom',
     'Co-op',
     _Tone.tangerine,
     icon: Icons.local_florist,
+    page: BlockBloomPage.new,
   ),
-  _Game('Charades', 'Co-op', _Tone.muted, icon: Icons.gesture),
   _Game(
+    'charades',
+    'Charades',
+    'Co-op',
+    _Tone.muted,
+    icon: Icons.gesture,
+    page: CharadesPage.new,
+  ),
+  _Game(
+    'tower_together',
     'Tower Together',
     'Co-op',
     _Tone.cobalt,
     icon: Icons.layers_outlined,
+    page: TowerTogetherPage.new,
   ),
-  _Game('Word Connect', 'Co-op', _Tone.muted, glyph: 'Aa'),
   _Game(
+    'word_connect',
+    'Word Connect',
+    'Co-op',
+    _Tone.muted,
+    glyph: 'Aa',
+    page: WordConnectPage.new,
+  ),
+  _Game(
+    'shikaku',
     'Shikaku',
     'Co-op',
     _Tone.cobalt,
     icon: Icons.dashboard_outlined,
+    page: ShikakuPage.new,
   ),
-  _Game('Crushwords', 'Versus', _Tone.tangerine, glyph: 'W'),
-  _Game('Sling Puck', 'Versus', _Tone.muted, icon: Icons.adjust),
-  _Game('Find the Match', 'Versus', _Tone.cobalt, icon: Icons.search),
   _Game(
+    'crushwords',
+    'Crushwords',
+    'Versus',
+    _Tone.tangerine,
+    glyph: 'W',
+    page: CrushwordsPage.new,
+  ),
+  _Game(
+    'sling_puck',
+    'Sling Puck',
+    'Versus',
+    _Tone.muted,
+    icon: Icons.adjust,
+    page: SlingPuckPage.new,
+  ),
+  _Game(
+    'find_the_match',
+    'Find the Match',
+    'Versus',
+    _Tone.cobalt,
+    icon: Icons.search,
+    page: FindMatchPage.new,
+  ),
+  _Game(
+    'four_in_a_row',
     'Four in a Row',
     'Versus',
     _Tone.muted,
     glyph: '●●●●',
-    twoPhones: true,
+    page: FourInRowPage.new,
+    linked: _fourInRowPageLinked,
   ),
-  _Game('Chess', 'Versus', _Tone.black, glyph: '♞'),
-  _Game('Number Connect', 'Versus', _Tone.tangerine, glyph: '8'),
-  _Game('Hangman', 'Versus', _Tone.muted, glyph: '_ _ _'),
   _Game(
+    'chess',
+    'Chess',
+    'Versus',
+    _Tone.black,
+    glyph: '♞',
+    page: ChessPage.new,
+  ),
+  _Game(
+    'number_connect',
+    'Number Connect',
+    'Versus',
+    _Tone.tangerine,
+    glyph: '8',
+    page: NumberConnectPage.new,
+  ),
+  _Game(
+    'hangman',
+    'Hangman',
+    'Versus',
+    _Tone.muted,
+    glyph: '_ _ _',
+    page: HangmanPage.new,
+  ),
+  _Game(
+    'table_tennis',
     'Table Tennis',
     'Versus',
     _Tone.cobalt,
     icon: Icons.sports_tennis,
+    page: TableTennisPage.new,
   ),
-  _Game('Darts 301', 'Versus', _Tone.muted, glyph: '301'),
   _Game(
+    'darts_301',
+    'Darts 301',
+    'Versus',
+    _Tone.muted,
+    glyph: '301',
+    page: Darts301Page.new,
+  ),
+  _Game(
+    'dots_and_boxes',
     'Dots and Boxes',
     'Versus',
     _Tone.tangerine,
     icon: Icons.grid_on,
+    page: DotsBoxesPage.new,
   ),
   _Game(
+    'battleship',
     'Battleship',
     'Versus',
     _Tone.cobalt,
     icon: Icons.directions_boat,
-    twoPhones: true,
+    page: BattleshipPage.new,
+    linked: _battleshipPageLinked,
   ),
   _Game(
+    'guess_who',
     'Guess Who?',
     'Versus',
     _Tone.muted,
     icon: Icons.face,
-    twoPhones: true,
+    page: GuessWhoPage.new,
+    linked: _guessWhoPageLinked,
   ),
   _Game(
+    'maze_chase',
     'Maze Chase',
     'Versus',
     _Tone.black,
     icon: Icons.blur_circular,
-    twoPhones: true,
+    page: MazeChasePage.new,
+    linked: _mazeChasePageLinked,
   ),
 ];
+
+Widget _fourInRowPageLinked(GameLink link) => FourInRowPage(link: link);
+Widget _battleshipPageLinked(GameLink link) => BattleshipPage(link: link);
+Widget _guessWhoPageLinked(GameLink link) => GuessWhoPage(link: link);
+Widget _mazeChasePageLinked(GameLink link) => MazeChasePage(link: link);
+
+final _gameByKind = {for (final g in _games) g.kind: g};
 
 class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   List<GameInfo> _invites = const [];
@@ -173,11 +295,11 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
       setState(() {
         _invites = [
           for (final g in invited)
-            if (_linkable(g.kind)) g,
+            if (_gameByKind[g.kind]?.twoPhones ?? false) g,
         ];
         _opens = [
           for (final g in active)
-            if (_linkable(g.kind)) g,
+            if (_gameByKind[g.kind]?.twoPhones ?? false) g,
         ];
       });
     } on ApiException {
@@ -222,7 +344,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   }
 
   Future<void> _play(String kind, GameLink link) async {
-    final page = _linkedPage(kind, link);
+    final page = _gameByKind[kind]?.linked?.call(link);
     if (page == null || !mounted) {
       link.close();
       return;
@@ -330,10 +452,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
                   tone: game.tone,
                   icon: game.icon,
                   glyph: game.glyph,
-                  onTap: () {
-                    final page = _pageFor(game.name);
-                    if (page != null) _open(page);
-                  },
+                  onTap: () => _open(game.page()),
                 ),
             ],
           ),
@@ -611,71 +730,4 @@ class _Tile extends StatelessWidget {
   }
 }
 
-/// The board behind a game tile. Every game in `_games` has one; a name with
-/// no board opens nothing instead of a stand-in screen.
-Widget? _pageFor(String name) => switch (name) {
-  'Four in a Row' => const FourInRowPage(),
-  'Find the Match' => const FindMatchPage(),
-  'Dots and Boxes' => const DotsBoxesPage(),
-  'Tower Together' => const TowerTogetherPage(),
-  '2048' => const Game2048Page(),
-  'Block Bloom' => const BlockBloomPage(),
-  'Hangman' => const HangmanPage(),
-  'Number Connect' => const NumberConnectPage(),
-  'Pairfall' => const PairfallPage(),
-  'Charades' => const CharadesPage(),
-  'Word Connect' => const WordConnectPage(),
-  'Darts 301' => const Darts301Page(),
-  'Crushwords' => const CrushwordsPage(),
-  'Sling Puck' => const SlingPuckPage(),
-  'Table Tennis' => const TableTennisPage(),
-  'Chess' => const ChessPage(),
-  'Shikaku' => const ShikakuPage(),
-  'Battleship' => const BattleshipPage(),
-  'Guess Who?' => const GuessWhoPage(),
-  'Maze Chase' => const MazeChasePage(),
-  _ => null,
-};
-
-/// Kinds with a linked two-phone board; other game invites stay hidden until
-/// their board can be opened here.
-bool _linkable(String kind) =>
-    kind == 'four_in_a_row' ||
-    kind == 'battleship' ||
-    kind == 'guess_who' ||
-    kind == 'maze_chase';
-
-/// The board for a server-linked kind, or null when it is not available.
-Widget? _linkedPage(String kind, GameLink link) => switch (kind) {
-  'four_in_a_row' => FourInRowPage(link: link),
-  'battleship' => BattleshipPage(link: link),
-  'guess_who' => GuessWhoPage(link: link),
-  'maze_chase' => MazeChasePage(link: link),
-  _ => null,
-};
-
-/// Server kinds (GAME_KINDS in server/src/house.rs) by display name.
-const _kindTitles = {
-  'pairfall': 'Pairfall',
-  '2048': '2048',
-  'block_bloom': 'Block Bloom',
-  'charades': 'Charades',
-  'tower_together': 'Tower Together',
-  'four_in_a_row': 'Four in a Row',
-  'sling_puck': 'Sling Puck',
-  'crushwords': 'Crushwords',
-  'find_the_match': 'Find the Match',
-  'chess': 'Chess',
-  'dots_and_boxes': 'Dots and Boxes',
-  'number_connect': 'Number Connect',
-  'hangman': 'Hangman',
-  'table_tennis': 'Table Tennis',
-  'darts_301': 'Darts 301',
-  'word_connect': 'Word Connect',
-  'shikaku': 'Shikaku',
-  'battleship': 'Battleship',
-  'guess_who': 'Guess Who?',
-  'maze_chase': 'Maze Chase',
-};
-
-String _titleOf(String kind) => _kindTitles[kind] ?? kind;
+String _titleOf(String kind) => _gameByKind[kind]?.name ?? kind;

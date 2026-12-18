@@ -1,16 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:forui/forui.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:forui/forui.dart';
 
 import 'api_client.dart';
 import 'app_config.dart';
-import 'draw_page.dart';
-import 'games_page.dart';
-import 'home_page.dart';
 import 'auth_pages.dart';
+import 'draw_page.dart';
+import 'games/games_page.dart';
+import 'home_page.dart';
 import 'plans_page.dart';
 import 'profile_page.dart';
 import 'push.dart';
@@ -25,13 +25,13 @@ Future<void> main() async {
 
 bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-/// A widget tap carries `birdhouse://widget/<kind>`. Canvas opens Draw,
-/// plans and memories open Plans; everything else is about today and lands
-/// on Home.
+/// A widget tap carries `birdhouse://widget/<kind>`. Canvas and love note
+/// open Draw (where notes are written and read, as a `note` push does), plans
+/// and memories open Plans; everything else is about today and lands on Home.
 int tabForWidget(Uri? uri) {
   if (uri == null || uri.host != 'widget' || uri.pathSegments.isEmpty) return 0;
   return switch (uri.pathSegments.first) {
-    'canvas' => 1,
+    'canvas' || 'love-note' => 1,
     'plans-countdown' || 'memories' => 3,
     _ => 0,
   };
@@ -72,7 +72,7 @@ class BirdhouseShell extends StatefulWidget {
   final int initialTab;
 
   /// Back to the sign-in screens; the gate owns that switch.
-  final VoidCallback onSignOut;
+  final SignOut onSignOut;
 
   const BirdhouseShell({
     super.key,
@@ -358,8 +358,8 @@ class _GateState extends State<_Gate> {
     });
   }
 
-  Future<void> _signOut() async {
-    await Session.signOut();
+  Future<void> _signOut({bool everywhere = false}) async {
+    await Session.signOut(everywhere: everywhere);
     if (!mounted) return;
     setState(() {
       _phase = _Phase.auth;
@@ -385,7 +385,8 @@ class _GateState extends State<_Gate> {
       ),
       _Phase.shell => BirdhouseShell(
         initialTab: _tab,
-        onSignOut: () => unawaited(_signOut()),
+        onSignOut: ({everywhere = false}) =>
+            unawaited(_signOut(everywhere: everywhere)),
       ),
       _Phase.auth => AuthFlow(
         startAtPairing: _pairingOnly,

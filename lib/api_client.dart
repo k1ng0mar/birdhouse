@@ -80,7 +80,8 @@ class ApiException implements Exception {
     'server_managed_game' => 'The server decides when this game ends.',
     'invalid_move' => 'That move is not valid for this game.',
     'invalid_secret' => 'That private setup is not valid.',
-    'match_in_progress' => 'A Maze Chase match is already open. Open the tile to rejoin it.',
+    'match_in_progress' =>
+      'A Maze Chase match is already open. Open the tile to rejoin it.',
     'no_match' => 'This Maze Chase match is no longer running.',
     'invalid_map' => 'Pick a map from the three Maze Chase maps.',
     'invalid_role' => 'Pick Chase or Run for round one.',
@@ -338,15 +339,14 @@ class QuizPackSummary {
     this.inSyncPercent,
   );
 
-  factory QuizPackSummary.fromJson(Map<String, dynamic> j) =>
-      QuizPackSummary(
-        j['id'] as String,
-        j['title'] as String? ?? '',
-        (j['question_count'] as num?)?.toInt() ?? 0,
-        j['my_done'] as bool? ?? false,
-        j['partner_done'] as bool? ?? false,
-        (j['in_sync_percent'] as num?)?.toInt(),
-      );
+  factory QuizPackSummary.fromJson(Map<String, dynamic> j) => QuizPackSummary(
+    j['id'] as String,
+    j['title'] as String? ?? '',
+    (j['question_count'] as num?)?.toInt() ?? 0,
+    j['my_done'] as bool? ?? false,
+    j['partner_done'] as bool? ?? false,
+    (j['in_sync_percent'] as num?)?.toInt(),
+  );
 }
 
 /// One question of a quiz pack: prompt and the options to pick from.
@@ -509,9 +509,8 @@ class EconomySummary {
     for (final e in earnRaw.entries) {
       if (e.value is num) earn[e.key] = (e.value as num).toInt();
     }
-    EcoLevel lvl(String key) => EcoLevel.fromJson(
-      (levels[key] as Map<String, dynamic>?) ?? const {},
-    );
+    EcoLevel lvl(String key) =>
+        EcoLevel.fromJson((levels[key] as Map<String, dynamic>?) ?? const {});
     return EconomySummary(
       (coins['you'] as num?)?.toInt() ?? 0,
       (coins['partner'] as num?)?.toInt() ?? 0,
@@ -878,6 +877,7 @@ class MazeSnapshot {
   final int surgeMs;
   final int surgeReadyMs;
   final List<int> stun;
+
   /// Who runs this round, as a slot: 0 is the creator, 1 the partner. Slots
   /// rather than ids, so one broadcast serves both screens.
   final int runnerSlot;
@@ -1006,12 +1006,7 @@ class MazeSession {
   final Map<String, dynamic>? saved;
   final int? slot;
 
-  const MazeSession({
-    required this.map,
-    this.snapshot,
-    this.saved,
-    this.slot,
-  });
+  const MazeSession({required this.map, this.snapshot, this.saved, this.slot});
 
   factory MazeSession.fromJson(Map<String, dynamic> j) => MazeSession(
     map: MazeMap.fromJson(
@@ -1131,11 +1126,7 @@ class BirdhouseApi {
     final json = await _call(
       'POST',
       '/v1/auth/register',
-      body: {
-        'username': username,
-        'password': password,
-        if (timezone != null) 'timezone': timezone,
-      },
+      body: {'username': username, 'password': password, 'timezone': ?timezone},
       auth: false,
     );
     await _storeTokens(json['tokens'] as Map<String, dynamic>);
@@ -1162,9 +1153,9 @@ class BirdhouseApi {
       j['disconnected'] as bool? ?? false,
       partner?['username'] as String?,
       partnerOnline: partner?['online'] as bool? ?? false,
-      partnerLastSeen:
-          DateTime.tryParse(partner?['last_seen_at'] as String? ?? '')
-              ?.toLocal(),
+      partnerLastSeen: DateTime.tryParse(
+        partner?['last_seen_at'] as String? ?? '',
+      )?.toLocal(),
       togetherSince: j['together_since'] as String?,
       anniversary: j['anniversary'] as String?,
       daysTogether: (j['days_together'] as num?)?.toInt(),
@@ -1286,7 +1277,7 @@ class BirdhouseApi {
         'notes': notes,
         'location': location,
         'starts_at': startsAt.toUtc().toIso8601String(),
-        if (status != null) 'status': status,
+        'status': ?status,
       },
     ),
   );
@@ -1307,7 +1298,7 @@ class BirdhouseApi {
         'notes': notes,
         'location': location,
         'starts_at': startsAt.toUtc().toIso8601String(),
-        if (status != null) 'status': status,
+        'status': ?status,
       },
     ),
   );
@@ -1350,7 +1341,7 @@ class BirdhouseApi {
         'title': title,
         'notes': notes,
         'target_date': targetDate,
-        if (done != null) 'done': done,
+        'done': ?done,
       },
     ),
   );
@@ -1399,7 +1390,7 @@ class BirdhouseApi {
         'title': title,
         'body': body,
         'happened_on': happenedOn,
-        if (mediaIds != null) 'media_ids': mediaIds,
+        'media_ids': ?mediaIds,
       },
     ),
   );
@@ -1437,7 +1428,14 @@ class BirdhouseApi {
     );
   }
 
-  Future<void> deleteMedia(String id) => _call('DELETE', '/v1/media/$id');
+  /// Deletes an upload whose owner (a drawing or memory) failed to save, so
+  /// the failure leaves no orphan object in the bucket. Best effort: the
+  /// caller is already reporting the original error.
+  Future<void> discardMedia(String id) async {
+    try {
+      await _call('DELETE', '/v1/media/$id');
+    } catch (_) {}
+  }
 
   // --- house: drawings ---
 
@@ -1667,7 +1665,7 @@ class BirdhouseApi {
         'kind': kind,
         'state': state,
         'first_turn': firstTurn,
-        if (secret != null) 'secret': secret,
+        'secret': ?secret,
       },
     ),
   );
@@ -1743,7 +1741,7 @@ class BirdhouseApi {
     await _call(
       'POST',
       '/v1/games/$id/finish',
-      body: {'winner': winner, if (state != null) 'state': state},
+      body: {'winner': winner, 'state': ?state},
     ),
   );
 
@@ -1771,8 +1769,7 @@ class BirdhouseApi {
       _call('POST', '/v1/games/$id/maze/input', body: {'inputs': inputs});
 
   /// Keeps this phone counted as present for the pause and cleanup rules.
-  Future<void> mazeBeat(String id) =>
-      _call('POST', '/v1/games/$id/maze/beat');
+  Future<void> mazeBeat(String id) => _call('POST', '/v1/games/$id/maze/beat');
 
   // --- WebSocket: canvas strokes, presence and game events ---
 

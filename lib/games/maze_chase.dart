@@ -2,15 +2,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
-import 'api_client.dart';
-import 'game_boards.dart';
-import 'game_sync.dart';
-import 'session.dart';
-import 'theme.dart';
-import 'widgets.dart';
+import '../api_client.dart';
+import '../format.dart';
+import '../session.dart';
+import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
+import 'game_shell.dart';
 
 /// Game 20, Maze Chase (build spec 2026-12-16). Asymmetric Pac-Man style
 /// chase live across two phones: one player runs a single character, the
@@ -135,16 +136,12 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
       DeviceOrientation.landscapeLeft,
       DeviceOrientation.landscapeRight,
     ]);
-    await SystemChrome.setEnabledSystemUIMode(
-      SystemUiMode.immersiveSticky,
-    );
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
   static Future<void> _leaveLandscape() async {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    await SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-    ]);
+    await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   }
 
   // --- match lifecycle ---
@@ -345,9 +342,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
       _snapshot = snap;
       _snapshotAt = DateTime.now();
       if (showBanner) {
-        _bannerUntil = DateTime.now().add(
-          const Duration(milliseconds: 2200),
-        );
+        _bannerUntil = DateTime.now().add(const Duration(milliseconds: 2200));
       }
       _reconcile();
     });
@@ -449,7 +444,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
 
   String get _partnerLabel => Couple.partnerName;
 
-  Map<String, dynamic> _snapshotFromSaved(Map<String, dynamic>? saved) =>
+  MazeSnapshot _snapshotFromSaved(Map<String, dynamic>? saved) =>
       MazeSnapshot.finished(saved ?? const {}, mySlot: _slot);
 
   // --- prediction ---
@@ -486,11 +481,8 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
       final local = _mine[ch.id];
       final serverPos = _cellOffsetOf(map, ch.cell, ch.frac, ch.dir);
       if (local == null) {
-        _mine[ch.id] = _Predicted(
-          cell: ch.cell,
-          frac: ch.frac,
-          dir: ch.dir,
-        )..setOffset(Offset.zero);
+        _mine[ch.id] = _Predicted(cell: ch.cell, frac: ch.frac, dir: ch.dir)
+          ..setOffset(Offset.zero);
         continue;
       }
       final localPos = _cellOffsetOf(map, local.cell, local.frac, local.dir);
@@ -638,7 +630,9 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
   void _dash() {
     final id = _gameId;
     if (id == null) return;
-    if ((_snapshot?.dashCharges ?? 0) == 0) return; // nothing to spend, no error
+    if ((_snapshot?.dashCharges ?? 0) == 0) {
+      return; // nothing to spend, no error
+    }
     unawaited(
       api
           .mazeInput(id, [
@@ -741,22 +735,12 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
         // sheet is asked for rather than polling them during play.
         await _loadRecent();
         if (!mounted) return;
-        await showGameSheet(context, 'Recent turns', [
-          if (_recent.isEmpty)
-            Text(
-              'Nothing yet. The first orb decides the pace.',
-              style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
-            )
-          else
-            for (final line in _recent.reversed.take(10))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Text(
-                  line,
-                  style: Nest.ui(15, 20, FontWeight.w500, color: Nest.n300),
-                ),
-              ),
-        ]);
+        await showRecentTurns(
+          context,
+          _recent,
+          empty: 'Nothing yet. The first orb decides the pace.',
+          limit: 10,
+        );
       case 'resign':
         await _resign();
     }
@@ -797,7 +781,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
       'The cherry drops in the middle at 30 seconds and again at 75, and '
       'either side can take it. A ghost gets a burst of speed. The runner '
       'gets power mode and can eat a ghost, sending it back to the centre, '
-      'stunned.';\n
+      'stunned.';
 
   // --- layout helpers ---
 
@@ -806,10 +790,12 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
     final Widget screen;
     if (_invited) {
       screen = _Lobby(
-        mapName: _mapChoices.firstWhere(
-          (m) => m.$1 == _chosenMap,
-          orElse: () => _mapChoices.first,
-        ).$2,
+        mapName: _mapChoices
+            .firstWhere(
+              (m) => m.$1 == _chosenMap,
+              orElse: () => _mapChoices.first,
+            )
+            .$2,
         role: _chosenRole,
         onCancel: _cancelInvite,
       );
@@ -858,9 +844,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
   Widget _board(BuildContext context, MazeSnapshot snap) {
     final map = _map;
     if (map == null) {
-      return const Center(
-        child: CircularProgressIndicator(color: Nest.n400),
-      );
+      return const Center(child: CircularProgressIndicator(color: Nest.n400));
     }
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -899,7 +883,9 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
                 ),
               ),
               if (snap.phase == 'countdown' || snap.phase == 'lobby')
-                Positioned.fill(child: _Countdown(snapshot: snap, iRun: _iRun)),
+                Positioned.fill(
+                  child: _Countdown(snapshot: snap, iRun: _iRun),
+                ),
               if (_bannerUntil != null &&
                   DateTime.now().isBefore(_bannerUntil!) &&
                   (snap.banner ?? '').isNotEmpty &&
@@ -981,12 +967,8 @@ class _Predicted {
   /// server disagreement glides away instead of snapping.
   Offset offset = Offset.zero;
 
-  _Predicted({
-    required this.cell,
-    required this.frac,
-    this.dir,
-    this.wanted,
-  }) : offset = Offset.zero;
+  _Predicted({required this.cell, required this.frac, this.dir, this.wanted})
+    : offset = Offset.zero;
 
   /// Corrections fade rather than jump. A correction bigger than a couple of
   /// cells is dropped: at that point the server is simply right.
@@ -1141,8 +1123,12 @@ class _MazePainter extends CustomPainter {
       (size.width - boardW) / 2,
       (size.height - boardH) / 2,
     );
-    Rect cellRect(int col, int row) =>
-        Rect.fromLTWH(origin.dx + col * cell, origin.dy + row * cell, cell, cell);
+    Rect cellRect(int col, int row) => Rect.fromLTWH(
+      origin.dx + col * cell,
+      origin.dy + row * cell,
+      cell,
+      cell,
+    );
 
     // The board itself: a dark panel with a heavy cobalt maze.
     canvas.drawRRect(
@@ -1185,11 +1171,7 @@ class _MazePainter extends CustomPainter {
         cell * 0.30,
         Paint()..color = Nest.citron.withValues(alpha: 0.16),
       );
-      canvas.drawCircle(
-        centre,
-        cell * 0.135,
-        Paint()..color = Nest.citron,
-      );
+      canvas.drawCircle(centre, cell * 0.135, Paint()..color = Nest.citron);
     }
 
     // The exit: fixed, visible from the start, grey while locked and green
@@ -1208,10 +1190,7 @@ class _MazePainter extends CustomPainter {
         ..lineTo(r.center.dx + r.width * 0.16, r.center.dy)
         ..lineTo(r.center.dx, r.center.dy + r.height * 0.2)
         ..close();
-      canvas.drawPath(
-        arrow,
-        Paint()..color = exitOpen ? Nest.n950 : Nest.n300,
-      );
+      canvas.drawPath(arrow, Paint()..color = exitOpen ? Nest.n950 : Nest.n300);
     }
 
     // The contested cherry, at orb scale and only a little bigger.
@@ -1346,12 +1325,19 @@ class _MazePainter extends CustomPainter {
   void _stars(Canvas canvas, Offset centre, double cell) {
     for (var i = 0; i < 3; i++) {
       final angle = i * 2.1;
-      final at = centre + Offset(math.cos(angle), math.sin(angle)) * cell * 0.42;
+      final at =
+          centre + Offset(math.cos(angle), math.sin(angle)) * cell * 0.42;
       canvas.drawCircle(at, cell * 0.045, Paint()..color = Nest.citron);
     }
   }
 
-  void _label(Canvas canvas, Offset centre, double cell, String name, Color colour) {
+  void _label(
+    Canvas canvas,
+    Offset centre,
+    double cell,
+    String name,
+    Color colour,
+  ) {
     final painter = TextPainter(
       text: TextSpan(
         text: name,
@@ -1377,15 +1363,17 @@ class _MazePainter extends CustomPainter {
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(box.left + box.width * 0.3, box.bottom - 1.5, box.width * 0.4, 3),
+        Rect.fromLTWH(
+          box.left + box.width * 0.3,
+          box.bottom - 1.5,
+          box.width * 0.4,
+          3,
+        ),
         const Radius.circular(2),
       ),
       Paint()..color = colour,
     );
-    painter.paint(
-      canvas,
-      Offset(box.left + pad, box.top + pad * 0.6),
-    );
+    painter.paint(canvas, Offset(box.left + pad, box.top + pad * 0.6));
   }
 
   /// The fixed cells are authored into the grid by the server, so the client
@@ -1420,7 +1408,7 @@ class _Hud extends StatelessWidget {
 
   String get _clock {
     final secs = (snapshot.clockMs / 1000).ceil().clamp(0, 999).toInt();
-    return '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+    return formatClock(secs);
   }
 
   @override
@@ -1431,9 +1419,7 @@ class _Hud extends StatelessWidget {
     // tangerine when they run, or the viewer cobalt when they chase.
     final runnerName = iRun ? Couple.selfName : partnerName;
     final chaserName = iRun ? partnerName : Couple.selfName;
-    final chaserColor = iRun
-        ? Nest.partnerB(context)
-        : Nest.partnerA(context);
+    final chaserColor = iRun ? Nest.partnerB(context) : Nest.partnerA(context);
     // The row is width-limited on a phone held sideways, so the names take
     // what is left after the fixed pills rather than forcing an overflow.
     return Row(
@@ -1443,25 +1429,15 @@ class _Hud extends StatelessWidget {
           style: Nest.display(18, 22, FontWeight.w800, color: Nest.n0),
         ),
         const SizedBox(width: 10),
-        Flexible(
-          child: _chip(runnerName, Nest.citron, dark: true),
-        ),
+        Flexible(child: _chip(runnerName, Nest.citron, dark: true)),
         const SizedBox(width: 6),
-        Flexible(
-          child: _chip(chaserName, chaserColor, dark: iRun || isDark),
-        ),
+        Flexible(child: _chip(chaserName, chaserColor, dark: iRun || isDark)),
         const Spacer(),
         _pill('R${snapshot.round}'),
         const SizedBox(width: 6),
-        _pill(
-          _clock,
-          red: snapshot.clockMs < 15_000,
-        ),
+        _pill(_clock, red: snapshot.clockMs < 15_000),
         const SizedBox(width: 6),
-        _pill(
-          snapshot.exitOpen ? 'OPEN' : 'LOCKED',
-          green: snapshot.exitOpen,
-        ),
+        _pill(snapshot.exitOpen ? 'OPEN' : 'LOCKED', green: snapshot.exitOpen),
         const SizedBox(width: 6),
         _pill('${snapshot.orbsBanked}/${snapshot.orbsToOpen}'),
         const Spacer(),
@@ -1482,11 +1458,7 @@ class _Hud extends StatelessWidget {
                 borderRadius: BorderRadius.circular(13),
                 border: Border.all(color: colors.border),
               ),
-              child: Icon(
-                Icons.more_horiz,
-                size: 22,
-                color: colors.foreground,
-              ),
+              child: Icon(Icons.more_horiz, size: 22, color: colors.foreground),
             ),
           ),
         ),
@@ -1594,9 +1566,7 @@ class _Banner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       decoration: BoxDecoration(
-        color: dark
-            ? Nest.n950.withValues(alpha: 0.9)
-            : Nest.n0,
+        color: dark ? Nest.n950.withValues(alpha: 0.9) : Nest.n0,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -1707,10 +1677,7 @@ class _AbilityMeter extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 3),
-        Text(
-          caption,
-          style: Nest.ui(9, 12, FontWeight.w700, color: Nest.n500),
-        ),
+        Text(caption, style: Nest.ui(9, 12, FontWeight.w700, color: Nest.n500)),
       ],
     );
   }
@@ -1778,7 +1745,8 @@ class _RoundCard extends StatelessWidget {
     final reason = result?['reason'] as String? ?? 'time';
     final chaserWon = (result?['winner_role'] as String?) == 'chaser';
     final secs = ((result?['time_ms'] as num?)?.toInt() ?? 0) ~/ 1000;
-    final orbs = (result?['orbs_banked'] as num?)?.toInt() ?? snapshot.orbsBanked;
+    final orbs =
+        (result?['orbs_banked'] as num?)?.toInt() ?? snapshot.orbsBanked;
     final wins = snapshot.wins;
     final myWins = mySlot < wins.length ? wins[mySlot] : 0;
     final theirWins = (1 - mySlot) < wins.length ? wins[1 - mySlot] : 0;
@@ -1812,12 +1780,20 @@ class _RoundCard extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     headline,
-                    style: Nest.display(26, 30, FontWeight.w800, color: Nest.n950),
+                    style: Nest.display(
+                      26,
+                      30,
+                      FontWeight.w800,
+                      color: Nest.n950,
+                    ),
                   ),
                   const SizedBox(height: 14),
                   Row(
                     children: [
-                      _stat('${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}', chaserWon ? 'Capture time' : 'Escape time'),
+                      _stat(
+                        formatClock(secs),
+                        chaserWon ? 'Capture time' : 'Escape time',
+                      ),
                       const SizedBox(width: 18),
                       _stat('$orbs/${snapshot.orbsToOpen}', 'Orbs banked'),
                       const SizedBox(width: 18),
@@ -1879,14 +1855,8 @@ class _RoundCard extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      Text(
-        value,
-        style: Nest.ui(16, 20, FontWeight.w700, color: Nest.n950),
-      ),
-      Text(
-        label,
-        style: Nest.ui(10, 13, FontWeight.w500, color: Nest.n500),
-      ),
+      Text(value, style: Nest.ui(16, 20, FontWeight.w700, color: Nest.n950)),
+      Text(label, style: Nest.ui(10, 13, FontWeight.w500, color: Nest.n500)),
     ],
   );
 }
@@ -1940,7 +1910,12 @@ class _MatchResult extends StatelessWidget {
                   const SizedBox(height: 6),
                   Text(
                     headline,
-                    style: Nest.display(28, 32, FontWeight.w800, color: Nest.n950),
+                    style: Nest.display(
+                      28,
+                      32,
+                      FontWeight.w800,
+                      color: Nest.n950,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -2050,7 +2025,12 @@ class _Setup extends StatelessWidget {
                 children: [
                   Text(
                     'Maze Chase',
-                    style: Nest.display(24, 28, FontWeight.w800, color: Nest.n950),
+                    style: Nest.display(
+                      24,
+                      28,
+                      FontWeight.w800,
+                      color: Nest.n950,
+                    ),
                   ),
                   const Spacer(),
                   GestureDetector(

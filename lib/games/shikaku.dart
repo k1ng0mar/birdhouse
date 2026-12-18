@@ -1,22 +1,18 @@
+/// Shikaku, co-op rectangle partition (game 17): drag a rectangle around a
+/// numbered clue, its area must equal the clue, and together the rectangles
+/// cover the board exactly. Rectangles keep the colour of whoever placed
+/// them. Boards grow in both directions: Easy 5×6, Medium 7×8, Hard 8×9.
+library;
+
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
 
-import 'game_boards.dart';
-import 'session.dart';
+import '../session.dart';
+import '../theme.dart';
+import 'game_shell.dart';
 import 'shikaku_logic.dart';
-import 'theme.dart';
-
-/// Game boards batch 5: Shikaku, game 17, raised by Umar from the
-/// Offline Games study. Co-op rectangle partition: drag a rectangle
-/// around a numbered clue, its area must equal the clue, together the
-/// rectangles cover the board exactly. Rectangles keep the colour of
-/// whoever placed them. Same shell, standard menu, no nav in game.
-/// Boards grow in both directions rather than staying square: Easy 5×6,
-/// Medium 7×8, Hard 8×9.
-/// shortcut: local pass-and-play on one device, wire to the Rust
-/// realtime backend so partners solve from their own phones.
 
 enum _Difficulty {
   easy('Easy', 5, 6, 8, 4),
@@ -425,8 +421,12 @@ class _ShikakuPainter extends CustomPainter {
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(pad * 0.45, pad * 0.45, size.width - pad * 0.9,
-            size.height - pad * 0.9),
+        Rect.fromLTWH(
+          pad * 0.45,
+          pad * 0.45,
+          size.width - pad * 0.9,
+          size.height - pad * 0.9,
+        ),
         const Radius.circular(24),
       ),
       Paint()..color = Nest.n950,
@@ -477,8 +477,7 @@ class _ShikakuPainter extends CustomPainter {
       );
       canvas.drawRRect(
         r,
-        Paint()
-          ..color = _playerColor(previewPlayer).withValues(alpha: 0.85),
+        Paint()..color = _playerColor(previewPlayer).withValues(alpha: 0.85),
       );
       canvas.drawRRect(
         r,
@@ -497,8 +496,8 @@ class _ShikakuPainter extends CustomPainter {
       final color = placedRect == null
           ? Colors.white
           : placedRect.player == 0
-              ? Colors.white
-              : Colors.black;
+          ? Colors.white
+          : Colors.black;
       final painter = TextPainter(
         text: TextSpan(
           text: '${clue.area}',

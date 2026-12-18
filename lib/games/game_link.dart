@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import 'api_client.dart';
+import '../api_client.dart';
 
 /// One game played from two phones: the server owns the board state, whose
 /// turn it is and the version a turn must name. A board holds one link,
@@ -19,12 +19,10 @@ class GameLink extends ChangeNotifier {
     this._myTurn,
     this._version,
     this._state, {
-    required bool isDraw,
-    required bool iWon,
-    Map<String, dynamic>? privateSecret,
-  }) : _isDraw = isDraw,
-       _iWon = iWon,
-       _privateSecret = privateSecret {
+    required this._isDraw,
+    required this._iWon,
+    this._privateSecret,
+  }) {
     _open.add(this);
     _listen();
   }
@@ -52,8 +50,7 @@ class GameLink extends ChangeNotifier {
       _wrap(await api.gameAccept(id));
 
   /// Reopens an active game this phone was already in.
-  static Future<GameLink> open(String id) async =>
-      _wrap(await api.gameGet(id));
+  static Future<GameLink> open(String id) async => _wrap(await api.gameGet(id));
 
   static GameLink _wrap(GameInfo g, {bool? host}) => GameLink._(
     g.id,
@@ -114,9 +111,7 @@ class GameLink extends ChangeNotifier {
   bool get invited => _status == 'invited';
   bool get active => _status == 'active';
   bool get over =>
-      _status == 'finished' ||
-      _status == 'declined' ||
-      _status == 'cancelled';
+      _status == 'finished' || _status == 'declined' || _status == 'cancelled';
 
   void _adopt(GameInfo g) {
     _status = g.status;
