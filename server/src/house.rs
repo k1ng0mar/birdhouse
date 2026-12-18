@@ -72,6 +72,17 @@ async fn partner_id(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Op
     Ok(row)
 }
 
+/// The partner, for actions that need one (starting a server-refereed game).
+pub(crate) async fn require_partner(
+    state: &AppState,
+    couple_id: Uuid,
+    me: Uuid,
+) -> ApiResult<Uuid> {
+    partner_id(state, couple_id, me)
+        .await?
+        .ok_or_else(|| ApiError::bad_request("no_partner"))
+}
+
 // ---------- love notes ----------
 
 #[derive(Deserialize)]
@@ -1001,13 +1012,41 @@ pub async fn memories_delete(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
+    let mut tx = state.pool.begin().await?;
+    let media_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT mm.media_id FROM memory_media mm JOIN memories m ON m.id = mm.memory_id
+         WHERE mm.memory_id = $1 AND m.couple_id = $2",
+    )
+    .bind(id)
+    .bind(couple_id)
+    .fetch_all(&mut *tx)
+    .await?;
     let deleted = sqlx::query("DELETE FROM memories WHERE id = $1 AND couple_id = $2")
         .bind(id)
         .bind(couple_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     if deleted.rows_affected() == 0 {
         return Err(ApiError::not_found());
+    }
+    // The memory's photos go with it, like a drawing's PNG does, unless
+    // something else in the house still shows them.
+    let orphans: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM media_objects mo
+         WHERE mo.id = ANY($1) AND mo.couple_id = $2
+           AND NOT EXISTS (SELECT 1 FROM memory_media mm WHERE mm.media_id = mo.id)
+           AND NOT EXISTS (SELECT 1 FROM drawings d WHERE d.media_id = mo.id)
+         RETURNING mo.object_key",
+    )
+    .bind(&media_ids)
+    .bind(couple_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if let Some(cfg) = state.media.clone() {
+        for key in orphans {
+            object_delete(cfg.clone(), key).await;
+        }
     }
     Ok(Json(json!({ "ok": true })))
 }
@@ -1042,7 +1081,7 @@ pub const GAME_KINDS: &[&str] = &[
 const MAX_STATE_BYTES: usize = 32 * 1024;
 const MAX_MOVE_BYTES: usize = 8 * 1024;
 
-type GameRow = (
+pub(crate) type GameRow = (
     Uuid,
     String,
     String,
@@ -1057,16 +1096,18 @@ type GameRow = (
     Option<DateTime<Utc>>,
 );
 
-const GAME_COLS: &str = "id, kind, status, created_by, current_turn, state, version, \
+pub(crate) const GAME_COLS: &str = "id, kind, status, created_by, current_turn, state, version, \
                          winner_id, is_draw, created_at, updated_at, finished_at";
 
-fn game_json(r: &GameRow, me: Uuid) -> Value {
+pub(crate) fn game_json(r: &GameRow, me: Uuid) -> Value {
     // Server-managed games (Battleship, Guess Who, Maze Chase) have no turn
     // this phone can take by opening the board, so my_turn stays false even
     // while current_turn is null.
     let my_turn = r.2 == "active"
         && (r.4 == Some(me)
-            || (r.4.is_none() && !crate::games1819::is_kind(&r.1) && !crate::maze::is_kind(&r.1)));
+            || (r.4.is_none()
+                && !crate::sealed_games::is_kind(&r.1)
+                && !crate::maze::is_kind(&r.1)));
     json!({
         "id": r.0, "kind": r.1, "status": r.2, "created_by": r.3,
         "mine": r.3 == me, "current_turn": r.4,
@@ -1098,7 +1139,7 @@ fn check_json_size(v: &Value, max: usize, code: &'static str) -> ApiResult<()> {
     Ok(())
 }
 
-async fn load_game(state: &AppState, couple_id: Uuid, id: Uuid) -> ApiResult<GameRow> {
+pub(crate) async fn load_game(state: &AppState, couple_id: Uuid, id: Uuid) -> ApiResult<GameRow> {
     let row: Option<GameRow> = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {GAME_COLS} FROM games WHERE id = $1 AND couple_id = $2"
     )))
@@ -1130,8 +1171,8 @@ pub async fn games_create(
     if !GAME_KINDS.contains(&body.kind.as_str()) {
         return Err(ApiError::bad_request("invalid_kind"));
     }
-    if crate::games1819::is_kind(&body.kind) {
-        return crate::games1819::create(&state, &auth, &body).await;
+    if crate::sealed_games::is_kind(&body.kind) {
+        return crate::sealed_games::create(&state, &auth, &body).await;
     }
     if crate::maze::is_kind(&body.kind) {
         return crate::maze::create(&state, &auth, &body).await;
@@ -1214,8 +1255,8 @@ pub async fn games_get(
         .fetch_one(&state.pool)
         .await?;
     let mut out = game_json(&row, auth.user_id);
-    if crate::games1819::is_kind(&row.1) {
-        out = crate::games1819::private_view(&state, couple_id, id, auth.user_id, out).await?;
+    if crate::sealed_games::is_kind(&row.1) {
+        out = crate::sealed_games::private_view(&state, couple_id, id, auth.user_id, out).await?;
     }
     out["turn_count"] = json!(turns);
     Ok(Json(out))
@@ -1327,7 +1368,7 @@ where
     Ok(updated)
 }
 
-fn invalid_state() -> ApiError {
+pub(crate) fn invalid_state() -> ApiError {
     ApiError::conflict("invalid_state")
 }
 
@@ -1421,8 +1462,8 @@ pub async fn games_resign(
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
     let kind = load_game(&state, couple_id, id).await?.1;
-    if crate::games1819::is_kind(&kind) {
-        return crate::games1819::resign(State(state), auth, Path(id.to_string())).await;
+    if crate::sealed_games::is_kind(&kind) {
+        return crate::sealed_games::resign(State(state), auth, Path(id.to_string())).await;
     }
     if crate::maze::is_kind(&kind) {
         return crate::maze::resign(State(state), auth, Path(id.to_string())).await;
@@ -1450,11 +1491,12 @@ pub async fn games_resign(
     // Resignation pays the participation reward only when the game already
     // met the thresholds, and never the winner bonus.
     let users = crate::economy::members(&state, couple_id).await?;
-    let duration_secs: i64 =
-        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM (now() - created_at))::bigint FROM games WHERE id=$1")
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await?;
+    let duration_secs: i64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM (now() - created_at))::bigint FROM games WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
     let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM game_turns WHERE game_id=$1")
         .bind(id)
         .fetch_one(&state.pool)
@@ -1492,7 +1534,7 @@ pub async fn games_finish(
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
     let kind = load_game(&state, couple_id, id).await?.1;
-    if crate::games1819::is_kind(&kind) || crate::maze::is_kind(&kind) {
+    if crate::sealed_games::is_kind(&kind) || crate::maze::is_kind(&kind) {
         return Err(ApiError::conflict("server_managed_game"));
     }
     if let Some(s) = &body.state {
@@ -1542,11 +1584,12 @@ pub async fn games_finish(
     // are paid only when the session lasted and genuinely progressed, and
     // the winner bonus only on a natural finish. Abandoned games pay 0.
     let users = crate::economy::members(&state, couple_id).await?;
-    let duration_secs: i64 =
-        sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM (now() - created_at))::bigint FROM games WHERE id=$1")
-            .bind(id)
-            .fetch_one(&state.pool)
-            .await?;
+    let duration_secs: i64 = sqlx::query_scalar(
+        "SELECT EXTRACT(EPOCH FROM (now() - created_at))::bigint FROM games WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
     let turns: i64 = sqlx::query_scalar("SELECT count(*) FROM game_turns WHERE game_id=$1")
         .bind(id)
         .fetch_one(&state.pool)
@@ -1591,10 +1634,9 @@ pub async fn games_turn(
     let couple_id = auth.require_couple()?;
     let id = parse_id(&id)?;
     let kind = load_game(&state, couple_id, id).await?.1;
-    if crate::games1819::is_kind(&kind) {
-        return crate::games1819::turn(
-            State(state), auth, Path(id.to_string()), Json(body),
-        ).await;
+    if crate::sealed_games::is_kind(&kind) {
+        return crate::sealed_games::turn(State(state), auth, Path(id.to_string()), Json(body))
+            .await;
     }
     if crate::maze::is_kind(&kind) {
         return Err(ApiError::conflict("server_managed_game"));
@@ -1665,7 +1707,6 @@ pub async fn games_turn(
     Ok(Json(out))
 }
 
-
 // ---------- location ----------
 
 #[derive(Deserialize)]
@@ -1720,10 +1761,7 @@ pub async fn location_clear(
 }
 
 /// The partner's latest point, if they share one.
-pub async fn location_get(
-    State(state): State<AppState>,
-    auth: AuthUser,
-) -> ApiResult<Json<Value>> {
+pub async fn location_get(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let row: Option<(f64, f64, DateTime<Utc>)> = sqlx::query_as(
         "SELECT lat, lng, updated_at FROM locations
@@ -1733,9 +1771,7 @@ pub async fn location_get(
     .bind(auth.user_id)
     .fetch_optional(&state.pool)
     .await?;
-    let partner = row.map(|(lat, lng, at)| {
-        json!({ "lat": lat, "lng": lng, "updated_at": at })
-    });
+    let partner = row.map(|(lat, lng, at)| json!({ "lat": lat, "lng": lng, "updated_at": at }));
     Ok(Json(json!({ "partner": partner })))
 }
 
@@ -1766,14 +1802,22 @@ type DrawingRow = (
     Option<DateTime<Utc>>,
 );
 
-const DRAWING_SELECT: &str =
-    "SELECT d.id, d.author_id, d.caption, d.created_at,
+const DRAWING_SELECT: &str = "SELECT d.id, d.author_id, d.caption, d.created_at,
             m.id, m.uploader_id, m.object_key, m.content_type, m.content_length,
             m.status, m.created_at, m.ready_at
      FROM drawings d JOIN media_objects m ON m.id = d.media_id";
 
 fn drawing_json(state: &AppState, r: &DrawingRow, me: Uuid) -> Value {
-    let media: MediaRow = (r.4, r.5, r.6, r.7, r.8, r.9, r.10, r.11);
+    let media: MediaRow = (
+        r.4,
+        r.5,
+        r.6.clone(),
+        r.7.clone(),
+        r.8,
+        r.9.clone(),
+        r.10,
+        r.11,
+    );
     json!({
         "id": r.0, "author_id": r.1, "mine": r.1 == me,
         "caption": r.2, "created_at": r.3,
@@ -1828,7 +1872,10 @@ pub async fn drawings_create(
         media.6,
         media.7,
     );
-    Ok((StatusCode::CREATED, Json(drawing_json(&state, &row, auth.user_id))))
+    Ok((
+        StatusCode::CREATED,
+        Json(drawing_json(&state, &row, auth.user_id)),
+    ))
 }
 
 /// Newest first, both partners' drawings.
@@ -1926,10 +1973,7 @@ pub async fn wipe_house(state: &AppState, couple_id: Uuid) -> ApiResult<()> {
         "DELETE FROM couple_members WHERE couple_id=$1",
         "DELETE FROM couples WHERE id=$1",
     ] {
-        sqlx::query(sql)
-            .bind(couple_id)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(sql).bind(couple_id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())

@@ -126,7 +126,11 @@ pub async fn load_config(state: &AppState) -> ApiResult<EconomyConfig> {
         .and_then(|v| v.as_i64())
         .unwrap_or(cfg.weekly_target);
     if let Some(arr) = map.get("streak_milestones").and_then(|v| v.as_array()) {
-        cfg.milestones = arr.iter().filter_map(|v| v.as_i64()).map(|v| v as i32).collect();
+        cfg.milestones = arr
+            .iter()
+            .filter_map(|v| v.as_i64())
+            .map(|v| v as i32)
+            .collect();
     }
     cfg.promise_expiry_days = num(map.get("promise_expiry_days"), cfg.promise_expiry_days);
     cfg.game_min_turns = num(map.get("game_min_turns"), cfg.game_min_turns);
@@ -213,11 +217,7 @@ pub async fn members(state: &AppState, couple_id: Uuid) -> ApiResult<Vec<Uuid>> 
     Ok(rows)
 }
 
-pub async fn partner_user(
-    state: &AppState,
-    couple_id: Uuid,
-    me: Uuid,
-) -> ApiResult<Option<Uuid>> {
+pub async fn partner_user(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Option<Uuid>> {
     let row: Option<Uuid> = sqlx::query_scalar(
         "SELECT user_id FROM couple_members WHERE couple_id = $1 AND user_id <> $2 LIMIT 1",
     )
@@ -363,6 +363,7 @@ async fn house_xp_total(state: &AppState, couple_id: Uuid) -> ApiResult<i64> {
 
 /// One idempotent reward: coins and/or XP to one recipient for one reason.
 /// Returns true when this call actually granted something new.
+#[allow(clippy::too_many_arguments)] // each argument is a distinct ledger column
 pub async fn earn(
     state: &AppState,
     couple_id: Uuid,
@@ -464,33 +465,20 @@ pub async fn earn(
     Ok(granted)
 }
 
-/// XP-only reward (gift sender), idempotent and capped like any other.
-pub async fn grant_xp(
-    state: &AppState,
+/// XP-only reward inside the caller's transaction (the gift sender):
+/// idempotent by key and held to the reason's daily cap like any earning.
+#[allow(clippy::too_many_arguments)] // each argument is a distinct ledger column
+async fn insert_capped_xp(
+    tx: &mut Transaction<'_, Postgres>,
+    cfg: &EconomyConfig,
     couple_id: Uuid,
     user_id: Uuid,
-    day: NaiveDate,
+    xp: i64,
     reason: &str,
     idem_key: &str,
-    xp: i64,
+    day: NaiveDate,
 ) -> ApiResult<bool> {
     if xp <= 0 {
-        return Ok(false);
-    }
-    let cfg = load_config(state).await?;
-    let mut tx = state.pool.begin().await?;
-    lock_couple(&mut tx, couple_id).await?;
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM affection_xp
-         WHERE couple_id = $1 AND user_id = $2 AND idem_key = $3)",
-    )
-    .bind(couple_id)
-    .bind(user_id)
-    .bind(idem_key)
-    .fetch_one(&mut *tx)
-    .await?;
-    if exists {
-        tx.commit().await?;
         return Ok(false);
     }
     if let Some(cap) = cfg.caps.get(reason).copied() {
@@ -502,16 +490,13 @@ pub async fn grant_xp(
         .bind(user_id)
         .bind(reason)
         .bind(day)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         if used >= cap {
-            tx.commit().await?;
             return Ok(false);
         }
     }
-    let granted = insert_xp(&mut tx, couple_id, user_id, xp, reason, idem_key, day).await?;
-    tx.commit().await?;
-    Ok(granted)
+    insert_xp(tx, couple_id, user_id, xp, reason, idem_key, day).await
 }
 
 // ---------- weekly goal ----------
@@ -641,11 +626,7 @@ pub async fn evaluate_weekly_house(
 
 /// Both partners answered today's Spark: pay the shared daily reward, then
 /// check streak milestones and the weekly goal.
-pub async fn on_spark_answered(
-    state: &AppState,
-    couple_id: Uuid,
-    day: NaiveDate,
-) -> ApiResult<()> {
+pub async fn on_spark_answered(state: &AppState, couple_id: Uuid, day: NaiveDate) -> ApiResult<()> {
     let both: i64 = sqlx::query_scalar(
         "SELECT count(DISTINCT user_id) FROM spark_answers
          WHERE couple_id = $1 AND day = $2",
@@ -679,11 +660,7 @@ pub async fn on_spark_answered(
 }
 
 /// Streak advanced or repaired: pay any newly crossed milestones.
-pub async fn on_streak_changed(
-    state: &AppState,
-    couple_id: Uuid,
-    day: NaiveDate,
-) -> ApiResult<()> {
+pub async fn on_streak_changed(state: &AppState, couple_id: Uuid, day: NaiveDate) -> ApiResult<()> {
     let count: i32 = sqlx::query_scalar("SELECT streak_count FROM couples WHERE id = $1")
         .bind(couple_id)
         .fetch_one(&state.pool)
@@ -1005,7 +982,7 @@ pub async fn buy_item(
         return Ok(resp);
     }
     let item: Option<(String, String, String, i32, String)> = sqlx::query_as(
-        "SELECT category, title, description, price, grant FROM shop_items
+        "SELECT category, title, description, price, grant_key FROM shop_items
          WHERE key = $1 AND active",
     )
     .bind(item_key)
@@ -1154,19 +1131,17 @@ pub async fn buy_item(
     }
 
     if gift {
-        let xp = xp_of(&cfg, "gift_sent");
-        if xp > 0 {
-            insert_xp(
-                &mut tx,
-                ctx.couple_id,
-                ctx.user_id,
-                xp,
-                "gift_sent",
-                &format!("gift:{idem}"),
-                ctx.day,
-            )
-            .await?;
-        }
+        insert_capped_xp(
+            &mut tx,
+            &cfg,
+            ctx.couple_id,
+            ctx.user_id,
+            xp_of(&cfg, "gift_sent"),
+            "gift_sent",
+            &format!("gift:{idem}"),
+            ctx.day,
+        )
+        .await?;
     }
 
     let response = json!({
@@ -1211,8 +1186,13 @@ pub async fn create_custom(
     if price < 10 || price > cfg.custom_reward_max {
         return Err(ApiError::bad_request("invalid_price"));
     }
-    let description = description.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    if description.as_ref().is_some_and(|d| d.chars().count() > 1000) {
+    let description = description
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if description
+        .as_ref()
+        .is_some_and(|d| d.chars().count() > 1000)
+    {
         return Err(ApiError::bad_request("invalid_description"));
     }
     let mut tx = state.pool.begin().await?;
@@ -1329,19 +1309,17 @@ pub async fn buy_custom(
         ctx.day,
     )
     .await?;
-    let xp = xp_of(&cfg, "gift_sent");
-    if xp > 0 {
-        insert_xp(
-            &mut tx,
-            ctx.couple_id,
-            ctx.user_id,
-            xp,
-            "gift_sent",
-            &format!("gift:{idem}"),
-            ctx.day,
-        )
-        .await?;
-    }
+    insert_capped_xp(
+        &mut tx,
+        &cfg,
+        ctx.couple_id,
+        ctx.user_id,
+        xp_of(&cfg, "gift_sent"),
+        "gift_sent",
+        &format!("gift:{idem}"),
+        ctx.day,
+    )
+    .await?;
     let response = json!({
         "ok": true,
         "custom_reward_id": reward_id,
@@ -1351,12 +1329,7 @@ pub async fn buy_custom(
     });
     store_request(&mut tx, ctx, idem, "custom_buy", &response).await?;
     tx.commit().await?;
-    state.notify_partner(
-        ctx.couple_id,
-        ctx.user_id,
-        "gift",
-        promise_id.to_string(),
-    );
+    state.notify_partner(ctx.couple_id, ctx.user_id, "gift", promise_id.to_string());
     Ok(response)
 }
 
@@ -1417,7 +1390,10 @@ pub async fn set_pip(
     accessory: Option<String>,
     habitat: Option<String>,
 ) -> ApiResult<Value> {
-    for key in [accessory.as_deref(), habitat.as_deref()].into_iter().flatten() {
+    for key in [accessory.as_deref(), habitat.as_deref()]
+        .into_iter()
+        .flatten()
+    {
         let owned: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM house_items WHERE couple_id = $1 AND item_key = $2)",
         )
@@ -1521,15 +1497,22 @@ pub async fn promise_action(
 ) -> ApiResult<Value> {
     let mut tx = state.pool.begin().await?;
     lock_couple(&mut tx, ctx.couple_id).await?;
-    let row: Option<(Uuid, Uuid, String, String, Option<String>, i32, Option<Uuid>)> =
-        sqlx::query_as(
-            "SELECT buyer_id, recipient_id, state, title, description, price_paid, plan_id
+    let row: Option<(
+        Uuid,
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        i32,
+        Option<Uuid>,
+    )> = sqlx::query_as(
+        "SELECT buyer_id, recipient_id, state, title, description, price_paid, plan_id
              FROM promises WHERE id = $1 AND couple_id = $2 FOR UPDATE",
-        )
-        .bind(id)
-        .bind(ctx.couple_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    )
+    .bind(id)
+    .bind(ctx.couple_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     let Some((buyer, recipient, pstate, title, description, price, plan_id)) = row else {
         return Err(ApiError::not_found());
     };
@@ -1558,12 +1541,10 @@ pub async fn promise_action(
             if !is_recipient {
                 return Err(ApiError::forbidden("not_allowed"));
             }
-            sqlx::query(
-                "UPDATE promises SET state = 'declined', closed_at = now() WHERE id = $1",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE promises SET state = 'declined', closed_at = now() WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             refund_promise(&mut tx, ctx, id, buyer, price as i64).await?;
         }
         "cancel" => {
@@ -1573,12 +1554,10 @@ pub async fn promise_action(
             if !is_buyer {
                 return Err(ApiError::forbidden("not_allowed"));
             }
-            sqlx::query(
-                "UPDATE promises SET state = 'cancelled', closed_at = now() WHERE id = $1",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE promises SET state = 'cancelled', closed_at = now() WHERE id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             refund_promise(&mut tx, ctx, id, buyer, price as i64).await?;
         }
         "schedule" => {
@@ -1668,12 +1647,11 @@ pub async fn promise_action(
 // ---------- reconciliation (hourly; GET handlers stay pure) ----------
 
 async fn expire_promise(state: &AppState, id: Uuid) -> ApiResult<()> {
-    let row: Option<(Uuid, Uuid, String, i32)> = sqlx::query_as(
-        "SELECT couple_id, buyer_id, state, price_paid FROM promises WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let row: Option<(Uuid, Uuid, String, i32)> =
+        sqlx::query_as("SELECT couple_id, buyer_id, state, price_paid FROM promises WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
     let Some((couple_id, buyer, pstate, price)) = row else {
         return Ok(());
     };
@@ -1802,12 +1780,11 @@ pub async fn economy_summary(
     };
     let pip_xp = house_xp_total(&state, couple_id).await?;
 
-    let pip: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT pip_accessory, pip_habitat FROM couples WHERE id = $1",
-    )
-    .bind(couple_id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let pip: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT pip_accessory, pip_habitat FROM couples WHERE id = $1")
+            .bind(couple_id)
+            .fetch_optional(&state.pool)
+            .await?;
     let (pip_accessory, pip_habitat) = pip.unwrap_or((None, None));
 
     let day = auth.today(&state.config);
@@ -1915,7 +1892,9 @@ pub async fn economy_jar(
 ) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let ctx = ctx_of(&auth, &state, couple_id);
-    Ok(Json(jar_deposit(&state, &ctx, body.amount, &body.idem).await?))
+    Ok(Json(
+        jar_deposit(&state, &ctx, body.amount, &body.idem).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1937,36 +1916,30 @@ pub async fn pip_equip(
     ))
 }
 
-pub async fn shop_list(
-    State(state): State<AppState>,
-    auth: AuthUser,
-) -> ApiResult<Json<Value>> {
+pub async fn shop_list(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
     let items: Vec<(String, String, String, String, i32, String)> = sqlx::query_as(
-        "SELECT key, category, title, description, price, grant FROM shop_items
+        "SELECT key, category, title, description, price, grant_key FROM shop_items
          WHERE active ORDER BY category, sort, key",
     )
     .fetch_all(&state.pool)
     .await?;
-    let house: Vec<String> = sqlx::query_scalar(
-        "SELECT item_key FROM house_items WHERE couple_id = $1",
-    )
-    .bind(couple_id)
-    .fetch_all(&state.pool)
-    .await?;
-    let mine: Vec<String> = sqlx::query_scalar(
-        "SELECT item_key FROM user_items WHERE couple_id = $1 AND user_id = $2",
-    )
-    .bind(couple_id)
-    .bind(auth.user_id)
-    .fetch_all(&state.pool)
-    .await?;
-    let pip: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT pip_accessory, pip_habitat FROM couples WHERE id = $1",
-    )
-    .bind(couple_id)
-    .fetch_optional(&state.pool)
-    .await?;
+    let house: Vec<String> =
+        sqlx::query_scalar("SELECT item_key FROM house_items WHERE couple_id = $1")
+            .bind(couple_id)
+            .fetch_all(&state.pool)
+            .await?;
+    let mine: Vec<String> =
+        sqlx::query_scalar("SELECT item_key FROM user_items WHERE couple_id = $1 AND user_id = $2")
+            .bind(couple_id)
+            .bind(auth.user_id)
+            .fetch_all(&state.pool)
+            .await?;
+    let pip: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT pip_accessory, pip_habitat FROM couples WHERE id = $1")
+            .bind(couple_id)
+            .fetch_optional(&state.pool)
+            .await?;
     let (pip_accessory, pip_habitat) = pip.unwrap_or((None, None));
 
     let out: Vec<Value> = items

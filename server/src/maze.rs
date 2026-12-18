@@ -627,7 +627,7 @@ enum Event {
     Dash,
     Surge(usize),
     Escape,
-    Capture(usize),
+    Capture,
 }
 
 struct Round {
@@ -850,9 +850,8 @@ impl Round {
             let ghost_cell = self.chars[g + 1].cell;
             let ghost_prev = self.chars[g + 1].prev_cell;
             let same = ghost_cell == runner_cell;
-            let crossed = ghost_prev != ghost_cell
-                && ghost_prev == runner_cell
-                && ghost_cell == runner_prev;
+            let crossed =
+                ghost_prev != ghost_cell && ghost_prev == runner_cell && ghost_cell == runner_prev;
             self.contact[g] = if same { self.contact[g] + 1 } else { 0 };
             if !(crossed || self.contact[g] >= CONTACT_TICKS) {
                 continue;
@@ -878,7 +877,7 @@ impl Round {
                     reason: "capture",
                     time_ms: self.elapsed_ms(),
                 });
-                events.push(Event::Capture(g));
+                events.push(Event::Capture);
                 break;
             }
         }
@@ -1214,7 +1213,8 @@ impl Live {
                     if self.round_no < 2 {
                         self.begin_round(2);
                         let runner = self.slots[self.runner_slot as usize];
-                        out.logs.push((runner, "Round two. Roles swap.".to_string()));
+                        out.logs
+                            .push((runner, "Round two. Roles swap.".to_string()));
                     } else {
                         self.finish_match(&mut out);
                     }
@@ -1274,12 +1274,14 @@ impl Live {
             Event::CherrySpawned => {
                 self.banner = Some("Cherry is contested".to_string());
                 self.snapshot_now = true;
-                out.logs.push((runner, "Cherry spawned in the middle.".to_string()));
+                out.logs
+                    .push((runner, "Cherry spawned in the middle.".to_string()));
             }
             Event::CherryRunner => {
                 self.banner = Some("Power mode".to_string());
                 self.snapshot_now = true;
-                out.logs.push((runner, "Runner ate the cherry: power mode.".to_string()));
+                out.logs
+                    .push((runner, "Runner ate the cherry: power mode.".to_string()));
             }
             Event::CherryGhost(g) => {
                 self.banner = Some("Ghost took the cherry".to_string());
@@ -1303,7 +1305,7 @@ impl Live {
                 self.snapshot_now = true;
                 out.logs.push((chaser, format!("Ghost {} surged.", g + 1)));
             }
-            Event::Escape | Event::Capture(_) => {}
+            Event::Escape | Event::Capture => {}
         }
     }
 
@@ -1409,9 +1411,7 @@ impl Live {
             return (Some(self.slots[if oa > ob { 0 } else { 1 }]), false);
         }
         match (self.capture_best_ms[0], self.capture_best_ms[1]) {
-            (Some(x), Some(y)) if x != y => {
-                (Some(self.slots[if x < y { 0 } else { 1 }]), false)
-            }
+            (Some(x), Some(y)) if x != y => (Some(self.slots[if x < y { 0 } else { 1 }]), false),
             _ => (None, true),
         }
     }
@@ -1494,8 +1494,8 @@ fn clock_text(ms: i32) -> String {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
-    pub kind: String, // dir | ability
-    pub character: String, // runner | ghost1 | ghost2
+    pub kind: String,        // dir | ability
+    pub character: String,   // runner | ghost1 | ghost2
     pub dir: Option<String>, // up | down | left | right, for kind=dir
 }
 
@@ -1503,17 +1503,6 @@ pub struct Input {
 #[serde(deny_unknown_fields)]
 pub struct InputBody {
     pub inputs: Vec<Input>,
-}
-
-async fn partner_id(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Uuid> {
-    sqlx::query_scalar(
-        "SELECT user_id FROM couple_members WHERE couple_id=$1 AND user_id<>$2 LIMIT 1",
-    )
-    .bind(couple_id)
-    .bind(me)
-    .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| ApiError::bad_request("no_partner"))
 }
 
 async fn load_row(
@@ -1553,7 +1542,10 @@ fn creator_chaser_from(state: &Value) -> bool {
 }
 
 fn map_id_from(state: &Value) -> &'static str {
-    let wanted = state.get("map_id").and_then(Value::as_str).unwrap_or("classic");
+    let wanted = state
+        .get("map_id")
+        .and_then(Value::as_str)
+        .unwrap_or("classic");
     map_for(wanted).map(|m| m.id).unwrap_or("classic")
 }
 
@@ -1567,8 +1559,12 @@ pub async fn create(
     let couple_id = auth.require_couple()?;
     state.rate_limit(&format!("maze:{}", auth.user_id), 30, 3600)?;
     let sent = body.state.clone().unwrap_or_else(|| json!({}));
-    let map = map_for(sent.get("map_id").and_then(Value::as_str).unwrap_or("classic"))
-        .ok_or_else(|| ApiError::bad_request("invalid_map"))?;
+    let map = map_for(
+        sent.get("map_id")
+            .and_then(Value::as_str)
+            .unwrap_or("classic"),
+    )
+    .ok_or_else(|| ApiError::bad_request("invalid_map"))?;
     let role = sent
         .get("creator_role")
         .and_then(Value::as_str)
@@ -1579,7 +1575,7 @@ pub async fn create(
     if body.secret.is_some() {
         return Err(ApiError::bad_request("invalid_secret"));
     }
-    let partner = partner_id(state, couple_id, auth.user_id).await?;
+    let partner = crate::house::require_partner(state, couple_id, auth.user_id).await?;
     let id = Uuid::new_v4();
     let game_state = json!({
         "phase": "lobby",
@@ -1666,7 +1662,9 @@ pub async fn session(
             slot,
         )
     };
-    Ok(Json(json!({ "map": map_xml(map), "snapshot": snapshot, "slot": slot })))
+    Ok(Json(
+        json!({ "map": map_xml(map), "snapshot": snapshot, "slot": slot }),
+    ))
 }
 
 /// Both phones come here. The second one starts the countdown.
@@ -1704,7 +1702,9 @@ pub async fn join(
         )
     };
     crate::house::room_game(&state, couple_id, auth.user_id, id, "turn");
-    Ok(Json(json!({ "map": map_xml(map), "snapshot": snapshot, "slot": slot })))
+    Ok(Json(
+        json!({ "map": map_xml(map), "snapshot": snapshot, "slot": slot }),
+    ))
 }
 
 /// Wanted directions and ability triggers. Positions never come from here.
@@ -1779,7 +1779,7 @@ pub async fn resign(
     if status != "active" {
         return Err(ApiError::conflict("invalid_state"));
     }
-    let partner = partner_id(&state, couple_id, auth.user_id).await?;
+    let partner = crate::house::require_partner(&state, couple_id, auth.user_id).await?;
     let mut next = saved.clone();
     next["phase"] = json!("finished");
     next["resigned_by"] = json!(auth.user_id);
@@ -1843,11 +1843,7 @@ pub(crate) fn stop_couple(state: &AppState, couple_id: Uuid) {
 }
 
 /// The engine for one game, started on first use and shared after that.
-async fn ensure_live(
-    state: &AppState,
-    couple_id: Uuid,
-    id: Uuid,
-) -> ApiResult<Arc<Mutex<Live>>> {
+async fn ensure_live(state: &AppState, couple_id: Uuid, id: Uuid) -> ApiResult<Arc<Mutex<Live>>> {
     if let Some(existing) = state
         .maze
         .lock()
@@ -1861,7 +1857,7 @@ async fn ensure_live(
     if status != "active" {
         return Err(ApiError::conflict("invalid_state"));
     }
-    let partner = partner_id(state, couple_id, creator).await?;
+    let partner = crate::house::require_partner(state, couple_id, creator).await?;
     let live = Arc::new(Mutex::new(Live::new(
         id,
         couple_id,
@@ -1937,13 +1933,12 @@ async fn log_turn(state: &AppState, game_id: Uuid, couple_id: Uuid, player: Uuid
 }
 
 async fn write_state(state: &AppState, game_id: Uuid, value: &Value) {
-    let _ = sqlx::query(
-        "UPDATE games SET state=$2, version=version+1, updated_at=now() WHERE id=$1",
-    )
-    .bind(game_id)
-    .bind(value)
-    .execute(&state.pool)
-    .await;
+    let _ =
+        sqlx::query("UPDATE games SET state=$2, version=version+1, updated_at=now() WHERE id=$1")
+            .bind(game_id)
+            .bind(value)
+            .execute(&state.pool)
+            .await;
 }
 
 async fn finish_row(

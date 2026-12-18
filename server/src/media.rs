@@ -9,6 +9,7 @@
 //! is None and media endpoints answer 503 media_disabled. The media
 //! bucket and token must be separate from the backup bucket/token
 //! (HANDOVER.md); that is why the variables are named R2_MEDIA_*.
+use crate::security::hex;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
@@ -137,10 +138,6 @@ pub fn validate_upload(content_type: &str, content_length: i64) -> Result<(), &'
 }
 
 // ---------- SigV4 (pure; verified against the AWS published example) ----------
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     const BLOCK: usize = 64;

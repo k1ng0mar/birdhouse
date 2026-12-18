@@ -2,12 +2,12 @@
 
 pub mod economy;
 pub mod error;
-pub mod games1819;
 pub mod handlers;
 pub mod house;
 pub mod maze;
 pub mod media;
 pub mod push;
+pub mod sealed_games;
 pub mod security;
 pub mod streak;
 pub mod ws;
@@ -190,7 +190,6 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/pairing/join", post(handlers::pairing_join))
         .route("/v1/pairing/regenerate", post(handlers::pairing_regenerate))
         .route("/v1/pairing/unlink", post(handlers::pairing_unlink))
-        .route("/v1/content/version", get(handlers::content_version))
         .route(
             "/v1/spark/today",
             get(handlers::spark_today).post(handlers::spark_answer),
@@ -266,11 +265,11 @@ pub fn router(state: AppState) -> Router {
             "/v1/games",
             get(house::games_list).post(house::games_create),
         )
-        .route("/v1/games/characters", get(games1819::characters))
+        .route("/v1/games/characters", get(sealed_games::characters))
         .route("/v1/games/summary", get(house::games_summary))
         .route("/v1/games/{id}", get(house::games_get))
         .route("/v1/games/{id}/turns", get(house::games_turns))
-        .route("/v1/games/{id}/lock", post(games1819::lock_secret))
+        .route("/v1/games/{id}/lock", post(sealed_games::lock_secret))
         .route("/v1/games/{id}/accept", post(house::games_accept))
         .route("/v1/games/{id}/decline", post(house::games_decline))
         .route("/v1/games/{id}/cancel", post(house::games_cancel))
@@ -294,10 +293,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/shop", get(economy::shop_list))
         .route("/v1/shop/buy", post(economy::shop_buy))
         .route("/v1/shop/custom", post(economy::shop_custom_create))
-        .route(
-            "/v1/shop/custom/{id}",
-            delete(economy::shop_custom_delete),
-        )
+        .route("/v1/shop/custom/{id}", delete(economy::shop_custom_delete))
         .route("/v1/shop/custom/{id}/buy", post(economy::shop_custom_buy))
         .route("/v1/promises", get(economy::promises_list))
         .route("/v1/promises/{id}", post(economy::promises_act))

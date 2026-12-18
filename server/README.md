@@ -14,7 +14,7 @@ Caddy. Deploying it is `HANDOVER.md`'s job; this file is the map.
 - `src/house.rs` love notes, plans, bucket list, memories, media,
   and the shared game API. Every query filters by the session couple; an id
   from another couple is a 404, same as a missing id (audit H4).
-- `src/games1819.rs` server-owned Battleship and Guess Who rules. Unrevealed
+- `src/sealed_games.rs` server-owned Battleship and Guess Who rules. Unrevealed
   fleets and character picks live in `game_secrets`, never in public state or
   turn logs.
 - `src/media.rs` R2 presigning: SigV4 implemented directly, private
@@ -58,7 +58,7 @@ still has a house.
 
 House core: `GET|DELETE /v1/me`, `PUT /v1/me/timezone`,
 `PUT /v1/me/anniversary`, `GET|POST /v1/spark/today`, `GET /v1/quizzes`,
-`GET|POST /v1/quizzes/{id}`, `GET /v1/content/version`,
+`GET|POST /v1/quizzes/{id}`,
 `GET /v1/streak`, `POST /v1/streak/repair`,
 `POST|DELETE /v1/push/register`, `GET /v1/ws`, `GET /health`.
 `/v1/me` and `/v1/streak` include `day` (the couple day) and both partners'

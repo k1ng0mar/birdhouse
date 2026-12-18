@@ -11,14 +11,13 @@
 use birdhouse_server::{economy, AppState, Config};
 use chrono::NaiveDate;
 use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
+use sqlx::{AssertSqlSafe, PgPool};
 use std::time::Duration;
 use uuid::Uuid;
 
 struct Fixture {
     state: AppState,
     admin: PgPool,
-    admin_url: String,
     db: String,
     couple_id: Uuid,
     a: Uuid,
@@ -44,7 +43,7 @@ impl Fixture {
             .connect(&base)
             .await
             .expect("connect TEST_DATABASE_URL");
-        sqlx::query(&format!("CREATE DATABASE {db}"))
+        sqlx::query(AssertSqlSafe(format!("CREATE DATABASE {db}")))
             .execute(&admin)
             .await
             .expect("create test database");
@@ -105,7 +104,6 @@ impl Fixture {
         Self {
             state,
             admin,
-            admin_url: base,
             db,
             couple_id,
             a,
@@ -137,16 +135,21 @@ impl Fixture {
         .expect("seed coins");
     }
 
-    async fn scalar_i64(&self, sql: &str) -> i64 {
-        sqlx::query_scalar(sql).fetch_one(&self.state.pool).await.unwrap()
+    async fn scalar_i64(&self, sql: &'static str) -> i64 {
+        sqlx::query_scalar(sql)
+            .fetch_one(&self.state.pool)
+            .await
+            .unwrap()
     }
 
     async fn finish(self) {
         drop(self.state);
-        let _ = sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.db))
-            .execute(&self.admin)
-            .await;
-        let _ = self.admin_url;
+        let _ = sqlx::query(AssertSqlSafe(format!(
+            "DROP DATABASE {} WITH (FORCE)",
+            self.db
+        )))
+        .execute(&self.admin)
+        .await;
     }
 }
 
@@ -169,8 +172,12 @@ async fn dual_partner_reward_is_idempotent() {
             .unwrap();
         }
     }
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
-    let b = economy::balance(&f.state, f.couple_id, "personal", Some(f.b)).await.unwrap();
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+        .await
+        .unwrap();
+    let b = economy::balance(&f.state, f.couple_id, "personal", Some(f.b))
+        .await
+        .unwrap();
     assert_eq!((a, b), (20, 20));
     assert_eq!(f.scalar_i64("SELECT count(*) FROM coin_ledger").await, 2);
     assert_eq!(f.scalar_i64("SELECT count(*) FROM affection_xp").await, 2);
@@ -199,7 +206,9 @@ async fn daily_cap_blocks_extra_earn() {
         }
     }
     assert_eq!(granted, 2, "note cap is 2/day");
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+        .await
+        .unwrap();
     assert_eq!(a, 10);
     f.finish().await;
 }
@@ -208,25 +217,29 @@ async fn daily_cap_blocks_extra_earn() {
 async fn weekly_goal_pays_once() {
     let f = Fixture::new().await;
     for i in 0..3 {
-        sqlx::query(
-            "INSERT INTO love_notes (id, couple_id, author_id, body) VALUES ($1,$2,$3,$4)",
-        )
-        .bind(Uuid::new_v4())
-        .bind(f.couple_id)
-        .bind(f.a)
-        .bind(format!("note {i}"))
-        .execute(&f.state.pool)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO love_notes (id, couple_id, author_id, body) VALUES ($1,$2,$3,$4)")
+            .bind(Uuid::new_v4())
+            .bind(f.couple_id)
+            .bind(f.a)
+            .bind(format!("note {i}"))
+            .execute(&f.state.pool)
+            .await
+            .unwrap();
     }
     assert!(economy::evaluate_weekly_house(&f.state, f.couple_id, f.day)
         .await
         .unwrap());
-    assert!(!economy::evaluate_weekly_house(&f.state, f.couple_id, f.day)
+    assert!(
+        !economy::evaluate_weekly_house(&f.state, f.couple_id, f.day)
+            .await
+            .unwrap()
+    );
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
         .await
-        .unwrap());
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
-    let b = economy::balance(&f.state, f.couple_id, "personal", Some(f.b)).await.unwrap();
+        .unwrap();
+    let b = economy::balance(&f.state, f.couple_id, "personal", Some(f.b))
+        .await
+        .unwrap();
     assert_eq!((a, b), (60, 60));
     f.finish().await;
 }
@@ -236,14 +249,30 @@ async fn duplicate_buy_returns_cached_response() {
     let f = Fixture::new().await;
     f.seed(f.a, 500).await;
     let ctx = f.ctx(f.a);
-    let first = economy::buy_item(&f.state, &ctx, "acc_scarf", "house", "personal", "buy-idem-0001")
-        .await
-        .unwrap();
-    let second = economy::buy_item(&f.state, &ctx, "acc_scarf", "house", "personal", "buy-idem-0001")
-        .await
-        .unwrap();
+    let first = economy::buy_item(
+        &f.state,
+        &ctx,
+        "acc_scarf",
+        "house",
+        "personal",
+        "buy-idem-0001",
+    )
+    .await
+    .unwrap();
+    let second = economy::buy_item(
+        &f.state,
+        &ctx,
+        "acc_scarf",
+        "house",
+        "personal",
+        "buy-idem-0001",
+    )
+    .await
+    .unwrap();
     assert_eq!(first, second);
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+        .await
+        .unwrap();
     assert_eq!(a, 350, "charged once");
     assert_eq!(f.scalar_i64("SELECT count(*) FROM house_items").await, 1);
     assert_eq!(
@@ -251,7 +280,10 @@ async fn duplicate_buy_returns_cached_response() {
             .await,
         1
     );
-    assert_eq!(f.scalar_i64("SELECT count(*) FROM economy_requests").await, 1);
+    assert_eq!(
+        f.scalar_i64("SELECT count(*) FROM economy_requests").await,
+        1
+    );
     f.finish().await;
 }
 
@@ -272,12 +304,11 @@ async fn concurrent_purchases_cannot_overdraw() {
     let (r1, r2) = (h1.await.unwrap(), h2.await.unwrap());
     let oks = [r1.is_ok(), r2.is_ok()].iter().filter(|v| **v).count();
     assert_eq!(oks, 1, "exactly one purchase wins");
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+        .await
+        .unwrap();
     assert_eq!(a, 50);
-    assert_eq!(
-        f.scalar_i64("SELECT count(*) FROM house_items").await,
-        1
-    );
+    assert_eq!(f.scalar_i64("SELECT count(*) FROM house_items").await, 1);
     f.finish().await;
 }
 
@@ -286,15 +317,31 @@ async fn insufficient_funds_leaves_no_rows() {
     let f = Fixture::new().await;
     f.seed(f.a, 50).await;
     let ctx = f.ctx(f.a);
-    let err = economy::buy_item(&f.state, &ctx, "acc_scarf", "house", "personal", "poor-idem-0001")
-        .await
-        .unwrap_err();
+    let err = economy::buy_item(
+        &f.state,
+        &ctx,
+        "acc_scarf",
+        "house",
+        "personal",
+        "poor-idem-0001",
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.1, "insufficient_funds");
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+        .await
+        .unwrap();
     assert_eq!(a, 50);
     assert_eq!(f.scalar_i64("SELECT count(*) FROM house_items").await, 0);
-    assert_eq!(f.scalar_i64("SELECT count(*) FROM coin_ledger WHERE kind='spend'").await, 0);
-    assert_eq!(f.scalar_i64("SELECT count(*) FROM economy_requests").await, 0);
+    assert_eq!(
+        f.scalar_i64("SELECT count(*) FROM coin_ledger WHERE kind='spend'")
+            .await,
+        0
+    );
+    assert_eq!(
+        f.scalar_i64("SELECT count(*) FROM economy_requests").await,
+        0
+    );
     f.finish().await;
 }
 
@@ -322,13 +369,17 @@ async fn custom_reward_buy_creates_promise_and_xp() {
         .await
         .unwrap();
     assert!(bought["promise_id"].is_string());
-    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap();
-    assert_eq!(a, 400);
-    let xp: i64 = sqlx::query_scalar("SELECT coalesce(sum(points),0)::bigint FROM affection_xp WHERE user_id=$1")
-        .bind(f.a)
-        .fetch_one(&f.state.pool)
+    let a = economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
         .await
         .unwrap();
+    assert_eq!(a, 400);
+    let xp: i64 = sqlx::query_scalar(
+        "SELECT coalesce(sum(points),0)::bigint FROM affection_xp WHERE user_id=$1",
+    )
+    .bind(f.a)
+    .fetch_one(&f.state.pool)
+    .await
+    .unwrap();
     assert_eq!(xp, 10, "gift sent XP");
     let state: String = sqlx::query_scalar("SELECT state FROM promises")
         .fetch_one(&f.state.pool)
@@ -346,27 +397,40 @@ async fn promise_lifecycle_refund_once_and_redeem() {
     let ctx_b = f.ctx(f.b);
 
     // Decline refunds once.
-    economy::buy_item(&f.state, &ctx_a, "promise_movie", "partner", "personal", "prom-buy-0001")
-        .await
-        .unwrap();
+    economy::buy_item(
+        &f.state,
+        &ctx_a,
+        "promise_movie",
+        "partner",
+        "personal",
+        "prom-buy-0001",
+    )
+    .await
+    .unwrap();
     let id: Uuid = sqlx::query_scalar("SELECT id FROM promises")
         .fetch_one(&f.state.pool)
         .await
         .unwrap();
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+            .await
+            .unwrap(),
         250
     );
     economy::promise_action(&f.state, &ctx_b, id, "decline", None)
         .await
         .unwrap();
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+            .await
+            .unwrap(),
         500
     );
-    assert!(economy::promise_action(&f.state, &ctx_b, id, "decline", None)
-        .await
-        .is_err());
+    assert!(
+        economy::promise_action(&f.state, &ctx_b, id, "decline", None)
+            .await
+            .is_err()
+    );
     assert_eq!(
         f.scalar_i64("SELECT count(*) FROM coin_ledger WHERE kind = 'refund'")
             .await,
@@ -375,9 +439,16 @@ async fn promise_lifecycle_refund_once_and_redeem() {
 
     // Full happy path on a second promise: bought -> accepted -> scheduled
     // -> redeemed (recipient), which completes the plan.
-    economy::buy_item(&f.state, &ctx_a, "promise_movie", "partner", "personal", "prom-buy-0002")
-        .await
-        .unwrap();
+    economy::buy_item(
+        &f.state,
+        &ctx_a,
+        "promise_movie",
+        "partner",
+        "personal",
+        "prom-buy-0002",
+    )
+    .await
+    .unwrap();
     let id: Uuid = sqlx::query_scalar(
         "SELECT id FROM promises WHERE state = 'purchased' ORDER BY created_at DESC LIMIT 1",
     )
@@ -387,9 +458,12 @@ async fn promise_lifecycle_refund_once_and_redeem() {
     economy::promise_action(&f.state, &ctx_b, id, "accept", None)
         .await
         .unwrap();
-    assert!(economy::promise_action(&f.state, &ctx_b, id, "redeem", None)
-        .await
-        .is_err(), "cannot redeem before scheduling");
+    assert!(
+        economy::promise_action(&f.state, &ctx_b, id, "redeem", None)
+            .await
+            .is_err(),
+        "cannot redeem before scheduling"
+    );
     let when = chrono::Utc::now() + chrono::Duration::days(2);
     economy::promise_action(&f.state, &ctx_a, id, "schedule", Some(when))
         .await
@@ -412,7 +486,9 @@ async fn promise_lifecycle_refund_once_and_redeem() {
     assert_eq!(plan_state, "done");
     // plan_done reward paid to both on top of the 10 XP gift XP.
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.b)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.b))
+            .await
+            .unwrap(),
         10
     );
     f.finish().await;
@@ -424,9 +500,16 @@ async fn plan_cancel_and_delete_reset_promise() {
     f.seed(f.a, 1000).await;
     let ctx_a = f.ctx(f.a);
     let ctx_b = f.ctx(f.b);
-    economy::buy_item(&f.state, &ctx_a, "promise_dinner", "partner", "personal", "prom-buy-0010")
-        .await
-        .unwrap();
+    economy::buy_item(
+        &f.state,
+        &ctx_a,
+        "promise_dinner",
+        "partner",
+        "personal",
+        "prom-buy-0010",
+    )
+    .await
+    .unwrap();
     let id: Uuid = sqlx::query_scalar("SELECT id FROM promises")
         .fetch_one(&f.state.pool)
         .await
@@ -476,7 +559,8 @@ async fn plan_cancel_and_delete_reset_promise() {
     assert_eq!(state, "accepted");
     assert!(plan_now.is_none());
     assert_eq!(
-        f.scalar_i64("SELECT count(*) FROM coin_ledger WHERE kind='refund'").await,
+        f.scalar_i64("SELECT count(*) FROM coin_ledger WHERE kind='refund'")
+            .await,
         0
     );
     f.finish().await;
@@ -488,42 +572,105 @@ async fn game_reward_thresholds() {
     let users = vec![f.a, f.b];
     let g1 = Uuid::new_v4();
     // Too short: pays nothing.
-    economy::award_game(&f.state, f.couple_id, g1, "chess", Some(f.a), true, 10, 10, &users, f.day)
-        .await
-        .unwrap();
+    economy::award_game(
+        &f.state,
+        f.couple_id,
+        g1,
+        "chess",
+        Some(f.a),
+        true,
+        10,
+        10,
+        &users,
+        f.day,
+    )
+    .await
+    .unwrap();
     assert_eq!(f.scalar_i64("SELECT count(*) FROM coin_ledger").await, 0);
     // Too few turns for a turn-based kind: pays nothing.
-    economy::award_game(&f.state, f.couple_id, g1, "chess", Some(f.a), true, 1, 600, &users, f.day)
-        .await
-        .unwrap();
+    economy::award_game(
+        &f.state,
+        f.couple_id,
+        g1,
+        "chess",
+        Some(f.a),
+        true,
+        1,
+        600,
+        &users,
+        f.day,
+    )
+    .await
+    .unwrap();
     assert_eq!(f.scalar_i64("SELECT count(*) FROM coin_ledger").await, 0);
     // Eligible natural finish: 10 to each, 5 bonus to the winner.
-    economy::award_game(&f.state, f.couple_id, g1, "chess", Some(f.a), true, 10, 600, &users, f.day)
-        .await
-        .unwrap();
+    economy::award_game(
+        &f.state,
+        f.couple_id,
+        g1,
+        "chess",
+        Some(f.a),
+        true,
+        10,
+        600,
+        &users,
+        f.day,
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+            .await
+            .unwrap(),
         15
     );
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.b)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.b))
+            .await
+            .unwrap(),
         10
     );
     // Replay pays nothing.
-    economy::award_game(&f.state, f.couple_id, g1, "chess", Some(f.a), true, 10, 600, &users, f.day)
-        .await
-        .unwrap();
+    economy::award_game(
+        &f.state,
+        f.couple_id,
+        g1,
+        "chess",
+        Some(f.a),
+        true,
+        10,
+        600,
+        &users,
+        f.day,
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.a)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.a))
+            .await
+            .unwrap(),
         15
     );
     // Resignation after thresholds: play only, no bonus.
     let g2 = Uuid::new_v4();
-    economy::award_game(&f.state, f.couple_id, g2, "chess", Some(f.b), false, 10, 600, &users, f.day)
-        .await
-        .unwrap();
+    economy::award_game(
+        &f.state,
+        f.couple_id,
+        g2,
+        "chess",
+        Some(f.b),
+        false,
+        10,
+        600,
+        &users,
+        f.day,
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        economy::balance(&f.state, f.couple_id, "personal", Some(f.b)).await.unwrap(),
+        economy::balance(&f.state, f.couple_id, "personal", Some(f.b))
+            .await
+            .unwrap(),
         20
     );
     f.finish().await;

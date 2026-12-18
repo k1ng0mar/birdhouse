@@ -89,12 +89,12 @@ CREATE TABLE shop_items (
     title       TEXT NOT NULL,
     description TEXT NOT NULL,
     price       INT  NOT NULL CHECK (price > 0),
-    grant       TEXT NOT NULL,
+    grant_key   TEXT NOT NULL,
     sort        INT  NOT NULL DEFAULT 0,
     active      BOOLEAN NOT NULL DEFAULT true
 );
 
-INSERT INTO shop_items (key, category, title, description, price, grant, sort) VALUES
+INSERT INTO shop_items (key, category, title, description, price, grant_key, sort) VALUES
 ('acc_scarf', 'pip', 'Scarf', 'A warm scarf for Pip on cold mornings.', 150, 'acc:scarf', 10),
 ('acc_hat', 'pip', 'Sun hat', 'Wide-brimmed, for the long summer walks.', 150, 'acc:hat', 20),
 ('acc_glasses', 'pip', 'Glasses', 'Round frames, very studious.', 120, 'acc:glasses', 30),

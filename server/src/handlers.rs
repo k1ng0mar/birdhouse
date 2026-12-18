@@ -434,11 +434,9 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
             .bind(couple_id)
             .fetch_optional(&state.pool)
             .await?;
-            let (since, anniversary) =
-                dates.unwrap_or((Utc::now().date_naive(), None));
+            let (since, anniversary) = dates.unwrap_or((Utc::now().date_naive(), None));
             let partner = p.map(|(_, name, active, last_seen)| {
-                let online = last_seen
-                    .is_some_and(|t| (Utc::now() - t).num_seconds() <= 120);
+                let online = last_seen.is_some_and(|t| (Utc::now() - t).num_seconds() <= 120);
                 json!({
                     "username": name,
                     "active": active,
@@ -732,13 +730,11 @@ pub async fn pairing_join(
     if claimed.rows_affected() == 0 {
         return Err(invalid());
     }
-    sqlx::query(
-        "DELETE FROM couple_members WHERE user_id=$1 AND couple_id <> $2",
-    )
-    .bind(auth.user_id)
-    .bind(couple_id)
-    .execute(&state.pool)
-    .await?;
+    sqlx::query("DELETE FROM couple_members WHERE user_id=$1 AND couple_id <> $2")
+        .bind(auth.user_id)
+        .bind(couple_id)
+        .execute(&state.pool)
+        .await?;
     sqlx::query(
         "INSERT INTO couple_members (couple_id, user_id, active) VALUES ($1,$2,true)
          ON CONFLICT (couple_id, user_id) DO UPDATE SET active=true",
@@ -780,24 +776,6 @@ pub async fn pairing_regenerate(
 }
 
 // ---------- content / spark / quizzes ----------
-
-pub async fn content_version(
-    State(state): State<AppState>,
-    _auth: AuthUser,
-) -> ApiResult<Json<Value>> {
-    let row: (i64, i32, i64, i32) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM content_packs WHERE active),
-                (SELECT coalesce(max(version),0) FROM content_packs WHERE active),
-                (SELECT count(*) FROM sparks WHERE active),
-                (SELECT coalesce(max(version),0) FROM sparks WHERE active)",
-    )
-    .fetch_one(&state.pool)
-    .await?;
-    Ok(Json(json!({
-        "packs": row.0, "packs_version": row.1,
-        "sparks": row.2, "sparks_version": row.3,
-    })))
-}
 
 async fn todays_spark(state: &AppState, today: NaiveDate) -> ApiResult<(String, String)> {
     let sparks: Vec<(String, String)> =
