@@ -81,6 +81,10 @@ android {
             }
             // Without key.properties the task-name guard above already
             // failed the build; never fall back to debug keys here.
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
