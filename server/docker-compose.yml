@@ -47,7 +47,9 @@ services:
     volumes:
       - ./secrets/fcm.json:/run/secrets/fcm.json:ro
     ports:
-      - "127.0.0.1:8080:8080"
+      # 8082 on the host: 8080 is held by another service on the deploy box.
+      # Container still listens on 8080; only the host mapping moved.
+      - "127.0.0.1:8082:8080"
     mem_limit: 512m
     read_only: true
     tmpfs:
