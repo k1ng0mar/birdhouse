@@ -29,10 +29,13 @@ typedef SignOut = void Function({bool everywhere});
 /// BIRDHOUSE_SERVER still runs standalone.
 abstract final class Couple {
   static bool paired = false;
-  static String selfName = Demo.selfName;
-  static String partnerName = Demo.partnerName;
-  static int daysTogether = Demo.daysTogether;
-  static String togetherSince = Demo.togetherSince;
+  // A configured build never seeds the demo couple: the shell is only
+  // reachable after a successful /v1/me, so these stay empty rather than
+  // risk showing Maya and Leo to a real pair.
+  static String selfName = api.configured ? '' : Demo.selfName;
+  static String partnerName = api.configured ? '' : Demo.partnerName;
+  static int daysTogether = api.configured ? 0 : Demo.daysTogether;
+  static String togetherSince = api.configured ? '' : Demo.togetherSince;
 
   /// The same day one as a date, for the widgets' day count. Null until
   /// the server answers.
@@ -41,7 +44,7 @@ abstract final class Couple {
   /// The settable anniversary (yyyy-mm-dd), null when none is set.
   static String? anniversary;
 
-  static int streak = Demo.streak;
+  static int streak = api.configured ? 0 : Demo.streak;
 
   /// Streak freezes in the bank (0 to 2).
   static int freezes = 0;
@@ -62,7 +65,7 @@ abstract final class Couple {
     paired = me.paired;
     selfName = display(me.username);
     partnerName = me.partnerUsername == null
-        ? Demo.partnerName
+        ? (api.configured ? '' : Demo.partnerName)
         : display(me.partnerUsername!);
     streak = me.streak;
     freezes = me.freezes;
@@ -84,13 +87,13 @@ abstract final class Couple {
   /// Back to the demo couple: used on sign out and when there is no server.
   static void reset() {
     paired = false;
-    selfName = Demo.selfName;
-    partnerName = Demo.partnerName;
-    daysTogether = Demo.daysTogether;
-    togetherSince = Demo.togetherSince;
+    selfName = api.configured ? '' : Demo.selfName;
+    partnerName = api.configured ? '' : Demo.partnerName;
+    daysTogether = api.configured ? 0 : Demo.daysTogether;
+    togetherSince = api.configured ? '' : Demo.togetherSince;
     sinceDate = null;
     anniversary = null;
-    streak = Demo.streak;
+    streak = api.configured ? 0 : Demo.streak;
     freezes = 0;
     partnerOnline = false;
     partnerLastSeen = null;
