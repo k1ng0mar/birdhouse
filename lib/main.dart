@@ -358,9 +358,22 @@ class _GateState extends State<_Gate> {
     if (api.configured) {
       try {
         await Session.restore();
+      } on ApiException catch (e) {
+        // Never enter the shell on a failed read: Couple would still hold
+        // the demo couple, and the widgets would publish their names.
+        if (!mounted) return;
+        setState(() {
+          _phase = _Phase.unreachable;
+          _error = e.message;
+        });
+        return;
       } catch (_) {
-        // Signed in and paired but the read failed: the shell's own cards
-        // surface the error, so do not block the way in.
+        if (!mounted) return;
+        setState(() {
+          _phase = _Phase.unreachable;
+          _error = 'Could not load your house.';
+        });
+        return;
       }
       unawaited(Session.publishWidgets());
     }

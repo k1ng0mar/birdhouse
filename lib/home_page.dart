@@ -461,10 +461,16 @@ class _SparkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final prompt = spark?.prompt ?? Demo.sparkQuestion;
-    final myAnswer = spark?.myAnswer ?? demoAnswer;
+    // Demo copy only when no server is built in; a configured build waits
+    // for /v1/spark/today instead of inventing an answer.
+    final configured = api.configured;
+    final prompt = spark?.prompt ??
+        (configured
+            ? (error == null ? 'Loading…' : 'No spark today')
+            : Demo.sparkQuestion);
+    final myAnswer = spark?.myAnswer ?? (configured ? null : demoAnswer);
     final partnerAnswer = spark?.partnerAnswer;
-    final partnerAnswered = spark?.partnerAnswered ?? true; // demo copy
+    final partnerAnswered = spark?.partnerAnswered ?? !configured;
     final status =
         error ??
         (partnerAnswer != null
