@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../format.dart';
 import '../session.dart';
 import '../theme.dart';
@@ -26,6 +27,7 @@ class CharadesPage extends StatefulWidget {
 
 class _CharadesState extends State<CharadesPage> {
   static const _roundSeconds = 60;
+  static const _kind = 'charades';
   // Universal prompts only: nothing that needs one side's references.
   static const _prompts = <(String, String)>[
     ('house', 'somewhere you both want to live'),
@@ -62,6 +64,10 @@ class _CharadesState extends State<CharadesPage> {
   // Bumped whenever strokes are thrown away, so a guest clears its canvas
   // on a new round instead of carrying the old drawing over.
   int _strokeEpoch = 0;
+  // The host re-sends state on a clock as well as on every change, so a
+  // partner who opens the game late still catches up without waiting for
+  // the next button press.
+  Timer? _hostClock;
   final _random = math.Random();
   final _guessController = TextEditingController();
   // Phase: 0 peek at the prompt, 1 drawing, 2 round revealed.
@@ -116,10 +122,21 @@ class _CharadesState extends State<CharadesPage> {
     _link = widget.link;
     if (_linked) {
       _link!.onLive = _onLive;
+      _syncHostClock();
       // The host owns the deck, so an empty guest adopts it at once.
       if (!_link!.isHost) unawaited(_link!.sync());
     } else {
       _shuffleDeck();
+    }
+  }
+
+  void _syncHostClock() {
+    _hostClock?.cancel();
+    _hostClock = null;
+    if (_linked && _link!.isHost) {
+      _hostClock = Timer.periodic(const Duration(milliseconds: 500), (_) {
+        if (mounted) _broadcast();
+      });
     }
   }
 
@@ -130,12 +147,14 @@ class _CharadesState extends State<CharadesPage> {
       _link?.onLive = null;
       _link = widget.link;
       _link?.onLive = _onLive;
+      _syncHostClock();
     }
   }
 
   @override
   void dispose() {
     if (_link != null) _link!.onLive = null;
+    _hostClock?.cancel();
     _timer?.cancel();
     _guessController.dispose();
     super.dispose();
@@ -151,26 +170,29 @@ class _CharadesState extends State<CharadesPage> {
   // strokes, guesses and commands. Strokes get their own message so a
   // drawing never has to fit inside one socket frame (16 KB ceiling).
 
+  /// The whole board as one map: the seed a hosted game starts from and
+  /// the state the partner mirrors.
+  Map<String, dynamic> _wire() => {
+    'phase': _phase,
+    'peeked': _peeked,
+    'drawer': _drawer,
+    'deck': _deck,
+    'deckIndex': _deckIndex,
+    'seconds': _seconds,
+    'score': _score,
+    'streak': _streak,
+    'over': _over,
+    'guessedRight': _guessedRight,
+    'timedOut': _timedOut,
+    'feedback': _feedback,
+    'recent': _recent,
+    'strokeEpoch': _strokeEpoch,
+  };
+
   /// Host: mirrors the scalar state the partner renders from.
   void _broadcast() {
     if (!_linked || !_link!.isHost) return;
-    _link!.sendLive({
-      'k': 'state',
-      'phase': _phase,
-      'peeked': _peeked,
-      'drawer': _drawer,
-      'deck': _deck,
-      'deckIndex': _deckIndex,
-      'seconds': _seconds,
-      'score': _score,
-      'streak': _streak,
-      'over': _over,
-      'guessedRight': _guessedRight,
-      'timedOut': _timedOut,
-      'feedback': _feedback,
-      'recent': _recent,
-      'strokeEpoch': _strokeEpoch,
-    });
+    _link!.sendLive({'k': 'state', ..._wire()});
   }
 
   /// Runs [run] here, or asks the host to run it. The clock, deck and
@@ -287,6 +309,45 @@ class _CharadesState extends State<CharadesPage> {
       _peeked = false;
     });
     return '${_name(_drawer)} draws instead.';
+  }
+
+  /// Hosts a fresh game from two phones (the menu's Play from two phones).
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _timer?.cancel();
+    setState(() {
+      _score = 0;
+      _streak = 0;
+      _over = false;
+      _phase = 0;
+      _peeked = false;
+      _drawer = _starter;
+      _tone = _drawer;
+      _strokeEpoch++;
+      _strokes.clear();
+      _strokeTones.clear();
+      _guessController.clear();
+      _seconds = _roundSeconds;
+      _feedback = null;
+      _recent.clear();
+      _shuffleDeck();
+      _recent.add('Two phones. ${_name(_drawer)} draws first.');
+    });
+    try {
+      final created = await GameLink.host(_kind, _wire());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _link!.onLive = _onLive;
+      });
+      _syncHostClock();
+      _broadcast();
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
   }
 
   void _resign() {
@@ -419,7 +480,7 @@ class _CharadesState extends State<CharadesPage> {
     // On two phones the prompt never leaves the drawer's screen, so say so.
     final seats = _linked
         ? ' Each phone has one seat: the drawer sees the prompt, the '
-            'guesser never does.'
+              'guesser never does.'
         : '';
     return GameShell(
       title: 'Charades',
@@ -462,6 +523,9 @@ class _CharadesState extends State<CharadesPage> {
             },
       gameOver: _over,
       onPlayAgain: () => _command('again', _playAgain),
+      link: _link,
+      absoluteSeats: true,
+      onLink: _startLinked,
       onPassTurn: () {
         if (!_linked) return _passTurn();
         if (!_link!.isHost) {
@@ -664,7 +728,9 @@ class _CharadesState extends State<CharadesPage> {
                                 _lastStrokeSend = DateTime.now();
                                 _link!.sendLive({
                                   'k': 'stroke',
-                                  'pts': [[pt.dx, pt.dy]],
+                                  'pts': [
+                                    [pt.dx, pt.dy],
+                                  ],
                                   'tone': _tone,
                                 });
                               }
@@ -704,9 +770,7 @@ class _CharadesState extends State<CharadesPage> {
                   top: 0,
                   left: 0,
                   child: Text(
-                    _over
-                        ? 'Final drawing'
-                        : '${_name(_drawer)} is drawing',
+                    _over ? 'Final drawing' : '${_name(_drawer)} is drawing',
                     style: Nest.ui(
                       13,
                       17,
@@ -723,104 +787,104 @@ class _CharadesState extends State<CharadesPage> {
         const SizedBox(height: 16),
         if (_phase == 1 && !_over) ...[
           if (_iGuess) ...[
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _guessController,
-                  autocorrect: false,
-                  textCapitalization: TextCapitalization.none,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _submitGuess(),
-                  style: Nest.ui(
-                    17,
-                    22,
-                    FontWeight.w600,
-                    color: colors.foreground,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: 'Your guess…',
-                    filled: true,
-                    fillColor: colors.muted,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 16,
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _guessController,
+                    autocorrect: false,
+                    textCapitalization: TextCapitalization.none,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _submitGuess(),
+                    style: Nest.ui(
+                      17,
+                      22,
+                      FontWeight.w600,
+                      color: colors.foreground,
                     ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(999),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              GameButton(label: 'Guess', onTap: _submitGuess),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Hint: ${_prompt.$2}',
-            textAlign: TextAlign.center,
-            style: Nest.ui(
-              14,
-              19,
-              FontWeight.w500,
-              color: colors.mutedForeground,
-            ),
-          ),
-          ],
-          if (_iAmDrawer) ...[
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var tone = 0; tone < 3; tone++) ...[
-                if (tone > 0) const SizedBox(width: 10),
-                Semantics(
-                  button: true,
-                  label: ['Cobalt pen', 'Tangerine pen', 'Ink pen'][tone],
-                  child: GestureDetector(
-                    onTap: () => setState(() => _tone = tone),
-                    child: Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: [
-                          Nest.partnerA(context),
-                          Nest.partnerB(context),
-                          colors.foreground,
-                        ][tone],
-                        shape: BoxShape.circle,
-                        border: _tone == tone
-                            ? Border.all(color: colors.foreground, width: 3)
-                            : Border.all(color: colors.border),
+                    decoration: InputDecoration(
+                      hintText: 'Your guess…',
+                      filled: true,
+                      fillColor: colors.muted,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 16,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: BorderSide.none,
                       ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 10),
+                GameButton(label: 'Guess', onTap: _submitGuess),
               ],
-              const SizedBox(width: 18),
-              GameButton(
-                label: 'Undo',
-                onTap: () => _command('undo', () {
-                  if (_strokes.isEmpty) return;
-                  setState(() {
-                    _strokes.removeLast();
-                    _strokeTones.removeLast();
-                  });
-                }),
-                primary: false,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Hint: ${_prompt.$2}',
+              textAlign: TextAlign.center,
+              style: Nest.ui(
+                14,
+                19,
+                FontWeight.w500,
+                color: colors.mutedForeground,
               ),
-              const SizedBox(width: 10),
-              GameButton(
-                label: 'Skip',
-                onTap: () => _command('skip', () {
-                  setState(() => _endRound(right: false));
-                }),
-                primary: false,
-              ),
-            ],
-          ),
+            ),
+          ],
+          if (_iAmDrawer) ...[
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var tone = 0; tone < 3; tone++) ...[
+                  if (tone > 0) const SizedBox(width: 10),
+                  Semantics(
+                    button: true,
+                    label: ['Cobalt pen', 'Tangerine pen', 'Ink pen'][tone],
+                    child: GestureDetector(
+                      onTap: () => setState(() => _tone = tone),
+                      child: Container(
+                        width: 38,
+                        height: 38,
+                        decoration: BoxDecoration(
+                          color: [
+                            Nest.partnerA(context),
+                            Nest.partnerB(context),
+                            colors.foreground,
+                          ][tone],
+                          shape: BoxShape.circle,
+                          border: _tone == tone
+                              ? Border.all(color: colors.foreground, width: 3)
+                              : Border.all(color: colors.border),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 18),
+                GameButton(
+                  label: 'Undo',
+                  onTap: () => _command('undo', () {
+                    if (_strokes.isEmpty) return;
+                    setState(() {
+                      _strokes.removeLast();
+                      _strokeTones.removeLast();
+                    });
+                  }),
+                  primary: false,
+                ),
+                const SizedBox(width: 10),
+                GameButton(
+                  label: 'Skip',
+                  onTap: () => _command('skip', () {
+                    setState(() => _endRound(right: false));
+                  }),
+                  primary: false,
+                ),
+              ],
+            ),
           ],
         ] else if (!_over)
           GameButton(

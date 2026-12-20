@@ -43,6 +43,11 @@ class GameShell extends StatefulWidget {
   /// pass-and-play the other boards still are.
   final GameLink? link;
 
+  /// True when the board keeps player 0 as the host on both phones, so the
+  /// banner has to swap the seat before it can name and colour it. Boards
+  /// that flip their state so 0 is always this phone leave it false.
+  final bool absoluteSeats;
+
   /// Hosts a fresh board from two phones (the menu's Play from two phones).
   final Future<void> Function()? onLink;
 
@@ -62,6 +67,7 @@ class GameShell extends StatefulWidget {
     required this.board,
     this.link,
     this.onLink,
+    this.absoluteSeats = false,
   });
 
   @override
@@ -69,6 +75,14 @@ class GameShell extends StatefulWidget {
 }
 
 class _GameShellState extends State<GameShell> {
+  /// The banner's player index as this phone should see it.
+  int get _bannerSeat {
+    final link = widget.link;
+    return widget.absoluteSeats && link != null && !link.isHost
+        ? 1 - widget.bannerPlayer
+        : widget.bannerPlayer;
+  }
+
   // shortcut: no sound assets yet, the toggle is state only until sounds land.
   bool _muted = false;
 
@@ -221,7 +235,7 @@ class _GameShellState extends State<GameShell> {
               Expanded(child: widget.board),
               const SizedBox(height: 16),
               _TurnBanner(
-                player: widget.bannerPlayer,
+                player: _bannerSeat,
                 text: linkText ?? widget.bannerText,
                 gameOver: widget.gameOver || (link?.over ?? false),
                 onPlayAgain: widget.onPlayAgain,

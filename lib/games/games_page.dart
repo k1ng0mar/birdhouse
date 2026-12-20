@@ -151,6 +151,7 @@ final _games = [
     _Tone.muted,
     icon: Icons.adjust,
     page: SlingPuckPage.new,
+    linked: _slingPuckPageLinked,
   ),
   _Game(
     'find_the_match',
@@ -204,6 +205,7 @@ final _games = [
     _Tone.cobalt,
     icon: Icons.sports_tennis,
     page: TableTennisPage.new,
+    linked: _tableTennisPageLinked,
   ),
   _Game(
     'darts_301',
@@ -254,6 +256,8 @@ final _games = [
 
 Widget _fourInRowPageLinked(GameLink link) => FourInRowPage(link: link);
 Widget _charadesPageLinked(GameLink link) => CharadesPage(link: link);
+Widget _slingPuckPageLinked(GameLink link) => SlingPuckPage(link: link);
+Widget _tableTennisPageLinked(GameLink link) => TableTennisPage(link: link);
 Widget _battleshipPageLinked(GameLink link) => BattleshipPage(link: link);
 Widget _guessWhoPageLinked(GameLink link) => GuessWhoPage(link: link);
 Widget _mazeChasePageLinked(GameLink link) => MazeChasePage(link: link);
@@ -524,9 +528,12 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
-            '$twoPhone of ${_games.length} games play across two phones. '
-            'The other ${_games.length - twoPhone} are pass and play on '
-            'one phone.',
+            twoPhone == _games.length
+                ? 'All ${_games.length} games play across two phones, or '
+                      'pass one phone between you.'
+                : '$twoPhone of ${_games.length} games play across two '
+                      'phones. The other ${_games.length - twoPhone} are '
+                      'pass and play on one phone.',
             textAlign: TextAlign.center,
             style: Nest.ui(
               13,

@@ -1,4 +1,5 @@
-/// Table Tennis, live local.
+/// Table Tennis, live local: pass-and-play on one screen, or one phone at
+/// each end when a [GameLink] is passed in.
 library;
 
 import 'dart:async';
@@ -8,12 +9,18 @@ import 'package:flutter/scheduler.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api_client.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'game_link.dart';
 import 'game_shell.dart';
 
 class TableTennisPage extends StatefulWidget {
-  const TableTennisPage({super.key});
+  const TableTennisPage({super.key, this.link});
+
+  /// Non-null when the board is played from two phones.
+  final GameLink? link;
 
   @override
   State<TableTennisPage> createState() => _TableTennisState();
@@ -40,8 +47,15 @@ class _TableTennisState extends State<TableTennisPage>
   bool _serveFlip = false; // pass turn hands the serve over once
   int? _winner;
   Timer? _serveTimer;
+  GameLink? _link;
+  Timer? _broadcast; // host: snapshots to the guest, 10 a second
+  Timer? _paddleSend; // guest: one paddle message per 100ms
 
   bool get _over => _winner != null;
+
+  /// Pass-and-play holds no link and carries the host's authority: it runs
+  /// the board and decides the points.
+  bool get _host => _link?.isHost ?? true;
 
   /// Serve swaps every two points, every point once both reach ten.
   int get _server {
@@ -55,15 +69,163 @@ class _TableTennisState extends State<TableTennisPage>
   @override
   void initState() {
     super.initState();
+    _link = widget.link;
+    _bind();
     _ticker = createTicker(_tick)..start();
     _queueServe();
   }
 
   @override
+  void didUpdateWidget(TableTennisPage old) {
+    super.didUpdateWidget(old);
+    if (old.link == widget.link) return;
+    _link?.onLive = null;
+    _link = widget.link;
+    _bind();
+  }
+
+  @override
   void dispose() {
+    _broadcast?.cancel();
+    _paddleSend?.cancel();
+    _link?.onLive = null;
     _serveTimer?.cancel();
     _ticker.dispose();
     super.dispose();
+  }
+
+  /// Gives the link its inbox and, on the host, starts the snapshot clock.
+  /// Ten a second is the ceiling the relay allows.
+  void _bind() {
+    _broadcast?.cancel();
+    _broadcast = null;
+    _paddleSend?.cancel();
+    _paddleSend = null;
+    final link = _link;
+    if (link == null) return;
+    link.onLive = _onLive;
+    if (link.isHost) {
+      _broadcast = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        if (mounted) _link?.sendLive(_snapshot());
+      });
+    }
+  }
+
+  // --- two phones: the host runs the board, the guest draws it ---
+
+  /// Player 0 is the host (the bottom end), player 1 the guest. With no
+  /// link the bottom end is this phone, as it always was.
+  String _name(int player) {
+    final bottom = (_link == null || _link!.isHost)
+        ? Couple.selfName
+        : Couple.partnerName;
+    return player == 0
+        ? bottom
+        : (bottom == Couple.selfName ? Couple.partnerName : Couple.selfName);
+  }
+
+  Map<String, dynamic> _wire() => {
+    'points': [_points[0], _points[1]],
+    'winner': _winner,
+  };
+
+  Map<String, dynamic> _snapshot() => {
+    't': 'snap',
+    'bx': _ball.dx,
+    'by': _ball.dy,
+    'vx': _ballVel.dx,
+    'vy': _ballVel.dy,
+    'p0': _paddles[0],
+    'p1': _paddles[1],
+    'pts': [_points[0], _points[1]],
+    'wait': _waiting,
+    'flip': _serveFlip,
+    'winner': _winner,
+    'recent': _recent.length > 8
+        ? _recent.sublist(_recent.length - 8)
+        : List<String>.of(_recent),
+  };
+
+  void _onLive(Map<String, dynamic> live) {
+    if (!mounted) return;
+    final type = live['t'];
+    if (type == 'paddle') {
+      _takePaddle(live);
+    } else if (type == 'resign') {
+      _takeResign();
+    } else if (type == 'again') {
+      _takeAgain();
+    } else if (!_host) {
+      setState(() => _takeSnapshot(live));
+    }
+  }
+
+  /// The guest's paddle, applied to the sim that decides the points.
+  void _takePaddle(Map<String, dynamic> live) {
+    final x = (live['x'] as num?)?.toDouble();
+    if (!_host || x == null || _boardSize == Size.zero) return;
+    final v = (live['v'] as num?)?.toDouble() ?? 0;
+    setState(() {
+      _movePaddle(1, x * _boardSize.width, 0);
+      _paddleVel[1] = v;
+    });
+  }
+
+  /// A resignation the guest sent over the relay: only this phone ends the
+  /// match, and only this phone calls finish.
+  void _takeResign() {
+    if (!_host || _over) return;
+    setState(() {
+      _winner = 0;
+      _recent.add('${_name(1)} resigned.');
+    });
+    final link = _link;
+    if (link != null) unawaited(link.finish('me', _wire()));
+  }
+
+  /// The host's board, drawn here without being run here. Paddle 1 is this
+  /// phone's own: the host echoes it back a frame late, so the finger stays
+  /// the source for it.
+  void _takeSnapshot(Map<String, dynamic> live) {
+    final pts = live['pts'];
+    final recent = live['recent'];
+    setState(() {
+      _ball = Offset(
+        (live['bx'] as num?)?.toDouble() ?? _ball.dx,
+        (live['by'] as num?)?.toDouble() ?? _ball.dy,
+      );
+      _ballVel = Offset(
+        (live['vx'] as num?)?.toDouble() ?? _ballVel.dx,
+        (live['vy'] as num?)?.toDouble() ?? _ballVel.dy,
+      );
+      _paddles[0] = (live['p0'] as num?)?.toDouble() ?? _paddles[0];
+      if (pts is List && pts.length == 2) {
+        _points[0] = (pts[0] as num).toInt();
+        _points[1] = (pts[1] as num).toInt();
+      }
+      _waiting = live['wait'] as bool? ?? _waiting;
+      _serveFlip = live['flip'] as bool? ?? _serveFlip;
+      _winner = (live['winner'] as num?)?.toInt();
+      if (recent is List) {
+        _recent
+          ..clear()
+          ..addAll([
+            for (final line in recent)
+              if (line is String) line,
+          ]);
+      }
+    });
+  }
+
+  /// The guest's paddle, at most ten messages a second.
+  void _sendPaddle() {
+    if (_paddleSend != null) return;
+    _paddleSend = Timer(const Duration(milliseconds: 100), () {
+      _paddleSend = null;
+      final link = _link;
+      if (!mounted || link == null || link.isHost) return;
+      link.sendLive({'t': 'paddle', 'x': _paddles[1], 'v': _paddleVel[1]});
+    });
   }
 
   void _queueServe() {
@@ -74,6 +236,7 @@ class _TableTennisState extends State<TableTennisPage>
   }
 
   void _serve() {
+    if (!_host) return; // the guest's board comes from snapshots
     if (!mounted || _over || _boardSize == Size.zero) {
       // Board not laid out yet on the first serve: try again shortly.
       if (mounted && !_over) {
@@ -97,6 +260,7 @@ class _TableTennisState extends State<TableTennisPage>
   }
 
   void _tick(Duration elapsed) {
+    if (!_host) return; // the guest never advances the ball
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     _lastTick = elapsed;
     if (dt <= 0 || dt > 0.05 || _boardSize == Size.zero) return;
@@ -170,12 +334,17 @@ class _TableTennisState extends State<TableTennisPage>
     _points[scorer]++;
     _serveFlip = false;
     _recent.add(
-      '${gamePlayerName(scorer)} takes the point. ${_points[0]} to ${_points[1]}.',
+      '${_name(scorer)} takes the point. ${_points[0]} to ${_points[1]}.',
     );
     final other = 1 - scorer;
     if (_points[scorer] >= 11 && _points[scorer] - _points[other] >= 2) {
       _winner = scorer;
-      _recent.add('${gamePlayerName(scorer)} wins the game.');
+      _recent.add('${_name(scorer)} wins the game.');
+      // Only the host ends a match; the guest draws the result it sends.
+      final link = _link;
+      if (link != null && link.isHost) {
+        unawaited(link.finish(_winner == 0 ? 'me' : 'partner', _wire()));
+      }
     } else {
       _queueServe();
     }
@@ -192,11 +361,16 @@ class _TableTennisState extends State<TableTennisPage>
       _paddleVel[player] = (next - _paddles[player]) * w / dtSeconds;
     }
     _paddles[player] = next;
+    if (!_host) _sendPaddle();
   }
 
   void _pointerDown(PointerDownEvent event) {
     if (_over || _boardSize == Size.zero) return;
-    final player = event.localPosition.dy > _boardSize.height / 2 ? 0 : 1;
+    // Two phones: each end belongs to one phone, so the half of the screen
+    // only picks the paddle when both share it.
+    final player = _link == null
+        ? (event.localPosition.dy > _boardSize.height / 2 ? 0 : 1)
+        : (_link!.isHost ? 0 : 1);
     _pointerPaddle[event.pointer] = player;
     setState(() => _movePaddle(player, event.localPosition.dx, 0));
   }
@@ -213,57 +387,134 @@ class _TableTennisState extends State<TableTennisPage>
 
   void _pointerUp(PointerEvent event) {
     final player = _pointerPaddle.remove(event.pointer);
-    if (player != null) _paddleVel[player] = 0;
+    if (player == null) return;
+    _paddleVel[player] = 0;
+    if (!_host) _sendPaddle();
+  }
+
+  void _fresh() {
+    _points[0] = 0;
+    _points[1] = 0;
+    _winner = null;
+    _serveFlip = false;
+  }
+
+  void _playAgain() {
+    setState(() {
+      _fresh();
+      _recent.add('New game. First to 11.');
+      _queueServe();
+    });
+  }
+
+  /// The guest asked for another match: only the host resets, and the
+  /// snapshot carries it back.
+  void _takeAgain() {
+    if (!_host || !_over) return;
+    _playAgain();
+  }
+
+  /// Hosts a fresh match from two phones (the menu's Play from two
+  /// phones). The invite is what makes the partner's card appear.
+  Future<void> _startLinked() async {
+    if (_link != null) return;
+    _playAgain();
+    try {
+      final created = await GameLink.host('table_tennis', _snapshot());
+      if (!mounted) {
+        created.close();
+        return;
+      }
+      setState(() {
+        _link = created;
+        _bind();
+      });
+      _link?.sendLive(_snapshot());
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final linked = _link != null;
     return GameShell(
       title: 'Table Tennis',
-      subtitle: 'Versus, live on this screen. Fast hands, faster mouths.',
-      howToPlay:
-          'Both of you play at once, one paddle at each end. Drag on '
-          'your half to move your paddle. Where the ball lands on the '
-          'paddle sets its angle, and a moving paddle adds spin. Serve '
-          'swaps every two points. First to 11, clear by two.',
+      subtitle: linked
+          ? 'Versus, live on two phones. One paddle each, own end.'
+          : 'Versus, live on this screen. Fast hands, faster mouths.',
+      howToPlay: linked
+          ? 'Two phones, one table. Drag anywhere on your screen to move '
+                'your own paddle; your partner plays the other end from '
+                'their phone. Where the ball lands on the paddle sets its '
+                'angle, and a moving paddle adds spin. Serve swaps every '
+                'two points. First to 11, clear by two.'
+          : 'Both of you play at once, one paddle at each end. Drag on '
+                'your half to move your paddle. Where the ball lands on the '
+                'paddle sets its angle, and a moving paddle adds spin. Serve '
+                'swaps every two points. First to 11, clear by two.',
       recentTurns: _recent,
       scores: [
-        (Couple.selfName, '${_points[0]}'),
-        (Couple.partnerName, '${_points[1]}'),
-        ('Serve', gamePlayerName(_server)),
+        (_name(0), '${_points[0]}'),
+        (_name(1), '${_points[1]}'),
+        ('Serve', _name(_server)),
       ],
       bannerPlayer: _winner ?? _server,
       bannerText: _winner != null
-          ? '${gamePlayerName(_winner!)} wins ${_points[_winner!]} to '
+          ? '${_name(_winner!)} wins ${_points[_winner!]} to '
                 '${_points[1 - _winner!]}.'
           : _waiting
-          ? '${gamePlayerName(_server)} serves. Drag your paddle, '
-                '${_server == 0 ? Couple.partnerName : Couple.selfName}, get ready.'
+          ? '${_name(_server)} serves. Drag your paddle, '
+                '${_name(1 - _server)}, get ready.'
           : 'Rally on. Do not let it past your end.',
       gameOver: _over,
-      onPlayAgain: () => setState(() {
-        _points[0] = 0;
-        _points[1] = 0;
-        _winner = null;
-        _serveFlip = false;
-        _recent.add('New game. First to 11.');
-        _queueServe();
-      }),
+      link: _link,
+      absoluteSeats: true,
+      onPlayAgain: () {
+        final link = _link;
+        if (link != null) {
+          // A guest asks, the host resets and the snapshot carries it back.
+          if (link.isHost) {
+            _playAgain();
+          } else {
+            link.sendLive({'t': 'again'});
+          }
+          return;
+        }
+        _playAgain();
+      },
+      onLink: _startLinked,
       onPassTurn: () {
+        if (linked) return 'On two phones the serve swaps by the score.';
         if (_over) return 'The game is finished. Play again to keep going.';
         if (!_waiting) return 'Mid-rally. Pass the serve between points.';
         setState(() => _serveFlip = !_serveFlip);
-        return 'Serve handed to ${gamePlayerName(_server)}.';
+        return 'Serve handed to ${_name(_server)}.';
       },
       onResign: () {
+        if (linked) {
+          if (_over || !_link!.active) return 'The match is already finished.';
+          if (_host) {
+            setState(() {
+              _winner = 1;
+              _recent.add('${_name(0)} resigned.');
+            });
+            unawaited(_link!.finish('partner', _wire()));
+            return 'Match resigned. ${_name(1)} takes this one.';
+          }
+          // The guest cannot end a match; the host does it on this word.
+          _link!.sendLive({'t': 'resign'});
+          setState(() => _recent.add('${_name(1)} resigned.'));
+          return 'Match resigned. ${_name(0)} takes this one.';
+        }
         if (_over) return 'The game is already finished.';
         _serveTimer?.cancel();
         setState(() {
           _winner = 1;
-          _recent.add('${Couple.selfName} resigned.');
+          _recent.add('${_name(0)} resigned.');
         });
-        return 'Match resigned. ${Couple.partnerName} takes this one.';
+        return 'Match resigned. ${_name(1)} takes this one.';
       },
       board: LayoutBuilder(
         builder: (context, constraints) {
@@ -302,12 +553,12 @@ class _TableTennisState extends State<TableTennisPage>
                     Positioned(
                       top: 12,
                       left: 14,
-                      child: gameEndLabel(Couple.partnerName),
+                      child: gameEndLabel(_name(1)),
                     ),
                     Positioned(
                       bottom: 12,
                       left: 14,
-                      child: gameEndLabel(Couple.selfName),
+                      child: gameEndLabel(_name(0)),
                     ),
                     Positioned(top: 12, right: 14, child: gameEndLabel('LIVE')),
                   ],
