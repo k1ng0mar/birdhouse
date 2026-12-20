@@ -675,7 +675,7 @@ class _DoodleCard extends StatelessWidget {
           Text(
             configured
                 ? (drawing == null ? 'No drawing yet' : 'latest drawing')
-                : 'our place, one day',
+                : 'No drawing yet',
             style: Nest.ui(13, 17, FontWeight.w600, color: Nest.n900),
           ),
           Text(
