@@ -165,8 +165,9 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     setState(() => _tab = tabForPushType(type));
   }
 
-  /// Nav ruling: after a few seconds of inactivity the bar tucks under the
-  /// active page button, leaving a floating button. Any touch expands it.
+  /// Nav ruling: after a few seconds of inactivity the bar collapses to the
+  /// active icon alone, which takes less room than the full bar. Any touch
+  /// brings the bar back.
   void _armIdleTimer() {
     _idleTimer?.cancel();
     _idleTimer = Timer(const Duration(seconds: 4), () {
@@ -229,17 +230,21 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     );
   }
 
-  /// Floating active-page button, sitting where its tab was.
+  /// Slim strip carrying only the active icon, so an unused bar costs less
+  /// room than the full one. heightFactor keeps Align from expanding to the
+  /// whole footer: the footer is laid out with a finite height, so a null
+  /// factor means "take every pixel", which starves the page of height.
   Widget _tuckedButton(FColors colors) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
       child: Align(
         alignment: Alignment(-1 + _tab * 0.5, 0),
+        heightFactor: 1,
         child: GestureDetector(
           onTap: _wake,
           child: Container(
-            width: 56,
-            height: 56,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
               color: colors.foreground,
               shape: BoxShape.circle,
@@ -251,7 +256,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
                 ),
               ],
             ),
-            child: Icon(_icons[_tab], color: colors.background, size: 26),
+            child: Icon(_icons[_tab], color: colors.background, size: 22),
           ),
         ),
       ),
