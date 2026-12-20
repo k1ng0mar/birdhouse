@@ -25,10 +25,9 @@ import 'widgets.dart';
 /// set: register/login, real recovery + invite codes, pairing join and
 /// regenerate. The server owns hashing, uniqueness, lockout and code
 /// expiry; the client never hashes or stores the password.
-/// shortcut: with no server configured this is the demo flow, any filled
-/// form completes and codes are placeholders, so the app runs standalone.
-/// A configured but unreachable server shows an error instead of falling
-/// back to demo, so a real couple never lands in fake data unknowingly.
+/// Without a server configured the flow shows a "server not configured"
+/// screen instead of fake codes, so a real couple never lands in fake
+/// data unknowingly.
 class AuthFlow extends StatefulWidget {
   /// Called once the user is in: signed in, restored, paired, or pairing
   /// skipped for later.
@@ -44,11 +43,6 @@ class AuthFlow extends StatefulWidget {
   /// Server username check. Null means format-only, assumed available.
   final Future<bool> Function(String username)? checkUsernameAvailability;
 
-  /// shortcut: demo placeholder codes, shown only with no server
-  /// configured; the server issues the real ones at account creation.
-  final String recoveryCode;
-  final String inviteCode;
-
   /// Return the new invite code; the old one is inert from that moment.
   final FutureOr<String?> Function()? onRegenerateInviteCode;
 
@@ -59,8 +53,6 @@ class AuthFlow extends StatefulWidget {
     this.onSignIn,
     this.onCreateAccount,
     this.checkUsernameAvailability,
-    this.recoveryCode = 'K7M2-Q9X4-8RDT-3PWN',
-    this.inviteCode = 'K7M2Q9X4',
     this.onRegenerateInviteCode,
   });
 
@@ -73,9 +65,8 @@ enum _Step { signIn, create, recovery, pairing, recover }
 class _AuthFlowState extends State<AuthFlow> {
   late _Step _step = widget.startAtPairing ? _Step.pairing : _Step.signIn;
   String _username = '';
-  late String _recoveryCode = widget.recoveryCode;
-  late String _inviteCode = api.configured ? '' : widget.inviteCode;
-  int _placeholderCodes = 0;
+  String _recoveryCode = '';
+  String _inviteCode = '';
   bool _busy = false;
   String? _error;
 
@@ -103,11 +94,6 @@ class _AuthFlowState extends State<AuthFlow> {
 
   Future<void> _signedIn(String username, String password) async {
     if (_busy) return;
-    if (!api.configured) {
-      widget.onSignIn?.call(username, password);
-      widget.onComplete();
-      return;
-    }
     setState(() {
       _busy = true;
       _error = null;
@@ -145,14 +131,6 @@ class _AuthFlowState extends State<AuthFlow> {
 
   Future<void> _created(String username, String password) async {
     if (_busy) return;
-    if (!api.configured) {
-      widget.onCreateAccount?.call(username, password);
-      setState(() {
-        _username = username;
-        _step = _Step.recovery;
-      });
-      return;
-    }
     setState(() {
       _busy = true;
       _error = null;
@@ -199,10 +177,6 @@ class _AuthFlowState extends State<AuthFlow> {
   /// After a successful recovery: this phone is signed in already, so go to
   /// the house when paired, or to the pair-up step when not.
   Future<void> _recovered(String username) async {
-    if (!api.configured) {
-      widget.onComplete();
-      return;
-    }
     try {
       final me = await api.me();
       if (!mounted) return;
@@ -223,10 +197,6 @@ class _AuthFlowState extends State<AuthFlow> {
 
   Future<void> _pair(String code) async {
     if (_busy) return;
-    if (!api.configured) {
-      widget.onComplete();
-      return;
-    }
     setState(() {
       _busy = true;
       _error = null;
@@ -243,6 +213,34 @@ class _AuthFlowState extends State<AuthFlow> {
 
   @override
   Widget build(BuildContext context) {
+    if (!api.configured) {
+      final colors = context.theme.colors;
+      return _Page(
+        children: [
+          const SizedBox(height: 14),
+          const Center(child: BirdhouseMark(size: 88)),
+          const SizedBox(height: 16),
+          const Center(child: Wordmark(size: 34)),
+          const SizedBox(height: 28),
+          _Headline('No server configured', size: 30),
+          const SizedBox(height: 12),
+          Center(
+            child: Text(
+              'Build the app with a server address, then sign in:\n'
+              'flutter build apk '
+              '--dart-define=BIRDHOUSE_SERVER=https://your-server',
+              textAlign: TextAlign.center,
+              style: Nest.ui(
+                15,
+                21,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return switch (_step) {
       _Step.signIn => SignInPage(
         errorText: _error,
@@ -286,23 +284,14 @@ class _AuthFlowState extends State<AuthFlow> {
         onRegenerateCode: () async {
           final next = await widget.onRegenerateInviteCode?.call();
           if (next != null && next.isNotEmpty) return next;
-          if (api.configured) {
-            try {
-              final code = await api.pairingRegenerate();
-              if (mounted) setState(() => _inviteCode = code);
-              return code;
-            } catch (e) {
-              if (mounted) setState(() => _error = _message(e));
-              return null;
-            }
+          try {
+            final code = await api.pairingRegenerate();
+            if (mounted) setState(() => _inviteCode = code);
+            return code;
+          } catch (e) {
+            if (mounted) setState(() => _error = _message(e));
+            return null;
           }
-          // shortcut: demo mode cycles placeholder codes.
-          const placeholders = ['R4T8WN2K', 'P3X6KD9Q', 'W9Q2HT7M'];
-          if (mounted) {
-            _inviteCode =
-                placeholders[_placeholderCodes++ % placeholders.length];
-          }
-          return _inviteCode;
         },
       ),
       _Step.recover => RecoverPasswordPage(

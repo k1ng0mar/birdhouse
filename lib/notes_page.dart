@@ -155,7 +155,7 @@ class _NotesPageState extends State<NotesPage> {
               Text(
                 api.configured
                     ? 'No notes yet. Write the first one from Draw.'
-                    : 'No notes in demo mode.',
+                    : 'No notes yet.',
                 style: Nest.ui(
                   15,
                   20,

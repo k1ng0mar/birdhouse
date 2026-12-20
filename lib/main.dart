@@ -263,8 +263,8 @@ enum _Phase { restoring, auth, shell, unreachable }
 
 /// Username+password account, then pairing. With a server configured the
 /// stored session is restored first, so the app opens in the shell instead
-/// of asking for the password again; with no server the demo AuthFlow runs,
-/// exactly as before.
+/// of asking for the password again; with no server the auth screen just
+/// says the server is not configured.
 class _Gate extends StatefulWidget {
   const _Gate();
 
@@ -307,7 +307,8 @@ class _GateState extends State<_Gate> {
 
   Future<void> _start() async {
     if (!api.configured) {
-      // No server built in: any filled form completes, data is demo data.
+      // No server built in: the auth screen says so instead of running on
+      // stand-in data.
       if (mounted) setState(() => _phase = _Phase.auth);
       return;
     }
@@ -329,7 +330,7 @@ class _GateState extends State<_Gate> {
     } on ApiException catch (e) {
       if (!mounted) return;
       if (e.code == 'offline') {
-        // Never fall back to demo data behind a real couple's back.
+        // Never fall back to stand-in data behind a real couple's back.
         setState(() {
           _phase = _Phase.unreachable;
           _error = e.message;
@@ -359,8 +360,8 @@ class _GateState extends State<_Gate> {
       try {
         await Session.restore();
       } on ApiException catch (e) {
-        // Never enter the shell on a failed read: Couple would still hold
-        // the demo couple, and the widgets would publish their names.
+        // Never enter the shell on a failed read: the couple is still empty
+        // and the widgets would publish blank names.
         if (!mounted) return;
         setState(() {
           _phase = _Phase.unreachable;
@@ -444,8 +445,8 @@ class _Splash extends StatelessWidget {
   }
 }
 
-/// A stored session whose server cannot be reached. Deliberately not the
-/// demo data: a couple who paired must never be shown someone else's day.
+/// A stored session whose server cannot be reached. Deliberately not stand-in
+/// data: a couple who paired must never be shown someone else's day.
 class _Unreachable extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;

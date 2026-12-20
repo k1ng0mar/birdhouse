@@ -188,7 +188,7 @@ class _DrawingsPageState extends State<DrawingsPage> {
               Text(
                 api.configured
                     ? 'Nothing sent yet. Draw something and tap Send.'
-                    : 'No drawings in demo mode.',
+                    : 'Nothing sent yet.',
                 style: Nest.ui(
                   15,
                   20,

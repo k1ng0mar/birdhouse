@@ -144,7 +144,7 @@ class _CoinsPageState extends State<CoinsPage> {
                     Padding(
                       padding: const EdgeInsets.only(top: 14),
                       child: Text(
-                        'Demo mode: Love Coins come from your server.',
+                        'Love Coins come from your server.',
                         style: Nest.ui(
                           15,
                           21,

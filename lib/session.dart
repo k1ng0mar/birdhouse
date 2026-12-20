@@ -8,7 +8,6 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'api_client.dart';
-import 'demo_data.dart';
 import 'economy.dart';
 import 'format.dart';
 import 'games/game_link.dart';
@@ -22,20 +21,20 @@ typedef SignOut = void Function({bool everywhere});
 
 /// What the server owns, mirrored into one place the screens read.
 ///
-/// Static like [api] and [Demo], which is what this app already does: the
+/// Static like [api], which is what this app already does: the
 /// shell is a single instance for one couple, and threading names through
 /// sixty call sites (and the top-level `gamePlayerName`) buys nothing here.
-/// Values fall back to demo_data until a server answers, so a build with no
-/// BIRDHOUSE_SERVER still runs standalone.
+/// Values stay empty until a server answers, so a build with no
+/// BIRDHOUSE_SERVER shows an empty house rather than stand-in data.
 abstract final class Couple {
   static bool paired = false;
-  // A configured build never seeds the demo couple: the shell is only
-  // reachable after a successful /v1/me, so these stay empty rather than
-  // risk showing Maya and Leo to a real pair.
-  static String selfName = api.configured ? '' : Demo.selfName;
-  static String partnerName = api.configured ? '' : Demo.partnerName;
-  static int daysTogether = api.configured ? 0 : Demo.daysTogether;
-  static String togetherSince = api.configured ? '' : Demo.togetherSince;
+  // No fallback data: before /v1/me answers (or with no server) the couple
+  // is empty, and a configured shell is only reachable after a successful
+  // read, so real pairs never see stand-in values.
+  static String selfName = '';
+  static String partnerName = '';
+  static int daysTogether = 0;
+  static String togetherSince = '';
 
   /// The same day one as a date, for the widgets' day count. Null until
   /// the server answers.
@@ -44,7 +43,7 @@ abstract final class Couple {
   /// The settable anniversary (yyyy-mm-dd), null when none is set.
   static String? anniversary;
 
-  static int streak = api.configured ? 0 : Demo.streak;
+  static int streak = 0;
 
   /// Streak freezes in the bank (0 to 2).
   static int freezes = 0;
@@ -65,7 +64,7 @@ abstract final class Couple {
     paired = me.paired;
     selfName = display(me.username);
     partnerName = me.partnerUsername == null
-        ? (api.configured ? '' : Demo.partnerName)
+        ? ''
         : display(me.partnerUsername!);
     streak = me.streak;
     freezes = me.freezes;
@@ -84,16 +83,16 @@ abstract final class Couple {
     }
   }
 
-  /// Back to the demo couple: used on sign out and when there is no server.
+  /// Back to an empty couple: used on sign out and when there is no server.
   static void reset() {
     paired = false;
-    selfName = api.configured ? '' : Demo.selfName;
-    partnerName = api.configured ? '' : Demo.partnerName;
-    daysTogether = api.configured ? 0 : Demo.daysTogether;
-    togetherSince = api.configured ? '' : Demo.togetherSince;
+    selfName = '';
+    partnerName = '';
+    daysTogether = 0;
+    togetherSince = '';
     sinceDate = null;
     anniversary = null;
-    streak = api.configured ? 0 : Demo.streak;
+    streak = 0;
     freezes = 0;
     partnerOnline = false;
     partnerLastSeen = null;

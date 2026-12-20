@@ -51,8 +51,9 @@ on the phone.
 
 ## Run it against your server
 
-The app takes the backend address at build time. Without it the app runs on
-demo data, which is only what you want when there is no server yet.
+The app takes the backend address at build time. Without it the app shows
+empty states and a "no server configured" screen, so it is only useful once
+you point it at a server.
 
 ```bash
 flutter pub get

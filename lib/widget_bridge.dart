@@ -96,7 +96,7 @@ class WidgetSnapshot {
   final int streakDays;
 
   /// Who has shown up today, for the streak widget's waiting state
-  /// ("Leo showed up. Your turn." / "Waiting on Leo.").
+  /// ("Your partner showed up. Your turn." / "Waiting on your partner.").
   final bool streakSelfDone;
   final bool streakPartnerDone;
 
@@ -115,7 +115,7 @@ class WidgetSnapshot {
 
   final String? sparkQuestion;
 
-  /// Preformatted status line, e.g. "Leo answered · your turn".
+  /// Preformatted status line, e.g. "Your partner answered · your turn".
   final String? sparkStatus;
 
   /// Absolute path to a PNG of the partner's latest drawing in app-private

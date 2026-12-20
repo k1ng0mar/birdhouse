@@ -90,7 +90,7 @@ class GameLink extends ChangeNotifier {
   bool _iWon;
   Map<String, dynamic>? _privateSecret;
 
-  /// The move log as lines ("Leo dropped in column 4"), oldest first.
+  /// The move log as lines ("You dropped in column 4"), oldest first.
   final List<String> recent = [];
 
   String? error;

@@ -9,11 +9,10 @@ import 'app_config.dart';
 
 /// The one client for the Rust server (server/README.md is the API map).
 ///
-/// Demo fallback: when [AppConfig.serverUrl] is empty the app never calls
-/// this and every screen runs on demo_data, exactly as before wiring.
-/// shortcut: fallback is "no server configured", not "server unreachable";
-/// a configured-but-down server surfaces an error instead of silently
-/// dropping a real couple into demo data.
+/// No server configured: when [AppConfig.serverUrl] is empty the app never
+/// calls this and the screens show empty states instead of stand-in data.
+/// A configured-but-down server surfaces an error rather than silently
+/// falling back to anything.
 final api = BirdhouseApi();
 
 /// yyyy-mm-dd for NaiveDate fields, in the device's local date.

@@ -6,7 +6,6 @@ import 'package:forui/forui.dart';
 import 'api_client.dart';
 import 'app_config.dart';
 import 'coins_page.dart';
-import 'demo_data.dart';
 import 'economy.dart';
 import 'format.dart';
 import 'notes_page.dart';
@@ -22,7 +21,7 @@ import 'widgets.dart';
 ///
 /// With a server configured every value here is the couple's own: days and
 /// streak from /v1/me, the note from /v1/notes, the drawing from /v1/drawings
-/// and the plan from /v1/plans. Without one the demo couple stands in.
+/// and the plan from /v1/plans. Without a server the cards stay empty.
 class HomePage extends StatefulWidget {
   /// Switches the shell's tab (0 Home, 1 Draw, 2 Games, 3 Plans).
   final ValueChanged<int>? onNavigate;
@@ -36,7 +35,6 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   Spark? _spark;
   String? _sparkError;
-  String? _demoAnswer;
   List<LoveNote>? _notes;
   List<Drawing>? _drawings;
   Plan? _plan;
@@ -105,10 +103,9 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _answer(String answer) async {
-    if (!api.configured) {
-      setState(() => _demoAnswer = answer);
-      return;
-    }
+    // The Spark answer button is disabled without a server, so there is
+    // nowhere local to send one.
+    if (!api.configured) return;
     try {
       final spark = await api.sparkAnswer(answer);
       if (mounted) {
@@ -139,7 +136,7 @@ class _HomePageState extends State<HomePage> {
         .toList();
     final partnerNote = configured
         ? (partnerNotes.isEmpty ? null : partnerNotes.first.body)
-        : Demo.partnerNote;
+        : null;
     final partnerDrawings = (_drawings ?? const <Drawing>[])
         .where((d) => !d.mine && d.media?.downloadUrl != null)
         .toList();
@@ -189,7 +186,6 @@ class _HomePageState extends State<HomePage> {
             colors: colors,
             spark: _spark,
             error: _sparkError,
-            demoAnswer: _demoAnswer,
             onAnswer: _answer,
           ),
           const SizedBox(height: 14),
@@ -299,7 +295,7 @@ class _PresenceLine extends StatelessWidget {
     final String text;
     final Color dot;
     if (!configured) {
-      text = '${Couple.partnerName} is drawing now';
+      text = 'Connect your server for presence';
       dot = Nest.online(context);
     } else if (Couple.partnerOnline) {
       text = '${Couple.partnerName} is online';
@@ -409,21 +405,17 @@ class _DaysCard extends StatelessWidget {
 
 /// Daily Spark, sealed: your answer and your partner's open together,
 /// and only then. The server never sends the partner answer early.
-/// shortcut: no server configured means the demo question with a local
-/// answer dialog; a configured server that cannot be reached (or an
-/// unpaired account) says so instead of showing demo data as real.
+/// Without a server the card just says so, and shows no data.
 class _SparkCard extends StatelessWidget {
   final FColors colors;
   final Spark? spark;
   final String? error;
-  final String? demoAnswer;
   final Future<void> Function(String answer) onAnswer;
 
   const _SparkCard({
     required this.colors,
     required this.spark,
     required this.error,
-    required this.demoAnswer,
     required this.onAnswer,
   });
 
@@ -461,25 +453,26 @@ class _SparkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Demo copy only when no server is built in; a configured build waits
-    // for /v1/spark/today instead of inventing an answer.
     final configured = api.configured;
     final prompt = spark?.prompt ??
         (configured
             ? (error == null ? 'Loading…' : 'No spark today')
-            : Demo.sparkQuestion);
-    final myAnswer = spark?.myAnswer ?? (configured ? null : demoAnswer);
+            : 'Daily Spark needs your server.');
+    final myAnswer = spark?.myAnswer;
     final partnerAnswer = spark?.partnerAnswer;
-    final partnerAnswered = spark?.partnerAnswered ?? !configured;
+    final partnerAnswered = spark?.partnerAnswered ?? false;
     final status =
         error ??
-        (partnerAnswer != null
-            ? '${Couple.partnerName}: "$partnerAnswer"'
-            : myAnswer != null
-            ? 'Sealed. It opens when ${Couple.partnerName} answers.'
-            : partnerAnswered
-            ? '${Couple.partnerName} answered. Yours opens both.'
-            : 'Answer first, or wait for ${Couple.partnerName}. Either way it stays sealed.');
+        (configured
+            ? (partnerAnswer != null
+                  ? '${Couple.partnerName}: "$partnerAnswer"'
+                  : myAnswer != null
+                      ? 'Sealed. It opens when ${Couple.partnerName} answers.'
+                      : partnerAnswered
+                          ? '${Couple.partnerName} answered. Yours opens both.'
+                          : 'Answer first, or wait for ${Couple.partnerName}.'
+                              ' Either way it stays sealed.')
+            : "Connect your server to see today's Spark.");
     return _Card(
       color: Nest.partnerA(context),
       child: Column(
@@ -511,7 +504,7 @@ class _SparkCard extends StatelessWidget {
             children: [
               if (myAnswer == null)
                 FilledButton(
-                  onPressed: () => _ask(context),
+                  onPressed: configured ? () => _ask(context) : null,
                   style: FilledButton.styleFrom(
                     backgroundColor: Nest.n0,
                     foregroundColor: Nest.n900,
@@ -611,9 +604,7 @@ class _NoteCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             note?.createdAt == null
-                ? (api.configured
-                      ? 'on your widget'
-                      : 'on your widget since 7:04')
+                ? 'on your widget'
                 : 'on your widget ${formatAgo(note!.createdAt!)}',
             style: Nest.ui(
               12,
@@ -749,12 +740,12 @@ class _PlanRow extends StatelessWidget {
     final p = plan;
     final title = configured
         ? p?.title ?? (loaded ? 'No plan yet' : 'Loading…')
-        : Demo.nextPlanTitle;
+        : 'No plan yet';
     final when = configured
         ? (p?.startsAt == null
               ? 'Add one from Plans'
               : '${formatWeekdayTime(p!.startsAt!)} · ${formatCountdown(p.startsAt!)}')
-        : Demo.nextPlanWhen;
+        : 'Add one from Plans';
     return _Card(
       onTap: onTap,
       child: Row(

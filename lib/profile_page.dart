@@ -546,7 +546,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                   : Couple.partnerLastSeen != null
                                   ? 'last seen ${formatAgo(Couple.partnerLastSeen!)}'
                                   : 'not seen yet')
-                            : 'demo mode',
+                            : 'no server configured',
                         style: Nest.ui(
                           15,
                           20,

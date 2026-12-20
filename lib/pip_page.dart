@@ -38,7 +38,7 @@ class _PipPageState extends State<PipPage> {
   int get _nextFreezeAt => ((Couple.streak ~/ 7) + 1) * 7;
 
   /// The house level from Love Coins (both partners' combined XP); falls
-  /// back to the streak-derived level in demo mode.
+  /// back to the streak-derived level when there is no server data yet.
   int get _level => eco.summary?.pip.level ?? (1 + (Couple.streak ~/ 7));
 
   PipMood get _mood {

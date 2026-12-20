@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -7,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
-import 'demo_data.dart';
 import 'drawings_page.dart';
 import 'session.dart';
 import 'theme.dart';
@@ -20,8 +18,7 @@ import 'widgets.dart';
 /// WebSocket and the partner's arrive the same way; presence is real.
 /// Sending a drawing renders the canvas to a PNG, uploads it and saves it as
 /// a drawing on the server; the partner's Canvas widget shows it.
-/// shortcut: no server configured means demo mode, local-only canvas with
-/// the seeded doodle; nothing is uploaded or sent.
+/// Without a server the canvas is local only; nothing is uploaded or sent.
 class DrawPage extends StatefulWidget {
   /// True while fullscreen, so the shell can drop its nav bar.
   final ValueChanged<bool>? onFullscreenChanged;
@@ -293,9 +290,6 @@ class _DrawPageState extends State<DrawPage> {
       background: Nest.n0,
       partnerColor: Nest.tangerineBase,
       selfColor: Nest.cobalt,
-      caption: '',
-      captionColor: Nest.n900,
-      showSeed: false,
     ).paint(canvas, size);
     final picture = recorder.endRecording();
     final image = await picture.toImage(1024, 1024);
@@ -470,7 +464,7 @@ class _DrawPageState extends State<DrawPage> {
         Expanded(
           child: Text(
             !api.configured
-                ? '${Couple.partnerName} is drawing now'
+                ? 'Connect your server for a live canvas'
                 : _partnerOnline
                 ? '${Couple.partnerName} is here now'
                 : '${Couple.partnerName} is not here right now',
@@ -575,9 +569,6 @@ class _DrawPageState extends State<DrawPage> {
                         background: colors.background,
                         partnerColor: Nest.partnerB(context),
                         selfColor: Nest.partnerA(context),
-                        caption: Demo.doodleCaption,
-                        captionColor: colors.foreground,
-                        showSeed: !api.configured,
                       ),
                       size: size,
                     ),
@@ -778,27 +769,18 @@ class _DrawPageState extends State<DrawPage> {
   }
 }
 
-/// Partner's seeded doodle plus the user's strokes, all normalised.
+/// The user's strokes and text, all normalised.
 class _CanvasPainter extends CustomPainter {
   final List<Object> items;
   final Color background;
   final Color partnerColor;
   final Color selfColor;
-  final String caption;
-  final Color captionColor;
-
-  /// The partner's seeded doodle, demo mode only; a live canvas starts
-  /// from the server snapshot, not from placeholder art.
-  final bool showSeed;
 
   const _CanvasPainter({
     required this.items,
     required this.background,
     required this.partnerColor,
     required this.selfColor,
-    required this.caption,
-    required this.captionColor,
-    this.showSeed = true,
   });
 
   Offset _p(Offset n, Size s) => Offset(n.dx * s.width, n.dy * s.height);
@@ -827,85 +809,8 @@ class _CanvasPainter extends CustomPainter {
     ..strokeJoin = StrokeJoin.round
     ..style = PaintingStyle.stroke;
 
-  void _seedDoodle(Canvas canvas, Size size) {
-    // Partner's doodle: house, sun, heart, caption, ground line.
-    final house = _paint(partnerColor, 5);
-    _line(canvas, size, const [
-      Offset(0.22, 0.74),
-      Offset(0.5, 0.5),
-      Offset(0.78, 0.74),
-    ], house);
-    _line(canvas, size, const [Offset(0.3, 0.64), Offset(0.3, 0.74)], house);
-    _line(canvas, size, const [Offset(0.7, 0.64), Offset(0.7, 0.74)], house);
-    _line(canvas, size, const [
-      Offset(0.44, 0.74),
-      Offset(0.44, 0.62),
-      Offset(0.56, 0.62),
-      Offset(0.56, 0.74),
-    ], house);
-    final sun = _paint(selfColor, 5);
-    canvas.drawCircle(
-      _p(const Offset(0.76, 0.2), size),
-      size.width * 0.075,
-      sun,
-    );
-    for (var i = 0; i < 8; i++) {
-      final a = i * 3.14159 / 4;
-      final c = _p(const Offset(0.76, 0.2), size);
-      final r1 = size.width * 0.1, r2 = size.width * 0.135;
-      canvas.drawLine(
-        c + Offset(r1 * math.cos(a), r1 * math.sin(a)),
-        c + Offset(r2 * math.cos(a), r2 * math.sin(a)),
-        sun,
-      );
-    }
-    final heart = Path();
-    final hc = _p(const Offset(0.42, 0.34), size);
-    final hw = size.width * 0.09;
-    heart.moveTo(hc.dx, hc.dy + hw * 0.85);
-    heart.cubicTo(
-      hc.dx - hw * 1.3,
-      hc.dy,
-      hc.dx - hw * 0.7,
-      hc.dy - hw,
-      hc.dx,
-      hc.dy - hw * 0.35,
-    );
-    heart.cubicTo(
-      hc.dx + hw * 0.7,
-      hc.dy - hw,
-      hc.dx + hw * 1.3,
-      hc.dy,
-      hc.dx,
-      hc.dy + hw * 0.85,
-    );
-    canvas.drawPath(heart, _paint(partnerColor, 4.5));
-
-    final tp = TextPainter(
-      text: TextSpan(
-        text: caption,
-        style: Nest.ui(17, 21, FontWeight.w600, color: captionColor),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(
-      canvas,
-      Offset(size.width * 0.5 - tp.width / 2, size.height * 0.42),
-    );
-
-    final ground = Path();
-    for (var i = 0; i <= 40; i++) {
-      final x = 0.18 + 0.64 * i / 40;
-      final y = 0.82 + 0.012 * math.sin(i / 40 * 6.283 * 1.6);
-      final o = _p(Offset(x, y), size);
-      i == 0 ? ground.moveTo(o.dx, o.dy) : ground.lineTo(o.dx, o.dy);
-    }
-    canvas.drawPath(ground, _paint(captionColor, 4));
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
-    if (showSeed) _seedDoodle(canvas, size);
     // User items in order; tool character applied at paint time.
     for (final item in items) {
       if (item is _TextItem) {

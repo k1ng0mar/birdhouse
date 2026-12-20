@@ -288,7 +288,7 @@ internal fun WidgetShell(
     }
 }
 
-/** Small uppercase label at the top of a widget, e.g. "NOTE FROM LEO". */
+/** Small uppercase label at the top of a widget, e.g. "NOTE FROM ALEX". */
 @Composable
 internal fun WidgetLabel(text: String, color: Color) {
     Text(

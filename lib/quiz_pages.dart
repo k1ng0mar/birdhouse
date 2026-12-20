@@ -120,7 +120,7 @@ class _QuizzesPageState extends State<QuizzesPage> {
               const SizedBox(height: 20),
               if (!api.configured)
                 Text(
-                  'Demo mode: quiz packs come from your server.',
+                  'Quiz packs come from your server.',
                   style: Nest.ui(
                     15,
                     20,

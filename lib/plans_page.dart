@@ -371,8 +371,8 @@ class _PlansPageState extends State<PlansPage> {
           const SizedBox(height: 20),
           if (!configured)
             Text(
-              'Demo mode: plans, the bucket list and memories need a server '
-              'address built in with --dart-define=BIRDHOUSE_SERVER.',
+              'Plans, the bucket list and memories need a server address '
+              'built in with --dart-define=BIRDHOUSE_SERVER.',
               style: Nest.ui(
                 14,
                 20,
@@ -416,7 +416,7 @@ class _PlansPageState extends State<PlansPage> {
           const SizedBox(height: 6),
           if (!configured)
             Text(
-              'Not available in demo mode.',
+              'Not available without a server.',
               style: Nest.ui(
                 15,
                 21,
@@ -454,7 +454,7 @@ class _PlansPageState extends State<PlansPage> {
           const SizedBox(height: 12),
           if (!configured)
             Text(
-              'Not available in demo mode.',
+              'Not available without a server.',
               style: Nest.ui(
                 15,
                 21,

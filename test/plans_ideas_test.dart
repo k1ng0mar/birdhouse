@@ -15,7 +15,7 @@ const _ideas = [
 ];
 
 void main() {
-  testWidgets('demo mode browses the deck and casts no votes', (tester) async {
+  testWidgets('without a server the deck browses and casts no votes', (tester) async {
     addTearDown(tester.view.reset);
     // One screen tall, so the deck and its buttons are all hit-testable.
     tester.view.physicalSize = const Size(1080, 2200);

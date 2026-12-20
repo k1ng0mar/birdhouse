@@ -11,7 +11,8 @@ abstract final class AppConfig {
 
   /// Backend base URL, set at build time once the VPS hostname exists:
   /// flutter build apk --dart-define=BIRDHOUSE_SERVER=https://host
-  /// Empty (the default) means no server: the app runs on demo data.
+  /// Empty (the default) means no server: the app shows empty states instead
+  /// of stand-in data.
   static const serverUrl = String.fromEnvironment('BIRDHOUSE_SERVER');
 }
 
