@@ -63,8 +63,10 @@ abstract final class Couple {
   static void apply(Me me) {
     paired = me.paired;
     selfName = display(me.username);
+    // No partner yet is a label, not a blank: every sentence built from
+    // this name would otherwise gain a gap ("wait for .").
     partnerName = me.partnerUsername == null
-        ? ''
+        ? 'Partner'
         : display(me.partnerUsername!);
     streak = me.streak;
     freezes = me.freezes;
