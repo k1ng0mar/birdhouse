@@ -1875,6 +1875,9 @@ class _CodeBoxes extends StatelessWidget {
           Expanded(
             child: Container(
               height: 64,
+              // Padding keeps a wide glyph off the border: eight boxes
+              // share the row, so a letter at full size would touch it.
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: colors.background,

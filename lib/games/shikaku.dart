@@ -403,13 +403,13 @@ class _ShikakuState extends State<ShikakuPage> {
       recentTurns: _link?.recent ?? _turns,
       scores: [
         ('Placed', '${_placed.length} of ${_puzzle.clues.length}'),
-        (Couple.selfName, '${_placedBy(0)}'),
-        (Couple.partnerName, '${_placedBy(1)}'),
+        (gamePlayerName(0), '${_placedBy(0)}'),
+        (gamePlayerName(1), '${_placedBy(1)}'),
       ],
       bannerPlayer: _player,
       bannerText: solved
           ? 'Solved together${_hints == 0 ? ', no hints' : ', $_hints hint${_hints == 1 ? '' : 's'}'}. '
-                '${Couple.selfName} ${_placedBy(0)}, ${Couple.partnerName} ${_placedBy(1)}.'
+                '${gamePlayerName(0)} ${_placedBy(0)}, ${gamePlayerName(1)} ${_placedBy(1)}.'
           : _over
           ? 'Board left unfinished. Play again for a fresh one.'
           : _feedback ??
@@ -432,7 +432,7 @@ class _ShikakuState extends State<ShikakuPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Board left unfinished. ${Couple.partnerName} takes this one.';
+          return 'Board left unfinished. ${gamePlayerName(1)} takes this one.';
         }
         setState(() => _newPuzzle(_difficulty));
         return 'Board cleared. Fresh puzzle, same size.';

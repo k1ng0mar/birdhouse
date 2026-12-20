@@ -263,7 +263,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
     if (link == null) {
       setState(() {
         _fresh();
-        _recent.add('New board. ${Couple.selfName} places first.');
+        _recent.add('New board. ${gamePlayerName(0)} places first.');
       });
       return;
     }

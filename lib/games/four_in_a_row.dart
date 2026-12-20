@@ -269,8 +269,8 @@ class _FourInRowState extends State<FourInRowPage> {
           'colour, across, down or diagonally, takes the board.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} wins', '${_wins[0]}'),
-        ('${Couple.partnerName} wins', '${_wins[1]}'),
+        ('${gamePlayerName(0)} wins', '${_wins[0]}'),
+        ('${gamePlayerName(1)} wins', '${_wins[1]}'),
         ('Moves', '$_moves'),
       ],
       bannerPlayer: _winner ?? _turn,
@@ -281,8 +281,8 @@ class _FourInRowState extends State<FourInRowPage> {
                 ? '${gamePlayerName(_winner!)} takes it on a resignation.'
                 : '${gamePlayerName(_winner!)} connected four.')
           : _turn == 0
-          ? 'Your drop, ${Couple.selfName}.'
-          : '${Couple.partnerName} drops next.',
+          ? 'Your drop, ${gamePlayerName(0)}.'
+          : '${gamePlayerName(1)} drops next.',
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
@@ -303,7 +303,7 @@ class _FourInRowState extends State<FourInRowPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Match resigned. ${Couple.partnerName} takes this one.';
+          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The board is already finished.';
         setState(() {

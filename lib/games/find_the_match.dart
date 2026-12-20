@@ -316,8 +316,8 @@ class _FindMatchState extends State<FindMatchPage> {
           'Most pairs when the deck runs out wins.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} pairs', '${_pairs(0)}'),
-        ('${Couple.partnerName} pairs', '${_pairs(1)}'),
+        ('${gamePlayerName(0)} pairs', '${_pairs(0)}'),
+        ('${gamePlayerName(1)} pairs', '${_pairs(1)}'),
         ('Left', '${_icons.length - _pairs(0) - _pairs(1)}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
@@ -326,8 +326,8 @@ class _FindMatchState extends State<FindMatchPage> {
           : _winner != null
           ? '${gamePlayerName(_winner!)} takes the deck.'
           : _turn == 0
-          ? 'Your flip, ${Couple.selfName}.'
-          : '${Couple.partnerName} flips next.',
+          ? 'Your flip, ${gamePlayerName(0)}.'
+          : '${gamePlayerName(1)} flips next.',
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
@@ -351,7 +351,7 @@ class _FindMatchState extends State<FindMatchPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Match resigned. ${Couple.partnerName} takes this one.';
+          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The deck is already finished.';
         _flipBack?.cancel();

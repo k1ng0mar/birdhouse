@@ -239,7 +239,7 @@ class _BattleshipState extends State<BattleshipPage> {
           : 'Pair up and connect a server to play from two phones.';
     }
     if (link.status == 'invited') {
-      return 'Your fleet is locked. Waiting for ${Couple.partnerName} to accept.';
+      return 'Your fleet is locked. Waiting for ${gamePlayerName(1)} to accept.';
     }
     if (link.status == 'finished') {
       if (_phase == 'reveal') {
@@ -255,7 +255,7 @@ class _BattleshipState extends State<BattleshipPage> {
     if (_phase == 'setup') {
       return link.privateSecret == null
           ? 'Deploy your fleet. The second fleet locked starts.'
-          : 'Your fleet is locked. Waiting for ${Couple.partnerName} to deploy.';
+          : 'Your fleet is locked. Waiting for ${gamePlayerName(1)} to deploy.';
     }
     if (_phase == 'reveal') {
       return link.iWon
@@ -264,7 +264,7 @@ class _BattleshipState extends State<BattleshipPage> {
     }
     return link.myTurn
         ? 'Your shot.'
-        : '${Couple.partnerName} is taking a shot.';
+        : '${gamePlayerName(1)} is taking a shot.';
   }
 
   Future<void> _menu() async {

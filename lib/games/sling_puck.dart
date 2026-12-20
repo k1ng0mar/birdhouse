@@ -9,7 +9,6 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
-import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
@@ -109,11 +108,11 @@ class _SlingPuckState extends State<SlingPuckPage>
   /// each phone leads with its own name, pass-and-play with the self name.
   String _name(int player) {
     final bottom = (_link == null || _link!.isHost)
-        ? Couple.selfName
-        : Couple.partnerName;
+        ? gamePlayerName(0)
+        : gamePlayerName(1);
     return player == 0
         ? bottom
-        : (bottom == Couple.selfName ? Couple.partnerName : Couple.selfName);
+        : (bottom == gamePlayerName(0) ? gamePlayerName(1) : gamePlayerName(0));
   }
 
   Map<String, dynamic> _snapshot() => {

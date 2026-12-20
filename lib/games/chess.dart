@@ -41,7 +41,7 @@ class _ChessState extends State<ChessPage> {
 
   bool get _over => _winner != null || _draw;
 
-  /// White is Couple.selfName: this phone in pass-and-play, the host
+  /// White is gamePlayerName(0): this phone in pass-and-play, the host
   /// across two phones.
   bool get _whiteIsMe => _link == null || _link!.isHost;
 
@@ -125,7 +125,7 @@ class _ChessState extends State<ChessPage> {
       lastMove: _lastMove,
       // Pass-and-play: whoever is to move may move. Linked: only this
       // phone's turn, so the partner's pieces stay put. White is
-      // Couple.selfName, black is Couple.partnerName.
+      // gamePlayerName(0), black is gamePlayerName(1).
       playerSide: _over || (_link != null && !_link!.myTurn)
           ? cg.PlayerSide.none
           : cg.PlayerSide.both,
@@ -280,7 +280,7 @@ class _ChessState extends State<ChessPage> {
         _endNote = null;
         _drawOfferedBy = null;
         _orientation = dc.Side.white;
-        _recent.add('New game. ${Couple.selfName} has White.');
+        _recent.add('New game. ${gamePlayerName(0)} has White.');
       });
       _controller.updatePosition(
         _gameData(),
@@ -384,7 +384,7 @@ class _ChessState extends State<ChessPage> {
       title: 'Chess',
       subtitle: 'Versus. One move at a time, no clock.',
       howToPlay:
-          '${Couple.selfName} plays White, ${Couple.partnerName} plays '
+          '${gamePlayerName(0)} plays White, ${gamePlayerName(1)} plays '
           'Black, on this screen. Tap a piece to see where it can go, '
           'or drag it. Castling, en passant and promotion all work; '
           'promotion asks which piece you want. Flip the board when '
@@ -392,8 +392,8 @@ class _ChessState extends State<ChessPage> {
           'accepts or just moves.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} took', _capturedBy(0)),
-        ('${Couple.partnerName} took', _capturedBy(1)),
+        ('${gamePlayerName(0)} took', _capturedBy(0)),
+        ('${gamePlayerName(1)} took', _capturedBy(1)),
         ('Move', '$_moveNumber'),
       ],
       bannerPlayer: _winner ?? _turn,
@@ -424,7 +424,7 @@ class _ChessState extends State<ChessPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Match resigned. ${Couple.partnerName} takes this one.';
+          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The game is already finished.';
         setState(() {

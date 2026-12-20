@@ -190,7 +190,7 @@ class _TowerState extends State<TowerTogetherPage>
     if (link == null) {
       setState(() {
         _resetTower();
-        _recent.add('New tower. ${Couple.selfName} drops first.');
+        _recent.add('New tower. ${gamePlayerName(0)} drops first.');
       });
       return;
     }

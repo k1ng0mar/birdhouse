@@ -197,7 +197,7 @@ class _GuessWhoState extends State<GuessWhoPage> {
           : 'Pair up and connect a server to play from two phones.';
     }
     if (link.status == 'invited') {
-      return 'Your pick is sealed. Waiting for ${Couple.partnerName} to accept.';
+      return 'Your pick is sealed. Waiting for ${gamePlayerName(1)} to accept.';
     }
     if (link.status == 'finished') {
       if (_phase == 'reveal') {
@@ -213,12 +213,12 @@ class _GuessWhoState extends State<GuessWhoPage> {
     if (_phase == 'setup') {
       return link.privateSecret == null
           ? 'Pick one character. The second pick starts the first turn.'
-          : 'Your pick is sealed. Waiting for ${Couple.partnerName}.';
+          : 'Your pick is sealed. Waiting for ${gamePlayerName(1)}.';
     }
     return link.myTurn
         ? 'Your turn. Ask about a trait, cross out faces, then Pass or guess. '
-              '${Couple.partnerName} has ${_confirmed - _partnerEliminated.length} left.'
-        : '${Couple.partnerName} is asking or guessing. '
+              '${gamePlayerName(1)} has ${_confirmed - _partnerEliminated.length} left.'
+        : '${gamePlayerName(1)} is asking or guessing. '
               '${_confirmed - _partnerEliminated.length} still possible for them.';
   }
 

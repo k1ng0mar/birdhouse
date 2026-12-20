@@ -350,8 +350,8 @@ class _Darts301State extends State<Darts301Page>
           'busts back to where it started.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} left', '${_left[0]}'),
-        ('${Couple.partnerName} left', '${_left[1]}'),
+        ('${gamePlayerName(0)} left', '${_left[0]}'),
+        ('${gamePlayerName(1)} left', '${_left[1]}'),
         ('Darts', '$_dartsLeft'),
       ],
       bannerPlayer: _over ? (_winner ?? _player) : _player,
@@ -389,7 +389,7 @@ class _Darts301State extends State<Darts301Page>
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Match resigned. ${Couple.partnerName} takes this one.';
+          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The leg is already finished.';
         setState(() {

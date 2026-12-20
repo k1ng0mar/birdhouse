@@ -877,8 +877,8 @@ class _CrushwordsState extends State<CrushwordsPage> {
           'be refused. Hand the phone over after your turn.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        (Couple.selfName, '${_scores[0]}'),
-        (Couple.partnerName, '${_scores[1]}'),
+        (gamePlayerName(0), '${_scores[0]}'),
+        (gamePlayerName(1), '${_scores[1]}'),
         ('Tiles left', '${_bag.length}'),
       ],
       bannerPlayer: _winner ?? _turn,
@@ -889,7 +889,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
                 '${_scores[1 - _winner!]}.'
           : _note ??
                 (_link != null && _turn == 1
-                    ? '${Couple.partnerName} is playing.'
+                    ? '${gamePlayerName(1)} is playing.'
                     : _pending.isEmpty
                     ? 'Your rack, ${gamePlayerName(_turn)}. '
                           '${_boardEmpty ? 'Cover the star.' : 'Build off the board.'}'
@@ -914,7 +914,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Match resigned. ${Couple.partnerName} takes this one.';
+          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The board is already finished.';
         setState(() {

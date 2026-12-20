@@ -282,8 +282,8 @@ class _HangmanState extends State<HangmanPage> {
           'ends the round. Roles swap each round.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} wins', '${_wins[0]}'),
-        ('${Couple.partnerName} wins', '${_wins[1]}'),
+        ('${gamePlayerName(0)} wins', '${_wins[0]}'),
+        ('${gamePlayerName(1)} wins', '${_wins[1]}'),
         ('Wrong left', _setting ? '$_maxWrong' : '$_wrongLeft'),
       ],
       bannerPlayer: _setting
@@ -330,7 +330,7 @@ class _HangmanState extends State<HangmanPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Round resigned. ${Couple.partnerName} takes this one.';
+          return 'Round resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The round is already finished.';
         if (_setting) return 'Set a word first, then the round can end.';

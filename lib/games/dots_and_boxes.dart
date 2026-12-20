@@ -315,8 +315,8 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           'Most boxes on the 6 by 6 board wins.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} boxes', '${_boxes(0)}'),
-        ('${Couple.partnerName} boxes', '${_boxes(1)}'),
+        ('${gamePlayerName(0)} boxes', '${_boxes(0)}'),
+        ('${gamePlayerName(1)} boxes', '${_boxes(1)}'),
         ('Left', '${_n * _n - _boxes(0) - _boxes(1)}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
@@ -325,8 +325,8 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
           : _winner != null
           ? '${gamePlayerName(_winner!)} takes the board.'
           : _turn == 0
-          ? 'Your line, ${Couple.selfName}.'
-          : '${Couple.partnerName} draws next.',
+          ? 'Your line, ${gamePlayerName(0)}.'
+          : '${gamePlayerName(1)} draws next.',
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
@@ -347,7 +347,7 @@ class _DotsBoxesState extends State<DotsBoxesPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Match resigned. ${Couple.partnerName} takes this one.';
+          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The board is already finished.';
         setState(() {

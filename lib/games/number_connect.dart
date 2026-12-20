@@ -337,8 +337,8 @@ class _NumberConnectState extends State<NumberConnectPage> {
           '90-second clock that starts on the first tap.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} merges', '${_merges[0]}'),
-        ('${Couple.partnerName} merges', '${_merges[1]}'),
+        ('${gamePlayerName(0)} merges', '${_merges[0]}'),
+        ('${gamePlayerName(1)} merges', '${_merges[1]}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
       bannerText: _over
@@ -370,7 +370,7 @@ class _NumberConnectState extends State<NumberConnectPage> {
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Race resigned. ${Couple.partnerName} takes this one.';
+          return 'Race resigned. ${gamePlayerName(1)} takes this one.';
         }
         if (_over) return 'The race is already finished.';
         setState(() {

@@ -16,8 +16,14 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
 
-String gamePlayerName(int player) =>
-    player == 0 ? Couple.selfName : Couple.partnerName;
+/// Player 0's name or "You", player 1's name or "Partner". Both fields are
+/// display only, and a house can be empty on the second seat (pairing can
+/// be skipped), so an empty string would render as a gap in a sentence.
+String gamePlayerName(int player) {
+  final name = player == 0 ? Couple.selfName : Couple.partnerName;
+  if (name.isNotEmpty) return name;
+  return player == 0 ? 'You' : 'Partner';
+}
 
 Color gamePlayerColor(BuildContext context, int player) =>
     player == 0 ? Nest.partnerA(context) : Nest.partnerB(context);
@@ -137,8 +143,8 @@ class _GameShellState extends State<GameShell> {
     final linkText = link == null
         ? null
         : switch (link.status) {
-            'invited' => 'Waiting for ${Couple.partnerName} to accept…',
-            'declined' => '${Couple.partnerName} declined the invite.',
+            'invited' => 'Waiting for ${gamePlayerName(1)} to accept…',
+            'declined' => '${gamePlayerName(1)} declined the invite.',
             'cancelled' => 'Invite cancelled.',
             _ => null,
           };
@@ -399,15 +405,20 @@ class _ScoreCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Nest.ui(
-              14,
-              18,
-              FontWeight.w600,
-              color: colors.mutedForeground,
+          // A long username shares this row with two other cards, so the
+          // label shrinks to fit rather than cutting the name off.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: Nest.ui(
+                14,
+                18,
+                FontWeight.w600,
+                color: colors.mutedForeground,
+              ),
             ),
           ),
           const SizedBox(height: 2),

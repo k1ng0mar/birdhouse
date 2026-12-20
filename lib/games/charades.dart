@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
 import '../format.dart';
-import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
@@ -110,10 +109,10 @@ class _CharadesState extends State<CharadesPage> {
   /// from the shared-screen game.
   String _name(int player) {
     if (!_linked) return gamePlayerName(player);
-    final bottom = _link!.isHost ? Couple.selfName : Couple.partnerName;
+    final bottom = _link!.isHost ? gamePlayerName(0) : gamePlayerName(1);
     return player == 0
         ? bottom
-        : (bottom == Couple.selfName ? Couple.partnerName : Couple.selfName);
+        : (bottom == gamePlayerName(0) ? gamePlayerName(1) : gamePlayerName(0));
   }
 
   @override

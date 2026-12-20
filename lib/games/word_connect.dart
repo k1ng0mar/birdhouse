@@ -353,8 +353,8 @@ class _WordConnectState extends State<WordConnectPage> {
           'Bonus words count too. Clear the whole crossword together.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
-        ('${Couple.selfName} words', '${_wordsFor(0)}'),
-        ('${Couple.partnerName} words', '${_wordsFor(1)}'),
+        ('${gamePlayerName(0)} words', '${_wordsFor(0)}'),
+        ('${gamePlayerName(1)} words', '${_wordsFor(1)}'),
         ('Left', '$_left'),
       ],
       bannerPlayer: _player,

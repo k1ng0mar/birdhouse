@@ -430,9 +430,9 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
 
   bool get _iRun => (_snapshot?.runnerSlot ?? 0) == _mySlot;
 
-  String get _runnerName => _iRun ? Couple.selfName : Couple.partnerName;
+  String get _runnerName => _iRun ? gamePlayerName(0) : gamePlayerName(1);
 
-  String get _chaserName => _iRun ? Couple.partnerName : Couple.selfName;
+  String get _chaserName => _iRun ? gamePlayerName(1) : gamePlayerName(0);
 
   /// The chaser's colour, in two shades so the ghosts separate at a glance.
   /// Vacated during power mode, when both turn cobalt with scared faces.
@@ -442,7 +442,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
     return index == 0 ? base : Color.lerp(base, Nest.n950, 0.45)!;
   }
 
-  String get _partnerLabel => Couple.partnerName;
+  String get _partnerLabel => gamePlayerName(1);
 
   MazeSnapshot _snapshotFromSaved(Map<String, dynamic>? saved) =>
       MazeSnapshot.finished(saved ?? const {}, mySlot: _slot);
@@ -1417,8 +1417,8 @@ class _Hud extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     // The runner is always citron; the chaser is the viewer's partner in
     // tangerine when they run, or the viewer cobalt when they chase.
-    final runnerName = iRun ? Couple.selfName : partnerName;
-    final chaserName = iRun ? partnerName : Couple.selfName;
+    final runnerName = iRun ? gamePlayerName(0) : partnerName;
+    final chaserName = iRun ? partnerName : gamePlayerName(0);
     final chaserColor = iRun ? Nest.partnerB(context) : Nest.partnerA(context);
     // The row is width-limited on a phone held sideways, so the names take
     // what is left after the fixed pills rather than forcing an overflow.
@@ -1884,7 +1884,7 @@ class _MatchResult extends StatelessWidget {
         ? 'A draw. Rematch?'
         : iWon
         ? 'You take the match.'
-        : '${Couple.partnerName} takes the match.';
+        : '${gamePlayerName(1)} takes the match.';
     return Container(
       color: Nest.n950,
       alignment: Alignment.center,
@@ -2180,7 +2180,7 @@ class _Setup extends StatelessWidget {
                   child: Text(
                     busy
                         ? 'Inviting…'
-                        : 'Invite ${Couple.partnerName} to run this maze',
+                        : 'Invite ${gamePlayerName(1)} to run this maze',
                     style: Nest.ui(14, 18, FontWeight.w700, color: Nest.n0),
                   ),
                 ),
@@ -2225,7 +2225,7 @@ class _Lobby extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Waiting for ${Couple.partnerName} to accept…',
+            'Waiting for ${gamePlayerName(1)} to accept…',
             style: Nest.ui(15, 20, FontWeight.w600, color: Nest.n0),
           ),
           const SizedBox(height: 20),
