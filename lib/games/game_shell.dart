@@ -450,7 +450,7 @@ class _TurnBanner extends StatelessWidget {
             ),
             alignment: Alignment.center,
             child: Text(
-              gamePlayerName(player)[0],
+              initialOf(gamePlayerName(player)),
               style: Nest.ui(
                 16,
                 20,

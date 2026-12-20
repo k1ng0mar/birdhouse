@@ -438,7 +438,7 @@ class _DotsPainter extends CustomPainter {
         );
         final text = TextPainter(
           text: TextSpan(
-            text: gamePlayerName(o)[0],
+            text: initialOf(gamePlayerName(o)),
             style: Nest.display(
               step * 0.34,
               step * 0.4,

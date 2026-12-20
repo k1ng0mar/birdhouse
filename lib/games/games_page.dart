@@ -106,6 +106,7 @@ final _games = [
     _Tone.muted,
     icon: Icons.gesture,
     page: CharadesPage.new,
+    linked: _charadesPageLinked,
   ),
   _Game(
     'tower_together',
@@ -252,6 +253,7 @@ final _games = [
 ];
 
 Widget _fourInRowPageLinked(GameLink link) => FourInRowPage(link: link);
+Widget _charadesPageLinked(GameLink link) => CharadesPage(link: link);
 Widget _battleshipPageLinked(GameLink link) => BattleshipPage(link: link);
 Widget _guessWhoPageLinked(GameLink link) => GuessWhoPage(link: link);
 Widget _mazeChasePageLinked(GameLink link) => MazeChasePage(link: link);
@@ -270,6 +272,10 @@ Widget _darts301PageLinked(GameLink link) => Darts301Page(link: link);
 Widget _dotsBoxesPageLinked(GameLink link) => DotsBoxesPage(link: link);
 
 final _gameByKind = {for (final g in _games) g.kind: g};
+
+/// Kinds whose boards run on both phones without taking turns: Maze Chase
+/// is refereed by the server, the rest relay live over the socket.
+const _liveKinds = {'maze_chase', 'charades', 'sling_puck', 'table_tennis'};
 
 class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   List<GameInfo> _invites = const [];
@@ -408,6 +414,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final twoPhone = _games.where((g) => g.twoPhones).length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 16, 0, 32),
       children: [
@@ -517,9 +524,9 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Text(
-            'Four in a Row, Battleship and Guess Who sync turns across two '
-            'phones. Maze Chase is live on both at once. The other sixteen '
-            'are pass-and-play on one phone.',
+            '$twoPhone of ${_games.length} games play across two phones. '
+            'The other ${_games.length - twoPhone} are pass and play on '
+            'one phone.',
             textAlign: TextAlign.center,
             style: Nest.ui(
               13,
@@ -569,9 +576,9 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   Widget _card(BuildContext context, GameInfo g, {required bool invited}) {
     final colors = context.theme.colors;
     final waiting = invited && g.mine;
-    // Maze Chase is played live on both phones at once, so "your move" and
-    // "setup in progress" never apply to it.
-    final live = g.kind == 'maze_chase';
+    // Boards with no turns of their own: "your move" and "setup in
+    // progress" would be a lie on them, so they read as live instead.
+    final live = _liveKinds.contains(g.kind);
     final line = invited
         ? (waiting
               ? 'Waiting for ${Couple.partnerName} to accept '
