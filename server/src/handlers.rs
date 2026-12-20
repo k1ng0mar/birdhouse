@@ -684,7 +684,22 @@ pub async fn pairing_join(
     let ip = client_ip(&state, &headers, addr);
     // Audit H1: 5 join attempts per 15 minutes per IP.
     state.rate_limit(&format!("join:{ip}"), 5, 900)?;
-    if auth.couple_id.is_some() {
+    // A house opened from the pairing screen holds one member and is not a
+    // pair yet, so it must not read as already paired: the screen creates
+    // your own house before you can type your partner's code.
+    let has_partner = match auth.house_id {
+        Some(house) => {
+            let members: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM couple_members WHERE couple_id=$1",
+            )
+            .bind(house)
+            .fetch_one(&state.pool)
+            .await?;
+            members >= 2
+        }
+        None => false,
+    };
+    if has_partner {
         return Err(ApiError::conflict("already_paired"));
     }
     let code = security::normalise_code(&body.code);
@@ -701,11 +716,13 @@ pub async fn pairing_join(
     let Some((code_id, couple_id, creator_id, expires, used_at, failed)) = row else {
         return Err(invalid());
     };
+    // Leaving your own house for a partner's is the point of this call, so
+    // only a real pair is refused for holding a different house.
     let unusable = used_at.is_some()
         || expires <= Utc::now()
         || failed >= 20
         || creator_id == auth.user_id
-        || auth.house_id.is_some_and(|h| h != couple_id);
+        || (has_partner && auth.house_id.is_some_and(|h| h != couple_id));
     if unusable {
         sqlx::query("UPDATE pairing_codes SET failed_attempts = failed_attempts + 1 WHERE id=$1")
             .bind(code_id)
@@ -731,6 +748,13 @@ pub async fn pairing_join(
         return Err(invalid());
     }
     sqlx::query("DELETE FROM couple_members WHERE user_id=$1 AND couple_id <> $2")
+        .bind(auth.user_id)
+        .bind(couple_id)
+        .execute(&state.pool)
+        .await?;
+    // The abandoned house (the one the pairing screen opened) must not keep
+    // an invite alive: joining it later would land someone in an empty pair.
+    sqlx::query("DELETE FROM pairing_codes WHERE creator_id=$1 AND couple_id <> $2")
         .bind(auth.user_id)
         .bind(couple_id)
         .execute(&state.pool)
