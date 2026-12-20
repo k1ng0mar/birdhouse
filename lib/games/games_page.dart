@@ -284,7 +284,12 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (!api.configured || !Couple.paired) return;
     _ws = api.wsEvents().listen((msg) {
-      if (msg['type'] == 'game') unawaited(_refresh());
+      if (msg['type'] != 'game') return;
+      // Live-board frames arrive per tick; only lifecycle messages change
+      // the invite and open lists.
+      final payload = msg['payload'] as Map<String, dynamic>? ?? const {};
+      if (payload.containsKey('live')) return;
+      unawaited(_refresh());
     });
     unawaited(_refresh());
   }

@@ -94,6 +94,12 @@ class GameLink extends ChangeNotifier {
   final List<String> recent = [];
 
   String? error;
+
+  /// Set by a board played live on both phones: the partner's payloads for
+  /// this game arrive here, and [sendLive] pushes one of ours. Both ride
+  /// the socket relay, which the server never stores.
+  void Function(Map<String, dynamic> live)? onLive;
+
   int _seq = 0; // last turn this phone has logged
   bool _syncing = false;
   bool _closed = false;
@@ -130,6 +136,13 @@ class GameLink extends ChangeNotifier {
       if (msg['type'] != 'game') return;
       final payload = msg['payload'] as Map<String, dynamic>? ?? const {};
       if (payload['game_id'] != id) return;
+      // A live board keeps its sim out of [state]; its payloads go straight
+      // to the board instead of an HTTP sync that would fight the frames.
+      final live = payload['live'];
+      if (live is Map<String, dynamic>) {
+        onLive?.call(live);
+        return;
+      }
       unawaited(sync());
     });
     // The socket covers an open app; this catches anything it missed while
@@ -139,6 +152,10 @@ class GameLink extends ChangeNotifier {
     });
     unawaited(_pullTurns());
   }
+
+  /// Relays one live-board payload to the partner over the socket.
+  void sendLive(Map<String, dynamic> live) =>
+      api.wsSend('game', {'game_id': id, 'live': live});
 
   /// Sends one turn: [text] for the move log and [next], the whole board
   /// after the move. Returns true when the partner has it; a conflict (the
@@ -273,6 +290,7 @@ class GameLink extends ChangeNotifier {
   void close() {
     if (_closed) return;
     _closed = true;
+    onLive = null;
     _open.remove(this);
     _poll?.cancel();
     _poll = null;

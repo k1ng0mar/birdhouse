@@ -1842,6 +1842,14 @@ class BirdhouseApi {
     _socket = null;
   }
 
+  /// Sends one message on the open socket. The server relays `game`
+  /// payloads to the partner and never stores them, so this is the fast
+  /// path a live board uses; it is a no-op while the socket is down.
+  void wsSend(String type, Map<String, dynamic> payload) {
+    if (_socket == null || _socketClosed) return;
+    _socket!.sink.add(jsonEncode({'type': type, 'payload': payload}));
+  }
+
   Future<void> _wsLoop(
     StreamController<Map<String, dynamic>> controller,
   ) async {
