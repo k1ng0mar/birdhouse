@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
@@ -8,13 +10,14 @@ import 'pip_bird.dart';
 import 'session.dart';
 import 'shop_page.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 
 const _freezesMax = 2;
 
-/// Pip: hero bird, fed by
-/// the two of you showing up, level and streak, and the streak-safety
-/// rules. Level and mood are derived from real state (streak, today's
-/// Spark, a note or drawing sent today); his name lives on this phone.
+/// Pip: a place to play with the bird, and the facts behind him. He is
+/// fed for real by the two of you showing up, which sets his level, his
+/// streak and his mood; the seed and play buttons here are only for fun
+/// and change nothing on the server. His name lives on this phone.
 /// Pushed route, so no nav bar inside.
 class PipPage extends StatefulWidget {
   const PipPage({super.key});
@@ -26,6 +29,40 @@ class PipPage extends StatefulWidget {
 class _PipPageState extends State<PipPage> {
   static const _storage = FlutterSecureStorage();
 
+  /// Every trick he knows, in the order the page lists them.
+  static const _tricks = [
+    ('Wave', PipAction.wave),
+    ('Hop', PipAction.hop),
+    ('Fly a loop', PipAction.fly),
+    ('Spin', PipAction.spin),
+    ('Dance', PipAction.dance),
+    ('Catch a coin', PipAction.coin),
+    ('Level up', PipAction.levelUp),
+    ('Look around', PipAction.lookAround),
+    ('Bounce', PipAction.happyBounce),
+    ('Blush', PipAction.blush),
+    ('Nap', PipAction.doze),
+    ('Get a fright', PipAction.surprised),
+    ('Huff', PipAction.angry),
+    ('Sulk', PipAction.sadDroop),
+    ('Ask for food', PipAction.hungry),
+    ('Pat his belly', PipAction.full),
+    ('Shiver', PipAction.shiver),
+  ];
+
+  /// What Play cycles through, shuffled, so it rarely repeats.
+  static const _games = [
+    PipAction.fly,
+    PipAction.spin,
+    PipAction.dance,
+    PipAction.coin,
+    PipAction.wave,
+    PipAction.happyBounce,
+  ];
+
+  final _pip = PipController();
+  final List<PipAction> _bag = [];
+
   String _name = 'Pip';
   bool _fedSpark = false;
   bool _fedNote = false;
@@ -33,6 +70,15 @@ class _PipPageState extends State<PipPage> {
   StreakInfo? _streak;
   bool _busy = false;
   String? _error;
+
+  /// A passing line after he does something, then back to his mood.
+  String? _reaction;
+  Timer? _reactionTimer;
+
+  /// Last seen level and coin total, so a rise while the page is open
+  /// gets its own celebration instead of passing unnoticed.
+  int? _seenLevel;
+  int? _seenCoins;
 
   /// Next freeze lands at this streak length.
   int get _nextFreezeAt => ((Couple.streak ~/ 7) + 1) * 7;
@@ -57,6 +103,8 @@ class _PipPageState extends State<PipPage> {
     _ => PipAccessory.none,
   };
 
+  bool get _night => eco.summary?.pipHabitat == 'hab:night';
+
   Color _habitatColor(FColors colors) => switch (eco.summary?.pipHabitat) {
     'hab:night' => Nest.n950,
     'hab:garden' => const Color(0xFFDDF5E8),
@@ -66,15 +114,16 @@ class _PipPageState extends State<PipPage> {
 
   /// One line, always in step with his face.
   String get _statusLine => switch (_mood) {
-    PipMood.full => 'Full belly, very pleased',
-    PipMood.hungry => 'Hoping for a seed',
-    _ => 'Happy to see you',
+    PipMood.full => 'Full belly, and very pleased about it.',
+    PipMood.hungry => 'He is hoping for a seed today.',
+    _ => 'He is happy to see you.',
   };
 
   @override
   void initState() {
     super.initState();
     _loadName();
+    _noteEco();
     if (api.configured) {
       _load();
       eco.addListener(_onEco);
@@ -84,89 +133,179 @@ class _PipPageState extends State<PipPage> {
 
   @override
   void dispose() {
+    _reactionTimer?.cancel();
     eco.removeListener(_onEco);
     super.dispose();
   }
 
   void _onEco() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final level = _seenLevel;
+    final coins = _seenCoins;
+    _noteEco();
+    if (level != null && (_seenLevel ?? level) > level) {
+      _pip.play(PipAction.levelUp);
+      _react('$_name reached level $_seenLevel.');
+    } else if (coins != null && (_seenCoins ?? coins) > coins) {
+      _pip.play(PipAction.coin);
+      _react('Love Coins came in, and he caught one.');
+    }
+    setState(() {});
+  }
+
+  void _noteEco() {
+    final s = eco.summary;
+    if (s == null) return;
+    _seenLevel = s.pip.level;
+    _seenCoins = s.coinsYou + s.coinsPartner + s.coinsHouse;
+  }
+
+  void _react(String line) {
+    _reactionTimer?.cancel();
+    setState(() => _reaction = line);
+    _reactionTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (mounted) setState(() => _reaction = null);
+    });
+  }
+
+  /// Touch on the bird itself: one line per kind of reaction.
+  void _onTouch(PipAction action) => _react(switch (action) {
+    PipAction.petted => 'He loves a good scratch.',
+    PipAction.hop => 'Up he goes, and back down again.',
+    PipAction.drop => 'Back on his own two feet.',
+    _ => 'He felt that one.',
+  });
+
+  void _feed() {
+    _pip.play(PipAction.eat);
+    _react('Three seeds, gone in three pecks.');
+  }
+
+  void _playWithHim() {
+    if (_bag.isEmpty) _bag.addAll(List.of(_games)..shuffle());
+    final next = _bag.removeLast();
+    _pip.play(next);
+    _react(switch (next) {
+      PipAction.fly => 'He flew a little loop for you.',
+      PipAction.spin => 'A full spin, and he landed it.',
+      PipAction.dance => 'He has his own moves.',
+      PipAction.coin => 'He caught the coin on the way down.',
+      PipAction.wave => 'He is waving hello.',
+      _ => 'He could do this all day.',
+    });
   }
 
   /// Wardrobe sheet: equip anything the house owns, or go to the shop.
   Future<void> _openWardrobe() async {
-    final colors = context.theme.colors;
     final owned = eco.ownedPipItems;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Pip\'s wardrobe'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (owned.isEmpty)
-              const Text(
-                'Nothing yet. Buy an accessory or a habitat in the shop, or '
-                'ask your partner to gift you one.',
-              )
-            else
-              for (final item in owned)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(item.title),
-                  subtitle: Text(
-                    item.equipped ? 'On now' : item.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+    final picked = await showAppSheet<Object>(
+      context,
+      builder: (context) {
+        final colors = context.theme.colors;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(
+                'His wardrobe',
+                body: owned.isEmpty
+                    ? 'There is nothing in his wardrobe yet. Buy an '
+                          'accessory or a habitat in the shop, or ask your '
+                          'partner to gift you one.'
+                    : 'Tap something to put it on him.',
+              ),
+              const SizedBox(height: 8),
+              if (owned.isNotEmpty)
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final item in owned)
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: item.equipped
+                              ? null
+                              : () => Navigator.of(context).pop(item),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.title,
+                                        style: Nest.ui(
+                                          17,
+                                          22,
+                                          item.equipped
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: colors.foreground,
+                                        ),
+                                      ),
+                                      Text(
+                                        item.equipped
+                                            ? 'He is wearing this now.'
+                                            : item.description,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Nest.ui(
+                                          14,
+                                          19,
+                                          FontWeight.w500,
+                                          color: colors.mutedForeground,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (item.equipped)
+                                  Icon(Icons.check, color: colors.foreground),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                  trailing: Icon(
-                    item.equipped
-                        ? Icons.check_circle
-                        : Icons.radio_button_unchecked,
-                    color: item.equipped
-                        ? colors.foreground
-                        : colors.mutedForeground,
-                  ),
-                  onTap: item.equipped
-                      ? null
-                      : () async {
-                          final isAcc = item.grant.startsWith('acc:');
-                          final s = eco.summary;
-                          Navigator.of(context).pop();
-                          try {
-                            await eco.equipPip(
-                              accessory: isAcc ? item.grant : s?.pipAccessory,
-                              habitat: isAcc ? s?.pipHabitat : item.grant,
-                            );
-                          } catch (e) {
-                            if (mounted) {
-                              setState(
-                                () => _error = e is ApiException
-                                    ? e.message
-                                    : 'Could not change that.',
-                              );
-                            }
-                          }
-                        },
                 ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(context).pop();
-              Navigator.of(context)
-                  .push(MaterialPageRoute(builder: (_) => const ShopPage()));
-            },
-            child: const Text('Shop'),
+              const SizedBox(height: 14),
+              AppButton(
+                'Visit the shop',
+                primary: owned.isEmpty,
+                onTap: () => Navigator.of(context).pop('shop'),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
+        );
+      },
     );
+    if (!mounted) return;
+    if (picked == 'shop') {
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const ShopPage()));
+      return;
+    }
+    if (picked is! ShopItem) return;
+    final isAcc = picked.grant.startsWith('acc:');
+    final s = eco.summary;
+    try {
+      await eco.equipPip(
+        accessory: isAcc ? picked.grant : s?.pipAccessory,
+        habitat: isAcc ? s?.pipHabitat : picked.grant,
+      );
+    } catch (e) {
+      if (mounted) {
+        showAppToast(
+          context,
+          e is ApiException ? e.message : 'That did not change. Try again.',
+        );
+      }
+    }
   }
 
   Future<void> _loadName() async {
@@ -235,10 +374,13 @@ class _PipPageState extends State<PipPage> {
       final streak = await api.streakRepair();
       if (mounted) setState(() => _streak = streak);
       await Session.refresh();
+      _pip.play(PipAction.happyBounce);
     } catch (e) {
       if (mounted) {
         setState(
-          () => _error = e is ApiException ? e.message : 'Could not repair.',
+          () => _error = e is ApiException
+              ? e.message
+              : 'The repair did not go through. Try again in a moment.',
         );
       }
     } finally {
@@ -247,31 +389,18 @@ class _PipPageState extends State<PipPage> {
   }
 
   Future<void> _rename() async {
-    final controller = TextEditingController(text: _name);
-    final next = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('His name'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 20,
-          decoration: const InputDecoration(hintText: 'Pip'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final next = await promptSheet(
+      context,
+      title: 'His name',
+      body: 'The name stays on this phone.',
+      hint: 'Pip',
+      initial: _name,
+      action: 'Save',
+      maxLength: 20,
     );
     if (next == null || next.isEmpty || !mounted) return;
     setState(() => _name = next);
+    _pip.play(PipAction.wave);
     try {
       await _storage.write(key: 'pip_name', value: next);
     } catch (_) {
@@ -282,6 +411,9 @@ class _PipPageState extends State<PipPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final night = _night;
+    final stageText = night ? Nest.n0 : colors.foreground;
+    final stageMuted = night ? Nest.n300 : colors.mutedForeground;
     final fedBy = [
       (
         'Daily Spark answered',
@@ -292,6 +424,8 @@ class _PipPageState extends State<PipPage> {
       ('A drawing sent today', 'Either of you', _fedDrawing),
     ];
     final fedCount = fedBy.where((f) => f.$3).length;
+    final days = Couple.streak == 1 ? '1 day' : '${Couple.streak} days';
+    final line = _reaction ?? _statusLine;
     return Scaffold(
       backgroundColor: colors.background,
       body: SafeArea(
@@ -315,24 +449,12 @@ class _PipPageState extends State<PipPage> {
                     ),
                   ),
                 ),
-                GestureDetector(
-                  onTap: _rename,
-                  behavior: HitTestBehavior.opaque,
-                  child: Text(
-                    'Rename ›',
-                    style: Nest.ui(
-                      15,
-                      20,
-                      FontWeight.w600,
-                      color: colors.mutedForeground,
-                    ),
-                  ),
-                ),
+                _textLink('Rename', colors, _rename),
               ],
             ),
             const SizedBox(height: 2),
             Text(
-              'Your bird. Fed by the two of you showing up.',
+              'Your bird, fed by the two of you showing up each day.',
               style: Nest.ui(
                 15,
                 20,
@@ -342,79 +464,50 @@ class _PipPageState extends State<PipPage> {
             ),
             const SizedBox(height: 20),
             Container(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+              // Extra room on top: he flies his loop above the bird box.
+              padding: const EdgeInsets.fromLTRB(20, 44, 20, 20),
               decoration: BoxDecoration(
                 color: _habitatColor(colors),
                 borderRadius: BorderRadius.circular(24),
               ),
               child: Column(
                 children: [
-                  GestureDetector(
-                    onTap: _openWardrobe,
-                    behavior: HitTestBehavior.opaque,
-                    child: PipBird(
-                      size: 220,
-                      mood: _mood,
-                      accessory: _accessory,
-                    ),
+                  PipBird(
+                    size: 220,
+                    mood: _mood,
+                    accessory: _accessory,
+                    controller: _pip,
+                    onReact: _onTouch,
                   ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 320),
-                        curve: Curves.easeOutCubic,
-                        width: 9,
-                        height: 9,
-                        decoration: BoxDecoration(
-                          color: _mood == PipMood.hungry
-                              ? Nest.partnerB(context)
-                              : Nest.online(context),
-                          shape: BoxShape.circle,
-                        ),
+                  const SizedBox(height: 4),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, 0.3),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
                       ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 240),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: SlideTransition(
-                                  position: Tween<Offset>(
-                                    begin: const Offset(0, 0.3),
-                                    end: Offset.zero,
-                                  ).animate(animation),
-                                  child: child,
-                                ),
-                              ),
-                          child: Text(
-                            _statusLine,
-                            key: ValueKey(_statusLine),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Nest.ui(
-                              16,
-                              21,
-                              FontWeight.w700,
-                              color: colors.foreground,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                    child: Text(
+                      line,
+                      key: ValueKey(line),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Nest.ui(16, 21, FontWeight.w700, color: stageText),
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Level $_level · ${Couple.streak} day streak',
-                    style: Nest.ui(
-                      15,
-                      20,
-                      FontWeight.w500,
-                      color: colors.mutedForeground,
-                    ),
+                    'He is level $_level, and your streak is $days long.',
+                    textAlign: TextAlign.center,
+                    style: Nest.ui(15, 20, FontWeight.w500, color: stageMuted),
                   ),
                   const SizedBox(height: 16),
                   // Belly in three segments, one per way he gets fed. They
@@ -430,8 +523,8 @@ class _PipPageState extends State<PipPage> {
                             height: 8,
                             decoration: BoxDecoration(
                               color: i < fedCount
-                                  ? colors.foreground
-                                  : colors.background,
+                                  ? stageText
+                                  : (night ? Nest.n700 : colors.background),
                               borderRadius: BorderRadius.circular(999),
                             ),
                           ),
@@ -442,62 +535,65 @@ class _PipPageState extends State<PipPage> {
                 ],
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 16),
             Row(
-              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                GestureDetector(
-                  onTap: _openWardrobe,
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      'Wardrobe ›',
-                      style: Nest.ui(
-                        14,
-                        18,
-                        FontWeight.w700,
-                        color: colors.foreground,
-                      ),
-                    ),
-                  ),
-                ),
-                Text(
-                  '  ·  ',
-                  style: Nest.ui(
-                    14,
-                    18,
-                    FontWeight.w500,
-                    color: colors.mutedForeground,
-                  ),
-                ),
-                GestureDetector(
-                  onTap: () => Navigator.of(
-                    context,
-                  ).push(MaterialPageRoute(builder: (_) => const ShopPage())),
-                  behavior: HitTestBehavior.opaque,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    child: Text(
-                      'Shop ›',
-                      style: Nest.ui(
-                        14,
-                        18,
-                        FontWeight.w700,
-                        color: colors.foreground,
-                      ),
-                    ),
+                Expanded(child: AppButton('Give him a seed', onTap: _feed)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: AppButton(
+                    'Play with him',
+                    primary: false,
+                    onTap: _playWithHim,
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
+            Text(
+              'Tap him, hold him to pet him, double tap to make him hop, '
+              'or drag him around and let go.',
+              style: Nest.ui(
+                14,
+                19,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              'Things he can do',
+              style: Nest.display(
+                22,
+                27,
+                FontWeight.w700,
+                color: colors.foreground,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (label, action) in _tricks)
+                  _trick(label, colors, () => _pip.play(action)),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 24,
+              children: [
+                _textLink('Open his wardrobe', colors, _openWardrobe),
+                _textLink(
+                  'Visit the shop',
+                  colors,
+                  () => Navigator.of(
+                    context,
+                  ).push(MaterialPageRoute(builder: (_) => const ShopPage())),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
             Text(
               'Fed today by showing up',
               style: Nest.display(
@@ -570,116 +666,92 @@ class _PipPageState extends State<PipPage> {
                 color: colors.foreground,
               ),
             ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: colors.muted,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      for (var i = 0; i < _freezesMax; i++) ...[
-                        if (i > 0) const SizedBox(width: 8),
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 320),
-                          curve: Curves.easeOutCubic,
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: i < Couple.freezes
-                                ? Nest.streakColor(context)
-                                : colors.background,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: colors.border),
-                          ),
-                          child: TweenAnimationBuilder<Color?>(
-                            tween: ColorTween(
-                              end: i < Couple.freezes
-                                  ? Nest.citronDeep
-                                  : colors.mutedForeground,
-                            ),
-                            duration: const Duration(milliseconds: 320),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, color, child) => Icon(
-                              Icons.ac_unit,
-                              size: 20,
-                              color: color ?? colors.mutedForeground,
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          '${Couple.freezes} of $_freezesMax freezes banked',
-                          style: Nest.ui(
-                            17,
-                            22,
-                            FontWeight.w700,
-                            color: colors.foreground,
-                          ),
-                        ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                for (var i = 0; i < _freezesMax; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: i < Couple.freezes
+                          ? Nest.streakColor(context)
+                          : colors.background,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: TweenAnimationBuilder<Color?>(
+                      tween: ColorTween(
+                        end: i < Couple.freezes
+                            ? Nest.citronDeep
+                            : colors.mutedForeground,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _rule(
-                    colors,
-                    'A freeze banks every 7 days together, up to $_freezesMax. '
-                    'The next one lands at a $_nextFreezeAt day streak.',
-                  ),
-                  _rule(
-                    colors,
-                    'Miss a day and $_name auto-uses a freeze. He goes sleepy '
-                    'by the door and the streak holds.',
-                  ),
-                  _rule(
-                    colors,
-                    'No freeze left? Repair it the next day: answer the Daily '
-                    'Spark and do one shared thing together.',
-                    last: _streak?.repairAvailableToday != true,
-                  ),
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        _error!,
-                        style: Nest.ui(
-                          14,
-                          19,
-                          FontWeight.w500,
-                          color: colors.destructive,
-                        ),
+                      duration: const Duration(milliseconds: 320),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, color, child) => Icon(
+                        Icons.ac_unit,
+                        size: 20,
+                        color: color ?? colors.mutedForeground,
                       ),
                     ),
-                  if (_streak?.repairAvailableToday == true) ...[
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: _busy ? null : _repair,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: colors.foreground,
-                        foregroundColor: colors.background,
-                        minimumSize: const Size.fromHeight(52),
-                        shape: const StadiumBorder(),
-                      ),
-                      child: Text(
-                        _busy ? 'Repairing…' : 'Repair the streak',
-                        style: Nest.ui(16, 20, FontWeight.w700),
-                      ),
-                    ),
-                  ],
+                  ),
                 ],
-              ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    '${Couple.freezes} of $_freezesMax freezes banked',
+                    style: Nest.ui(
+                      17,
+                      22,
+                      FontWeight.w700,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 14),
+            _rule(
+              colors,
+              'A freeze banks every 7 days together, up to $_freezesMax. '
+              'The next one lands at a $_nextFreezeAt day streak.',
+            ),
+            _rule(
+              colors,
+              'Miss a day and $_name auto-uses a freeze. He goes sleepy '
+              'by the door and the streak holds.',
+            ),
+            _rule(
+              colors,
+              'No freeze left? Repair it the next day: answer the Daily '
+              'Spark and do one shared thing together.',
+              last: _streak?.repairAvailableToday != true && _error == null,
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  _error!,
+                  style: Nest.ui(
+                    14,
+                    19,
+                    FontWeight.w500,
+                    color: colors.destructive,
+                  ),
+                ),
+              ),
+            if (_streak?.repairAvailableToday == true) ...[
+              const SizedBox(height: 12),
+              AppButton('Repair the streak', busy: _busy, onTap: _repair),
+            ],
+            const SizedBox(height: 28),
             Text(
               '$_name lives on your widget. Miss a day and he waits by the '
-              'door, he never starves. No guilt here, just a bird who is '
-              'glad when you show up.',
+              'door for you. He never starves, and nobody gets blamed. He '
+              'is just glad when you show up.',
               style: Nest.ui(
                 15,
                 21,
@@ -688,6 +760,46 @@ class _PipPageState extends State<PipPage> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _trick(String label, FColors colors, VoidCallback onTap) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: colors.muted,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            label,
+            style: Nest.ui(15, 19, FontWeight.w600, color: colors.foreground),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _textLink(String label, FColors colors, VoidCallback onTap) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            label,
+            style: Nest.ui(15, 20, FontWeight.w700, color: colors.foreground),
+          ),
         ),
       ),
     );
