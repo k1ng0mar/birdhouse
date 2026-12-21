@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../feel.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -88,14 +89,47 @@ class _GameShellState extends State<GameShell> {
         : widget.bannerPlayer;
   }
 
-  // shortcut: no sound assets yet, the toggle is state only until sounds land.
-  bool _muted = false;
-
   void _say(String message) => showToast(context, message);
+
+  bool? _wasMyTurn;
+  bool _wasOver = false;
+
+  /// The shell's own sounds, the same on every board: a chime when the
+  /// partner hands the turn over, and the result when the game ends.
+  void _cueLink() {
+    final link = widget.link;
+    if (link == null) return;
+    final mine = link.myTurn;
+    if (_wasMyTurn == false && mine) Feel.play(Sfx.turn, buzzAs: Buzz.click);
+    _wasMyTurn = mine;
+    final over = link.over || widget.gameOver;
+    if (over && !_wasOver && link.status == 'finished') {
+      Feel.play(link.iWon || link.isDraw ? Sfx.win : Sfx.lose);
+    }
+    _wasOver = over;
+  }
+
+  @override
+  void didUpdateWidget(GameShell old) {
+    super.didUpdateWidget(old);
+    if (old.link != widget.link) {
+      old.link?.removeListener(_cueLink);
+      widget.link?.addListener(_cueLink);
+      _wasMyTurn = widget.link?.myTurn;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.link?.removeListener(_cueLink);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.link?.addListener(_cueLink);
+    _wasMyTurn = widget.link?.myTurn;
     // Every board is played together: a fresh board invites the partner
     // as it opens, the way any multiplayer game seats its second player.
     if (widget.link == null && widget.onLink != null) {
@@ -109,7 +143,6 @@ class _GameShellState extends State<GameShell> {
     final link = widget.link;
     final action = await showGameMenu(
       context,
-      muted: _muted,
       passTurn: false,
       resign: link != null && link.active,
       link: false,
@@ -124,9 +157,9 @@ class _GameShellState extends State<GameShell> {
             style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
           ),
         ]);
-      case 'mute':
-        setState(() => _muted = !_muted);
-        _say(_muted ? 'Sounds muted.' : 'Sounds on.');
+      case 'sound':
+        await Feel.setSound(!Feel.sound.value);
+        _say(Feel.sound.value ? 'Sound on.' : 'Sound off.');
       case 'recent':
         await showRecentTurns(
           context,
@@ -266,12 +299,11 @@ class _GameShellState extends State<GameShell> {
 }
 
 /// The standard game menu every board opens from its dots button:
-/// How to play, Mute sounds, Recent turns, Pass turn, Resign match in
+/// How to play, Sound on or off (the app-wide switch), Recent turns, Pass turn, Resign match in
 /// red. "Play from two phones" and "Cancel invite" join for a board that
 /// can link. Returns the chosen action, or null when it is dismissed.
 Future<String?> showGameMenu(
   BuildContext context, {
-  required bool muted,
   bool passTurn = false,
   bool resign = true,
   bool rematch = false,
@@ -294,12 +326,11 @@ Future<String?> showGameMenu(
             _menuRow(context, Icons.help_outline, 'How to play', 'how'),
             _menuRow(
               context,
-              Icons.volume_off_outlined,
-              'Mute sounds',
-              'mute',
-              trailing: muted
-                  ? const Icon(Icons.check, size: 19, color: Nest.n0)
-                  : null,
+              Feel.sound.value
+                  ? Icons.volume_up_outlined
+                  : Icons.volume_off_outlined,
+              Feel.sound.value ? 'Sound on' : 'Sound off',
+              'sound',
             ),
             _menuRow(context, Icons.history, 'Recent turns', 'recent'),
             if (passTurn)

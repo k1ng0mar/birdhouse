@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -37,8 +38,6 @@ class _BattleshipState extends State<BattleshipPage> {
   final Map<String, List<int>> _fleet = {};
   bool _vertical = false;
   bool _busy = false;
-  // shortcut: no sound assets yet, the toggle is state only until sounds land.
-  bool _muted = false;
   _FleetView _view = _FleetView.target;
 
   @override
@@ -271,7 +270,6 @@ class _BattleshipState extends State<BattleshipPage> {
     final link = _link;
     final action = await showGameMenu(
       context,
-      muted: _muted,
       passTurn: link?.active == true && link!.myTurn && _phase == 'battle',
       resign: link?.active == true,
       rematch: link?.over == true,
@@ -289,9 +287,9 @@ class _BattleshipState extends State<BattleshipPage> {
             style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
           ),
         ]);
-      case 'mute':
-        setState(() => _muted = !_muted);
-        _say(_muted ? 'Sounds muted.' : 'Sounds on.');
+      case 'sound':
+        await Feel.setSound(!Feel.sound.value);
+        _say(Feel.sound.value ? 'Sound on.' : 'Sound off.');
       case 'recent':
         await showRecentTurns(context, link?.recent ?? const []);
       case 'pass':

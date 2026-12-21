@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -36,8 +37,6 @@ class _GuessWhoState extends State<GuessWhoPage> {
   Set<String>? _localEliminated;
   bool _busy = false;
   bool _loading = true;
-  // shortcut: no sound assets yet, the toggle is state only until sounds land.
-  bool _muted = false;
   String? _loadError;
 
   static const _questions = <String, List<Object>>{
@@ -336,7 +335,6 @@ class _GuessWhoState extends State<GuessWhoPage> {
     final link = _link;
     final action = await showGameMenu(
       context,
-      muted: _muted,
       passTurn: link?.active == true && link!.myTurn && _phase == 'play',
       resign: link?.active == true,
       rematch: link?.over == true,
@@ -353,9 +351,9 @@ class _GuessWhoState extends State<GuessWhoPage> {
             style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
           ),
         ]);
-      case 'mute':
-        setState(() => _muted = !_muted);
-        _say(_muted ? 'Sounds muted.' : 'Sounds on.');
+      case 'sound':
+        await Feel.setSound(!Feel.sound.value);
+        _say(Feel.sound.value ? 'Sound on.' : 'Sound off.');
       case 'recent':
         await showRecentTurns(context, link?.recent ?? const []);
       case 'pass':

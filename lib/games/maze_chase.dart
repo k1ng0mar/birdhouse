@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
 import '../theme.dart';
@@ -22,7 +23,6 @@ import 'game_shell.dart';
 ///
 /// Fullscreen landscape: this is the only game that does it. Entering turns
 /// the screen and hides the system bars, leaving restores portrait.
-/// shortcut: no sound assets yet, so the mute item is state only.
 class MazeChasePage extends StatefulWidget {
   /// Set when the board was opened from a Games invite; the link is only
   /// carrying the invite by then, the match itself is server-driven.
@@ -74,7 +74,6 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
   Timer? _beat;
   Timer? _ticker;
   bool _busy = false;
-  bool _muted = false;
   String? _error;
 
   // Setup, before there is a match: map and role, then the invite.
@@ -714,7 +713,6 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
   Future<void> _menu() async {
     final action = await showGameMenu(
       context,
-      muted: _muted,
       passTurn: false, // live match: no passing
       resign: _gameId != null,
     );
@@ -727,9 +725,9 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
             style: Nest.ui(15, 21, FontWeight.w500, color: Nest.n300),
           ),
         ]);
-      case 'mute':
-        setState(() => _muted = !_muted);
-        _say(_muted ? 'Sounds muted.' : 'Sounds on.');
+      case 'sound':
+        await Feel.setSound(!Feel.sound.value);
+        _say(Feel.sound.value ? 'Sound on.' : 'Sound off.');
       case 'recent':
         // The engine logs public events into game_turns; read them when the
         // sheet is asked for rather than polling them during play.
