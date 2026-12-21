@@ -11,6 +11,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -47,10 +48,50 @@ class _Placed {
   const _Placed(this.rect, this.player);
 }
 
+/// Sends the newest live frame at most every [gap]: a frame that comes
+/// sooner waits and a newer one replaces it, so the last always goes out
+/// and the socket stays well under its 15 a second.
+class _LiveThrottle {
+  _LiveThrottle();
+  static const gap = Duration(milliseconds: 100);
+  DateTime _last = DateTime(0);
+  Map<String, dynamic>? _pending;
+  Timer? _timer;
+  GameLink? _link;
+
+  void send(GameLink? link, Map<String, dynamic> frame) {
+    if (link == null) return;
+    _link = link;
+    final wait = gap - DateTime.now().difference(_last);
+    if (wait <= Duration.zero && _timer == null) {
+      _push(frame);
+      return;
+    }
+    _pending = frame;
+    _timer ??= Timer(wait.isNegative ? Duration.zero : wait, () {
+      _timer = null;
+      final next = _pending;
+      _pending = null;
+      if (next != null) _push(next);
+    });
+  }
+
+  void _push(Map<String, dynamic> frame) {
+    _last = DateTime.now();
+    _link?.sendLive(frame);
+  }
+
+  void cancel() {
+    _timer?.cancel();
+    _timer = null;
+    _pending = null;
+  }
+}
+
 class ShikakuPage extends StatefulWidget {
   const ShikakuPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Non-null once the partner is invited.
   final GameLink? link;
 
   @override
@@ -72,7 +113,15 @@ class _ShikakuState extends State<ShikakuPage> {
   // Drag in progress, in cells.
   (int, int)? _dragStart;
   (int, int)? _dragEnd;
+  // The rectangle the partner is drawing, streamed while their finger moves.
+  ShikakuRect? _partnerRect;
+  // The last turn, as the banner tells it on both phones.
+  String? _last;
+  final _live = _LiveThrottle();
+  DateTime _lastTick = DateTime(0);
   GameLink? _link;
+
+  bool get _canPlay => !_over && (_link == null || _link!.myTurn);
 
   @override
   void initState() {
@@ -94,6 +143,7 @@ class _ShikakuState extends State<ShikakuPage> {
 
   @override
   void dispose() {
+    _live.cancel();
     _link?.removeListener(_onLink);
     _link?.close();
     super.dispose();
@@ -104,6 +154,42 @@ class _ShikakuState extends State<ShikakuPage> {
     if (link == null) return;
     _load();
     link.addListener(_onLink);
+    link.onLive = _onPartnerDrag;
+  }
+
+  /// The drawer's rectangle in progress, drawn on the watching phone in
+  /// their colour. Read as data: a rectangle off the board is dropped.
+  void _onPartnerDrag(Map<String, dynamic> live) {
+    final link = _link;
+    if (!mounted || link == null || link.myTurn || _over) return;
+    final r = live['r'];
+    ShikakuRect? rect;
+    if (r is List && r.length == 4 && r.every((v) => v is num)) {
+      final [x, y, w, h] = [for (final v in r) (v as num).toInt()];
+      if (x >= 0 &&
+          y >= 0 &&
+          w >= 1 &&
+          h >= 1 &&
+          x + w <= _puzzle.width &&
+          y + h <= _puzzle.height) {
+        rect = ShikakuRect(x, y, w, h);
+      }
+    }
+    if (rect == _partnerRect) return;
+    setState(() => _partnerRect = rect);
+  }
+
+  /// Streams the rectangle under the finger, and ticks as it grows.
+  void _streamDrag() {
+    final rect = _preview;
+    final now = DateTime.now();
+    if (rect != null && now.difference(_lastTick).inMilliseconds >= 60) {
+      _lastTick = now;
+      Feel.play(Sfx.tick);
+    }
+    _live.send(_link, {
+      'r': rect == null ? null : [rect.x, rect.y, rect.w, rect.h],
+    });
   }
 
   void _onLink() {
@@ -129,6 +215,8 @@ class _ShikakuState extends State<ShikakuPage> {
     _hintRect = null;
     _dragStart = null;
     _dragEnd = null;
+    _partnerRect = null;
+    _last = null;
   }
 
   // --- linked game: the server's state, the host's 0 ---
@@ -141,14 +229,20 @@ class _ShikakuState extends State<ShikakuPage> {
       'puzzle': [
         _puzzle.width,
         _puzzle.height,
-        [for (final c in _puzzle.clues) [c.x, c.y, c.area]],
-        [for (final r in _puzzle.solution) [r.x, r.y, r.w, r.h]],
+        [
+          for (final c in _puzzle.clues) [c.x, c.y, c.area],
+        ],
+        [
+          for (final r in _puzzle.solution) [r.x, r.y, r.w, r.h],
+        ],
       ],
       'placed': [
         for (final p in _placed)
           [p.rect.x, p.rect.y, p.rect.w, p.rect.h, f(p.player)],
       ],
       'player': f(_player),
+      'hints': _hints,
+      'last': _last,
       'over': _over,
     };
   }
@@ -165,69 +259,71 @@ class _ShikakuState extends State<ShikakuPage> {
       _difficulty = _Difficulty.values[di];
     }
     final raw = (s['puzzle'] as List?) ?? const [];
-    if (raw.length >= 4 && raw[0] is num && raw[1] is num) {
-      final clues = <ShikakuClue>[];
-      for (final c in (raw[2] as List? ?? const [])) {
-        if (c is List && c.length >= 3) {
-          clues.add(
-            ShikakuClue(
-              (c[0] as num).toInt(),
-              (c[1] as num).toInt(),
-              (c[2] as num).toInt(),
-            ),
-          );
-        }
-      }
-      final solution = <ShikakuRect>[];
-      for (final r in (raw[3] as List? ?? const [])) {
-        if (r is List && r.length >= 4) {
-          solution.add(
-            ShikakuRect(
-              (r[0] as num).toInt(),
-              (r[1] as num).toInt(),
-              (r[2] as num).toInt(),
-              (r[3] as num).toInt(),
-            ),
-          );
-        }
-      }
-      _puzzle = ShikakuPuzzle(
-        (raw[0] as num).toInt(),
-        (raw[1] as num).toInt(),
-        clues,
-        solution,
-      );
-    }
+    final puzzle = _readPuzzle(raw);
+    if (puzzle != null) _puzzle = puzzle;
     _placed.clear();
     for (final p in (s['placed'] as List? ?? const [])) {
-      if (p is List && p.length >= 5) {
-        _placed.add(
-          _Placed(
-            ShikakuRect(
-              (p[0] as num).toInt(),
-              (p[1] as num).toInt(),
-              (p[2] as num).toInt(),
-              (p[3] as num).toInt(),
-            ),
-            f((p[4] as num).toInt()),
-          ),
-        );
-      }
+      final rect = _readRect(p, _puzzle.width, _puzzle.height);
+      if (rect == null || p is! List || p.length < 5 || p[4] is! num) continue;
+      final player = (p[4] as num).toInt();
+      if (player != 0 && player != 1) continue;
+      if (_placed.any((q) => q.rect.overlaps(rect))) continue;
+      _placed.add(_Placed(rect, f(player)));
     }
-    _player = f((s['player'] as num?)?.toInt() ?? 0);
+    _player = f((s['player'] as num?)?.toInt() == 1 ? 1 : 0);
+    _hints = math.max(0, (s['hints'] as num?)?.toInt() ?? 0);
+    final last = s['last'];
+    _last = last is String && last.length <= 120 ? last : null;
     _over = s['over'] as bool? ?? false;
     _feedback = null;
     _hintRect = null;
     _dragStart = null;
     _dragEnd = null;
+    _partnerRect = null;
     // A resignation ends the game with an unfinished board.
     if (link.status == 'finished' && !_over) _over = true;
   }
 
+  /// A rectangle as sent, or null when any part of it is off a
+  /// [width] by [height] board.
+  static ShikakuRect? _readRect(Object? raw, int width, int height) {
+    if (raw is! List || raw.length < 4) return null;
+    if (!raw.take(4).every((v) => v is num)) return null;
+    final [x, y, w, h] = [for (final v in raw.take(4)) (v as num).toInt()];
+    if (x < 0 || y < 0 || w < 1 || h < 1) return null;
+    if (x + w > width || y + h > height) return null;
+    return ShikakuRect(x, y, w, h);
+  }
+
+  /// The partner's puzzle, read as data: a board of a sane size whose
+  /// clues sit on it, or null so this phone keeps the one it has.
+  static ShikakuPuzzle? _readPuzzle(List raw) {
+    if (raw.length < 4 || raw[0] is! num || raw[1] is! num) return null;
+    final width = (raw[0] as num).toInt();
+    final height = (raw[1] as num).toInt();
+    if (width < 2 || height < 2 || width > 12 || height > 12) return null;
+    final clues = <ShikakuClue>[];
+    for (final c in (raw[2] is List ? raw[2] as List : const [])) {
+      if (c is! List || c.length < 3 || !c.take(3).every((v) => v is num)) {
+        return null;
+      }
+      final [x, y, area] = [for (final v in c.take(3)) (v as num).toInt()];
+      if (x < 0 || y < 0 || x >= width || y >= height) return null;
+      if (area < 1 || area > width * height) return null;
+      clues.add(ShikakuClue(x, y, area));
+    }
+    if (clues.isEmpty) return null;
+    final solution = [
+      for (final r in (raw[3] is List ? raw[3] as List : const []))
+        ?_readRect(r, width, height),
+    ];
+    return ShikakuPuzzle(width, height, clues, solution);
+  }
+
   void _fresh() => _newPuzzle(_difficulty);
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
-  /// from Games; this board leaves rather than sit on a dead board.
+  /// A rematch is a fresh invite, so the partner accepts it from Games;
+  /// this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
     if (link == null) return;
@@ -240,7 +336,7 @@ class _ShikakuState extends State<ShikakuPage> {
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _fresh();
@@ -301,6 +397,7 @@ class _ShikakuState extends State<ShikakuPage> {
     final rect = _preview;
     _dragStart = null;
     _dragEnd = null;
+    _live.cancel();
     if (rect == null || _solved || (link != null && !link.myTurn)) {
       setState(() {});
       return;
@@ -315,12 +412,22 @@ class _ShikakuState extends State<ShikakuPage> {
         final removed = _placed.removeAt(hit);
         text = '${gamePlayerName(_player)} lifted a ${removed.rect.area}.';
         _turns.add(text);
-        _feedback = 'Rectangle lifted. Drag to redraw it.';
+        _last = text;
+        _feedback = link == null
+            ? 'Rectangle lifted. Drag to redraw it.'
+            : null;
         // Linked: the server flips the turn on every move, so the lift
-        // hands the wheel to the partner.
+        // hands the board to the partner.
         if (link != null) _player = 1 - _player;
         setState(() {});
+        Feel.play(Sfx.pop);
         if (link != null) unawaited(link.move(text, _wire()));
+        return;
+      }
+      // A tap on an empty square is not a rectangle worth judging.
+      if (cluesIn(rect, _puzzle.clues).isEmpty) {
+        _live.send(link, {'r': null});
+        setState(() {});
         return;
       }
     }
@@ -342,47 +449,83 @@ class _ShikakuState extends State<ShikakuPage> {
           '${gamePlayerName(_player)} placed the ${rect.area} '
           '(${rect.w} by ${rect.h}).';
       _turns.add(text);
+      _last = text;
       _feedback = null;
       if (!_solved) _player = 1 - _player;
     }
     setState(() {});
-    if (link == null || text == null) return;
+    if (text == null) {
+      // Turned down: the partner's preview goes too.
+      Feel.play(Sfx.error);
+      _live.send(link, {'r': null});
+      return;
+    }
+    Feel.play(Sfx.place);
+    if (link == null) return;
     if (_solved) {
-      unawaited(link.finish('me', _wire()));
+      // Co-op: a solved board is won together, so it has no winner.
+      unawaited(link.finish('draw', _wire()));
     } else {
       unawaited(link.move(text, _wire()));
     }
   }
 
+  /// Takes back the last rectangle. Linked, that is a turn like any other
+  /// (the server hands every move to the partner), so the board passes.
   void _undo() {
     final link = _link;
-    if (_placed.isEmpty) return;
-    if (link != null && !link.myTurn) return;
+    if (_placed.isEmpty || _over) return;
+    if (link != null && !link.myTurn) {
+      Feel.buzz(Buzz.error);
+      return;
+    }
     final removed = _placed.removeLast();
-    _player = removed.player;
-    final text = 'Undone. ${gamePlayerName(_player)} draws again.';
-    _feedback = text;
+    final String text;
+    if (link == null) {
+      _player = removed.player;
+      text = 'Undone. ${gamePlayerName(_player)} draws again.';
+      _feedback = text;
+    } else {
+      text = '${gamePlayerName(_player)} took back the ${removed.rect.area}.';
+      _player = 1 - _player;
+      _feedback = null;
+    }
+    _turns.add(text);
+    _last = text;
     setState(() {});
+    Feel.play(Sfx.back);
     if (link != null) unawaited(link.move(text, _wire()));
   }
 
   void _hint() {
+    if (_over) return;
     final hint = shikakuHint(_puzzle, [for (final p in _placed) p.rect]);
     if (hint == null) return;
-    _hints++;
+    // Counted once per rectangle shown, not per tap on the same outline.
+    if (hint != _hintRect) _hints++;
     _hintRect = hint;
-    _feedback = 'One rectangle is outlined. Drag over it to place it.';
+    _feedback = _placed.any((p) => p.rect.overlaps(hint))
+        ? 'A placed rectangle is in the way of the outline. Lift it to fit this one.'
+        : 'One rectangle is outlined. Drag over it to place it.';
     setState(() {});
+    Feel.play(Sfx.question);
   }
 
-  /// New board: a fresh puzzle on one phone, a rematch invite from two.
+  /// New board: a fresh puzzle, or a rematch invite once a linked board
+  /// is over. A board in play has to be finished or resigned first.
   void _newBoard(_Difficulty difficulty) {
     final link = _link;
     if (link == null) {
+      Feel.play(Sfx.select);
       setState(() => _newPuzzle(difficulty));
       return;
     }
-    if (link.active || link.invited) return;
+    if (link.invited) return;
+    if (link.active) {
+      _say('Finish or resign this board to start another.');
+      return;
+    }
+    Feel.play(Sfx.select);
     setState(() => _difficulty = difficulty);
     unawaited(_rematch());
   }
@@ -393,7 +536,7 @@ class _ShikakuState extends State<ShikakuPage> {
     final solved = _solved;
     return GameShell(
       title: 'Shikaku',
-      subtitle: 'Co-op · one board, two colours',
+      subtitle: 'Co-op. One board, two colours.',
       howToPlay:
           'Drag a rectangle around a numbered clue. The rectangle must '
           'cover exactly that many cells and hold no other clue. Together '
@@ -413,26 +556,20 @@ class _ShikakuState extends State<ShikakuPage> {
           : _over
           ? 'Board left unfinished. Play again for a fresh one.'
           : _feedback ??
-                '${gamePlayerName(_player)}, drag a rectangle around a clue.',
+                '${_last == null ? '' : '$_last '}'
+                    '${_player == 0 ? 'Your turn. Drag a rectangle around a clue.' : '${gamePlayerName(1)} is drawing a rectangle.'}',
       gameOver: solved || _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: () => _newBoard(_difficulty),
-      onPassTurn: () {
-        if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
-        }
-        if (solved) return 'Already solved. Play again for a new board.';
-        setState(() => _player = 1 - _player);
-        _turns.add('${gamePlayerName(1 - _player)} passed.');
-        return '${gamePlayerName(_player)} to draw.';
-      },
+      // The menu no longer offers a pass: turns hand over with each move.
+      onPassTurn: () => '',
       onResign: () {
         final link = _link;
         if (link != null) {
           if (!link.active) return 'Nothing to resign.';
           unawaited(link.resign());
-          return 'Board left unfinished. ${gamePlayerName(1)} takes this one.';
+          return 'Board left unfinished.';
         }
         setState(() => _newPuzzle(_difficulty));
         return 'Board cleared. Fresh puzzle, same size.';
@@ -496,26 +633,45 @@ class _ShikakuState extends State<ShikakuPage> {
                   builder: (context, constraints) {
                     final board = constraints.biggest;
                     return GestureDetector(
-                      onPanStart: (d) => setState(() {
-                        _dragStart = _cellAt(d.localPosition, board);
-                        _dragEnd = _dragStart;
-                      }),
-                      onPanUpdate: (d) => setState(
-                        () => _dragEnd = _cellAt(d.localPosition, board),
-                      ),
+                      onPanStart: (d) {
+                        if (!_canPlay) {
+                          Feel.buzz(Buzz.error);
+                          return;
+                        }
+                        setState(() {
+                          _dragStart = _cellAt(d.localPosition, board);
+                          _dragEnd = _dragStart;
+                        });
+                        _streamDrag();
+                      },
+                      onPanUpdate: (d) {
+                        if (_dragStart == null) return;
+                        final cell = _cellAt(d.localPosition, board);
+                        if (cell == _dragEnd) return;
+                        setState(() => _dragEnd = cell);
+                        _streamDrag();
+                      },
                       onPanEnd: (_) => _release(),
                       // Lifting a rectangle is a tap, and the pan can win
                       // the arena after a short press, so a cancelled drag
                       // must not leave its preview on the board.
-                      onPanCancel: () => setState(() {
-                        _dragStart = null;
-                        _dragEnd = null;
-                      }),
+                      onPanCancel: () {
+                        if (_dragStart == null) return;
+                        setState(() {
+                          _dragStart = null;
+                          _dragEnd = null;
+                        });
+                        _live.send(_link, {'r': null});
+                      },
                       // Lift on a real tap only. onTapDown fires at the 100ms
                       // press deadline even when the pan goes on to win, so
                       // pausing before a drag over a placed rectangle lifted
                       // it and then drew over the gap.
                       onTapUp: (d) {
+                        if (!_canPlay) {
+                          Feel.buzz(Buzz.error);
+                          return;
+                        }
                         final cell = _cellAt(d.localPosition, board);
                         _dragStart = cell;
                         _dragEnd = cell;
@@ -526,7 +682,7 @@ class _ShikakuState extends State<ShikakuPage> {
                         painter: _ShikakuPainter(
                           puzzle: _puzzle,
                           placed: _placed,
-                          preview: _preview,
+                          preview: _preview ?? _partnerRect,
                           previewPlayer: _player,
                           hint: _hintRect,
                           colors: colors,
@@ -546,14 +702,6 @@ class _ShikakuState extends State<ShikakuPage> {
               Expanded(child: _action(colors, 'Undo', _undo)),
               const SizedBox(width: 8),
               Expanded(child: _action(colors, 'Hint', _hint)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _action(
-                  colors,
-                  'New puzzle',
-                  () => _newBoard(_difficulty),
-                ),
-              ),
             ],
           ),
         ],
@@ -669,7 +817,7 @@ class _ShikakuPainter extends CustomPainter {
       );
     }
 
-    // Hint outline.
+    // Hint outline: white, since citron belongs to the streak alone.
     final hintRect = hint;
     if (hintRect != null) {
       canvas.drawRRect(
@@ -680,7 +828,7 @@ class _ShikakuPainter extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3.5
-          ..color = Nest.citron,
+          ..color = Nest.n0.withValues(alpha: 0.75),
       );
     }
 

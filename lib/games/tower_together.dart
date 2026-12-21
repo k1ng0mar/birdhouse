@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -34,7 +35,7 @@ class _Falling {
 class TowerTogetherPage extends StatefulWidget {
   const TowerTogetherPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Non-null once the partner is invited.
   final GameLink? link;
 
   @override
@@ -46,10 +47,12 @@ class _TowerState extends State<TowerTogetherPage>
   static const _full = 3.0; // starting footprint
   static const _range = 3.0; // slide travel each way
   static const _perfectWindow = 0.14;
-  // Shared best, seeded from the board design. Persists for the session.
-  // In memory only: the server keeps no per-board best scores.
-  static int _best = 23;
+  // Best height this session, in memory only: the server keeps no
+  // per-board best scores.
+  static int _best = 0;
   static const _kind = 'tower_together';
+  // Tallest tower a partner's state may describe before it is ignored.
+  static const _maxLayers = 400;
 
   late final Ticker _ticker;
   Duration _lastTick = Duration.zero;
@@ -66,6 +69,12 @@ class _TowerState extends State<TowerTogetherPage>
   bool _resigned = false;
   final List<String> _recent = [];
   GameLink? _link;
+  // When the dropper last streamed the slide to the watching phone.
+  Duration _lastStream = Duration.zero;
+  // The last drop, for the watching phone to replay: what fell off and
+  // whether it landed perfect.
+  _Block? _lastFall;
+  bool _lastPerfect = false;
 
   int get _height => _layers.length - 1;
   bool get _slideX => _layers.length.isOdd; // axis alternates each layer
@@ -103,6 +112,33 @@ class _TowerState extends State<TowerTogetherPage>
     if (link == null) return;
     _load();
     link.addListener(_onLink);
+    link.onLive = _onPartnerSlide;
+  }
+
+  /// The dropper's sliding block. The watching phone keeps sliding it on
+  /// its own clock between frames, so ten a second look smooth; each
+  /// frame corrects where it is and which way it is heading.
+  void _onPartnerSlide(Map<String, dynamic> live) {
+    final link = _link;
+    if (!mounted || link == null || link.myTurn || _over) return;
+    final rawPos = live['pos'];
+    final pos = rawPos is num ? rawPos.toDouble() : null;
+    final dir = live['dir'];
+    final n = live['n'];
+    // Read as data: a frame for another layer, or off the slide, is old
+    // or wrong and is ignored.
+    if (pos == null || !pos.isFinite || pos.abs() > _range) return;
+    if (dir is! int || (dir != 1 && dir != -1) || n != _layers.length) return;
+    _pos = pos;
+    _dir = dir;
+  }
+
+  void _streamSlide(Duration elapsed) {
+    final link = _link;
+    if (link == null || !link.myTurn || _over) return;
+    if (elapsed - _lastStream < const Duration(milliseconds: 100)) return;
+    _lastStream = elapsed;
+    link.sendLive({'pos': _pos, 'dir': _dir, 'n': _layers.length});
   }
 
   void _onLink() {
@@ -131,7 +167,39 @@ class _TowerState extends State<TowerTogetherPage>
       'perfects': _perfects,
       'over': _over,
       'resigned': _resigned,
+      'fall': _lastFall == null
+          ? null
+          : {
+              'x': _lastFall!.x,
+              'z': _lastFall!.z,
+              'w': _lastFall!.w,
+              'd': _lastFall!.d,
+              'player': _lastFall!.player < 0 ? -1 : f(_lastFall!.player),
+            },
+      'perfect': _lastPerfect,
     };
+  }
+
+  /// One block as sent, or null when it would not draw sensibly: a
+  /// partner's state is read as data.
+  _Block? _readBlock(Object? entry, int Function(int) f) {
+    if (entry is! Map) return null;
+    final x = (entry['x'] as num?)?.toDouble() ?? 0;
+    final z = (entry['z'] as num?)?.toDouble() ?? 0;
+    final w = (entry['w'] as num?)?.toDouble() ?? _full;
+    final d = (entry['d'] as num?)?.toDouble() ?? _full;
+    const reach = _range + _full;
+    final sane =
+        [x, z, w, d].every((v) => v.isFinite) &&
+        x.abs() <= reach &&
+        z.abs() <= reach &&
+        w > 0 &&
+        w <= _full &&
+        d > 0 &&
+        d <= _full;
+    if (!sane) return null;
+    final player = (entry['player'] as num?)?.toInt() ?? -1;
+    return _Block(x, z, w, d, player == 0 || player == 1 ? f(player) : -1);
   }
 
   /// Redraws from the server's state, in this phone's colours.
@@ -143,25 +211,31 @@ class _TowerState extends State<TowerTogetherPage>
     final s = link.state;
     final raw = (s['layers'] as List?) ?? const [];
     final layers = <_Block>[];
-    for (final entry in raw) {
-      if (entry is! Map) continue;
-      final player = (entry['player'] as num?)?.toInt() ?? -1;
-      layers.add(
-        _Block(
-          (entry['x'] as num?)?.toDouble() ?? 0,
-          (entry['z'] as num?)?.toDouble() ?? 0,
-          (entry['w'] as num?)?.toDouble() ?? _full,
-          (entry['d'] as num?)?.toDouble() ?? _full,
-          player < 0 ? -1 : f(player),
-        ),
-      );
+    for (final entry in raw.take(_maxLayers)) {
+      final block = _readBlock(entry, f);
+      if (block != null) layers.add(block);
     }
+    final before = _layers.length;
+    final wasOver = _over;
     _layers = layers.isEmpty ? [_Block(0, 0, _full, _full, -1)] : layers;
-    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
-    _combo = (s['combo'] as num?)?.toInt() ?? 0;
-    _perfects = (s['perfects'] as num?)?.toInt() ?? 0;
+    _turn = f((s['turn'] as num?)?.toInt() == 1 ? 1 : 0);
+    _combo = math.max(0, (s['combo'] as num?)?.toInt() ?? 0);
+    _perfects = math.max(0, (s['perfects'] as num?)?.toInt() ?? 0);
     _over = s['over'] as bool? ?? false;
     _resigned = s['resigned'] as bool? ?? false;
+    _lastFall = _readBlock(s['fall'], f);
+    _lastPerfect = s['perfect'] as bool? ?? false;
+    if (_height > _best) _best = _height;
+    // The partner's drop, replayed here: one more layer (or a miss that
+    // ended it), so the slice falls and a perfect rings on this phone too.
+    final dropped = _layers.length == before + 1 || (!wasOver && _over);
+    if (dropped && before > 0) {
+      final fall = _lastFall;
+      if (fall != null) {
+        _falling.add(_Falling(fall, _over ? _layers.length : before));
+      }
+      if (_lastPerfect && !_over) _ring = 0;
+    }
     // The block restarts its slide for whoever drops next.
     _pos = _dir > 0 ? -_range : _range;
     // A resignation ends the game; a fallen tower arrives with over set.
@@ -183,6 +257,8 @@ class _TowerState extends State<TowerTogetherPage>
     _camera = 0;
     _over = false;
     _resigned = false;
+    _lastFall = null;
+    _lastPerfect = false;
   }
 
   void _reset() {
@@ -198,8 +274,8 @@ class _TowerState extends State<TowerTogetherPage>
     unawaited(_rematch());
   }
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
-  /// from Games; this board leaves rather than sit on a dead board.
+  /// A rematch is a fresh invite, so the partner accepts it from Games;
+  /// this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
     if (link == null) return;
@@ -212,7 +288,7 @@ class _TowerState extends State<TowerTogetherPage>
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _resetTower();
@@ -256,6 +332,7 @@ class _TowerState extends State<TowerTogetherPage>
       _falling.removeWhere((f) => (f.drop += dt * 2.6) > 3);
       _camera += (_height - _camera) * math.min(1, dt * 4);
     });
+    _streamSlide(elapsed);
   }
 
   _Block get _moving {
@@ -268,7 +345,10 @@ class _TowerState extends State<TowerTogetherPage>
   void _drop() {
     final link = _link;
     if (_over) return;
-    if (link != null && !link.myTurn) return;
+    if (link != null && !link.myTurn) {
+      Feel.buzz(Buzz.error);
+      return;
+    }
     final top = _layers.last;
     final block = _moving;
     final delta = _slideX ? block.x - top.x : block.z - top.z;
@@ -279,6 +359,8 @@ class _TowerState extends State<TowerTogetherPage>
       if (overlap <= 0) {
         // Complete miss: the whole block falls, the tower ends.
         _falling.add(_Falling(block, _layers.length));
+        _lastFall = block;
+        _lastPerfect = false;
         _finish(resigned: false);
         text = '${gamePlayerName(_turn)} missed. Tower ends at $_height.';
         _recent.add(text);
@@ -299,9 +381,10 @@ class _TowerState extends State<TowerTogetherPage>
             ..z = top.z
             ..d = grown;
         }
-        text =
-            '${gamePlayerName(_turn)} dropped it perfect. Combo x$_combo.';
+        text = '${gamePlayerName(_turn)} dropped it perfect. Combo x$_combo.';
         _recent.add(text);
+        _lastFall = null;
+        _lastPerfect = true;
       } else {
         _combo = 0;
         // Slice the overhang: keep the overlap, drop the rest.
@@ -313,6 +396,8 @@ class _TowerState extends State<TowerTogetherPage>
             ? _Block(sliceCentre, top.z, overhang, top.d, _turn)
             : _Block(top.x, sliceCentre, top.w, overhang, _turn);
         _falling.add(_Falling(slice, _layers.length));
+        _lastFall = slice;
+        _lastPerfect = false;
         if (_slideX) {
           block
             ..x = keptCentre
@@ -330,6 +415,11 @@ class _TowerState extends State<TowerTogetherPage>
       _turn = 1 - _turn;
       _pos = _dir > 0 ? -_range : _range;
     });
+    if (_over) {
+      Feel.play(Sfx.thud);
+    } else {
+      Feel.play(_lastPerfect ? Sfx.chime : Sfx.place);
+    }
     if (link == null) return;
     final wire = _wire();
     if (_over) {
@@ -368,24 +458,14 @@ class _TowerState extends State<TowerTogetherPage>
           ? _resigned
                 ? 'Tower left at $_height. Best together is $_best.'
                 : 'It fell at $_height. Best together is $_best.'
-          : _combo > 1
-          ? 'Combo x$_combo. ${gamePlayerName(_turn)} drops next.'
-          : '${gamePlayerName(_turn)} drops next. Tap the board when it lines up.',
+          : '${_combo > 1 ? 'Combo x$_combo. ' : ''}'
+                '${_turn == 0 ? 'Your drop. Tap the board when it lines up.' : '${gamePlayerName(1)} is dropping.'}',
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
-      onPassTurn: () {
-        if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
-        }
-        if (_over) return 'The tower is finished. Play again to rebuild.';
-        setState(() {
-          _recent.add('${gamePlayerName(_turn)} passed the drop.');
-          _turn = 1 - _turn;
-        });
-        return 'Drop passed to ${gamePlayerName(_turn)}.';
-      },
+      // The menu no longer offers a pass: turns hand over with each drop.
+      onPassTurn: () => '',
       onResign: () {
         final link = _link;
         if (link != null) {
@@ -404,7 +484,7 @@ class _TowerState extends State<TowerTogetherPage>
         onTap: _drop,
         child: Container(
           decoration: BoxDecoration(
-            color: Nest.partnerA(context).withValues(alpha: 0.08),
+            color: colors.muted,
             borderRadius: BorderRadius.circular(28),
             border: Border.all(color: colors.border),
           ),
@@ -465,11 +545,12 @@ class _TowerPainter extends CustomPainter {
     );
 
     void block(_Block b, double level, {double alpha = 1}) {
+      // Colour is a person: the base belongs to nobody, so it is grey.
       final base = b.player == 0
           ? partnerA
           : b.player == 1
           ? partnerB
-          : partnerB; // base layer tangerine, drops alternate from cobalt
+          : Nest.n300;
       // Shade shifts a little with height, within the partner colour.
       final shade = (level.round() % 4) / 4;
       final top = Color.lerp(base, Nest.n0, 0.18 + shade * 0.14)!;

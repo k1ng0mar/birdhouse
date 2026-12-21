@@ -4,11 +4,14 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../format.dart';
+import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
@@ -17,17 +20,33 @@ import 'game_shell.dart';
 class CharadesPage extends StatefulWidget {
   const CharadesPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Non-null once the partner is invited.
   final GameLink? link;
 
   @override
   State<CharadesPage> createState() => _CharadesState();
 }
 
+/// What the sounds follow: enough of the round to tell what just changed,
+/// on whichever phone the change arrived.
+typedef _Cue = ({
+  int phase,
+  bool peeked,
+  int seconds,
+  int recent,
+  bool right,
+  bool timedOut,
+});
+
 class _CharadesState extends State<CharadesPage> {
   static const _roundSeconds = 60;
   static const _kind = 'charades';
-  // Universal prompts only: nothing that needs one side's references.
+  // A state message carries the move log; the newest lines are enough,
+  // and they keep the message far under the socket's 16 KB frame.
+  static const _recentSent = 30;
+  // Bounds on a partner's drawing, read as data.
+  static const _maxStrokes = 400;
+  static const _maxPoints = 2000;
   static const _prompts = <(String, String)>[
     ('house', 'somewhere you both want to live'),
     ('bicycle', 'two wheels, no engine'),
@@ -86,47 +105,77 @@ class _CharadesState extends State<CharadesPage> {
   Timer? _timer;
   // Strokes in normalised 0..1 canvas coordinates so resizes keep the art.
   final List<List<Offset>> _strokes = [];
-  final List<int> _strokeTones = []; // 0 cobalt, 1 tangerine, 2 ink
+  // A seat (0 the host, 1 the guest) for a pen in that person's colour,
+  // or 2 for ink.
+  final List<int> _strokeTones = [];
   int _tone = 1;
   final List<String> _recent = [];
+  _Cue? _lastCue;
 
   int get _guesser => 1 - _drawer;
-  (String, String) get _prompt => _prompts[_deck[_deckIndex % _deck.length]];
+  (String, String) get _prompt {
+    if (_deck.isEmpty) _shuffleDeck();
+    return _prompts[_deck[_deckIndex % _deck.length]];
+  }
 
   bool get _linked => _link != null;
 
-  /// This phone's seat: 0 is the host. Pass-and-play has one seat shared
-  /// by both roles, so it reads as the drawer and shows both screens.
+  /// This phone's seat: 0 is the host. With no partner yet the one seat
+  /// plays both roles, so it reads as the drawer and shows both screens.
   int get _seat => _link?.isHost == true ? 0 : 1;
+
+  /// The seat this phone draws in its own colour (cobalt).
+  int get _me => _linked ? _seat : 0;
+
+  /// A seat as this phone sees it: 0 is "you", 1 the partner.
+  int _rel(int seat) => seat == _me ? 0 : 1;
 
   bool get _iAmDrawer => !_linked || _drawer == _seat;
 
   /// Only the drawer puts strokes down; only the guesser types guesses.
-  /// Pass-and-play is one screen for both, so it gets both.
+  /// With no partner yet the one screen gets both.
   bool get _iGuess => !_linked || !_iAmDrawer;
 
-  /// Player 0 is the host, so a guest's names are the other way round
-  /// from the shared-screen game.
-  String _name(int player) {
-    if (!_linked) return gamePlayerName(player);
-    final bottom = _link!.isHost ? gamePlayerName(0) : gamePlayerName(1);
-    return player == 0
-        ? bottom
-        : (bottom == gamePlayerName(0) ? gamePlayerName(1) : gamePlayerName(0));
-  }
+  String _name(int seat) => gamePlayerName(_rel(seat));
+
+  Color _seatColor(BuildContext context, int seat) =>
+      gamePlayerColor(context, _rel(seat));
 
   @override
   void initState() {
     super.initState();
     _link = widget.link;
-    if (_linked) {
-      _link!.onLive = _onLive;
-      _syncHostClock();
-      // The host owns the deck, so an empty guest adopts it at once.
-      if (!_link!.isHost) unawaited(_link!.sync());
-    } else {
-      _shuffleDeck();
-    }
+    _shuffleDeck();
+    _lastCue = _cueNow;
+    _bind();
+  }
+
+  void _bind() {
+    final link = _link;
+    if (link == null) return;
+    link.onLive = _onLive;
+    link.addListener(_onLink);
+    // Both seats start from the board the host invited with, so a guest
+    // has the deck at once and a host reopening the game has one too.
+    _adopt(link.state);
+    _tone = _drawer;
+    _lastCue = _cueNow;
+    _syncHostClock();
+    if (!link.isHost) unawaited(link.sync());
+  }
+
+  /// The server's side of the game: a resignation from either phone ends
+  /// it here as well.
+  void _onLink() {
+    if (!mounted) return;
+    final link = _link;
+    setState(() {
+      if (link != null && link.over && !_over) {
+        _over = true;
+        _timer?.cancel();
+      }
+    });
+    if (link != null && link.over) _hostClock?.cancel();
   }
 
   void _syncHostClock() {
@@ -144,15 +193,16 @@ class _CharadesState extends State<CharadesPage> {
     super.didUpdateWidget(old);
     if (old.link != widget.link) {
       _link?.onLive = null;
+      _link?.removeListener(_onLink);
       _link = widget.link;
-      _link?.onLive = _onLive;
-      _syncHostClock();
+      _bind();
     }
   }
 
   @override
   void dispose() {
-    if (_link != null) _link!.onLive = null;
+    _link?.onLive = null;
+    _link?.removeListener(_onLink);
     _hostClock?.cancel();
     _timer?.cancel();
     _guessController.dispose();
@@ -164,7 +214,7 @@ class _CharadesState extends State<CharadesPage> {
     _deckIndex = 0;
   }
 
-  // ---- two-phone protocol ----
+  // ---- the live protocol ----
   // The host owns the deck, the clock and the score; a guest sends only
   // strokes, guesses and commands. Strokes get their own message so a
   // drawing never has to fit inside one socket frame (16 KB ceiling).
@@ -184,13 +234,64 @@ class _CharadesState extends State<CharadesPage> {
     'guessedRight': _guessedRight,
     'timedOut': _timedOut,
     'feedback': _feedback,
-    'recent': _recent,
+    'recent': _recent.length <= _recentSent
+        ? _recent
+        : _recent.sublist(_recent.length - _recentSent),
     'strokeEpoch': _strokeEpoch,
   };
 
+  /// Takes the host's board. Read as data: a field of the wrong type or
+  /// out of range keeps what this phone had.
+  void _adopt(Map<String, dynamic> m) {
+    int whole(String key, int was, int most) {
+      final v = m[key];
+      return v is num ? v.toInt().clamp(0, most) : was;
+    }
+
+    bool flag(String key, bool was) {
+      final v = m[key];
+      return v is bool ? v : was;
+    }
+
+    final deck = m['deck'];
+    if (deck is List &&
+        deck.isNotEmpty &&
+        deck.length <= _prompts.length &&
+        deck.every((v) => v is int && v >= 0 && v < _prompts.length)) {
+      _deck = deck.cast<int>().toList();
+    }
+    _phase = whole('phase', _phase, 2);
+    _peeked = flag('peeked', _peeked);
+    _drawer = whole('drawer', _drawer, 1);
+    // A new drawer starts in their own colour; ink stays ink.
+    if (_tone != 2) _tone = _drawer;
+    _deckIndex = whole('deckIndex', _deckIndex, 1 << 20);
+    _seconds = whole('seconds', _seconds, _roundSeconds);
+    _score = whole('score', _score, 1 << 30);
+    _streak = whole('streak', _streak, 1 << 20);
+    _over = flag('over', _over);
+    _guessedRight = flag('guessedRight', _guessedRight);
+    _timedOut = flag('timedOut', _timedOut);
+    final feedback = m['feedback'];
+    _feedback = feedback is String && feedback.length <= 160 ? feedback : null;
+    final recent = m['recent'];
+    if (recent is List) {
+      _recent
+        ..clear()
+        ..addAll(recent.whereType<String>().take(_recentSent));
+    }
+    final epoch = m['strokeEpoch'];
+    if (epoch is int && epoch != _strokeEpoch) {
+      _strokeEpoch = epoch;
+      _strokes.clear();
+      _strokeTones.clear();
+    }
+  }
+
   /// Host: mirrors the scalar state the partner renders from.
   void _broadcast() {
-    if (!_linked || !_link!.isHost) return;
+    _cue();
+    if (!_linked || !_link!.isHost || _link!.over) return;
     _link!.sendLive({'k': 'state', ..._wire()});
   }
 
@@ -199,6 +300,7 @@ class _CharadesState extends State<CharadesPage> {
   void _command(String name, void Function() run) {
     if (!_linked) {
       run();
+      _cue();
       return;
     }
     if (_link!.isHost) {
@@ -209,57 +311,96 @@ class _CharadesState extends State<CharadesPage> {
     }
   }
 
+  _Cue get _cueNow => (
+    phase: _phase,
+    peeked: _peeked,
+    seconds: _seconds,
+    recent: _recent.length,
+    right: _guessedRight,
+    timedOut: _timedOut,
+  );
+
+  /// Plays what just changed in the round, the same on both phones: the
+  /// host calls it after every change it makes, a guest after every state
+  /// message. A call that finds nothing new is silent.
+  void _cue() {
+    final now = _cueNow;
+    final was = _lastCue;
+    _lastCue = now;
+    if (was == null || now == was) return;
+    if (was.phase == 0 && now.phase == 1) {
+      Feel.play(Sfx.whoosh);
+    } else if (was.phase == 1 && now.phase == 2) {
+      Feel.play(
+        now.right
+            ? Sfx.chime
+            : now.timedOut
+            ? Sfx.thud
+            : Sfx.swap,
+      );
+    } else if (was.phase == 2 && now.phase == 0) {
+      Feel.play(Sfx.flip, haptic: false);
+    } else if (now.phase == 0 && now.peeked && !was.peeked && _iAmDrawer) {
+      Feel.play(Sfx.flip);
+    } else if (now.phase == 1 && now.recent > was.recent) {
+      // Only a wrong guess adds a line mid-round.
+      Feel.play(Sfx.miss, buzzAs: _iGuess ? Buzz.error : null);
+    } else if (now.phase == 1 &&
+        now.seconds < was.seconds &&
+        now.seconds > 0 &&
+        now.seconds <= 5) {
+      Feel.play(Sfx.tick, haptic: false);
+    }
+  }
+
+  /// A drawn point as sent, clamped to the canvas, or null when it is not
+  /// a point at all.
+  static Offset? _point(Object? p) {
+    if (p is! List || p.length < 2 || p[0] is! num || p[1] is! num) {
+      return null;
+    }
+    return Offset(
+      (p[0] as num).toDouble().clamp(0, 1),
+      (p[1] as num).toDouble().clamp(0, 1),
+    );
+  }
+
+  static List<Offset> _points(Object? raw) => [
+    for (final p in (raw is List ? raw : const []).take(_maxPoints)) ?_point(p),
+  ];
+
   void _onLive(Map<String, dynamic> msg) {
     if (!mounted) return;
     switch (msg['k']) {
       case 'state':
-        setState(() {
-          _phase = msg['phase'] as int;
-          _peeked = msg['peeked'] as bool;
-          _drawer = msg['drawer'] as int;
-          _deck = (msg['deck'] as List).cast<int>();
-          _deckIndex = msg['deckIndex'] as int;
-          _seconds = msg['seconds'] as int;
-          _score = msg['score'] as int;
-          _streak = msg['streak'] as int;
-          _over = msg['over'] as bool;
-          _guessedRight = msg['guessedRight'] as bool;
-          _timedOut = msg['timedOut'] as bool;
-          _feedback = msg['feedback'] as String?;
-          _recent
-            ..clear()
-            ..addAll((msg['recent'] as List).cast<String>());
-          final epoch = msg['strokeEpoch'] as int;
-          if (epoch != _strokeEpoch) {
-            _strokeEpoch = epoch;
-            _strokes.clear();
-            _strokeTones.clear();
-          }
-        });
+        // Only the host's state is the board; a guest never sends one.
+        if (_link!.isHost) return;
+        setState(() => _adopt(msg));
+        _cue();
       case 'stroke':
-        final pts = (msg['pts'] as List)
-            .map((p) => Offset((p as List)[0] as double, p[1] as double))
-            .toList();
+        if (_strokes.length >= _maxStrokes) return;
+        final pts = _points(msg['pts']);
+        final tone = msg['tone'];
+        if (pts.isEmpty) return;
         setState(() {
           _strokes.add(pts);
-          _strokeTones.add(msg['tone'] as int);
+          _strokeTones.add(tone is int && tone >= 0 && tone <= 2 ? tone : 2);
         });
       case 'stroke_pts':
         if (_strokes.isEmpty) return;
-        setState(() {
-          for (final p in msg['pts'] as List) {
-            _strokes.last.add(Offset((p as List)[0] as double, p[1] as double));
-          }
-        });
+        final pts = _points(msg['pts']);
+        if (_strokes.last.length + pts.length > _maxPoints * 4) return;
+        setState(() => _strokes.last.addAll(pts));
       case 'undo':
-        setState(() {
-          if (_strokes.isNotEmpty) _strokes.removeLast();
-          if (_strokeTones.isNotEmpty) _strokeTones.removeLast();
-        });
+        setState(_undoStroke);
       case 'guess':
-        if (_link!.isHost) _judge((msg['text'] as String).toLowerCase());
+        final text = msg['text'];
+        if (_link!.isHost && text is String && text.length <= 60) {
+          _judge(text);
+        }
       case 'cmd':
-        if (_link!.isHost) _hostCommand(msg['name'] as String);
+        final name = msg['name'];
+        if (_link!.isHost && name is String) _hostCommand(name);
     }
   }
 
@@ -273,64 +414,54 @@ class _CharadesState extends State<CharadesPage> {
       case 'next':
         _nextRound();
       case 'skip':
-        _endRound(right: false);
-      case 'again':
-        _playAgain();
-      case 'undo':
-        setState(() {
-          if (_strokes.isNotEmpty) _strokes.removeLast();
-          if (_strokeTones.isNotEmpty) _strokeTones.removeLast();
-        });
-      case 'pass':
-        _passTurn();
+        setState(() => _endRound(right: false));
       case 'resign':
         _resign();
     }
     _broadcast();
   }
 
-  /// The one place a pass actually happens, so both seats run the same
-  /// rules. Returns the message GameShell shows.
-  String _passTurn() {
-    if (_over) return 'The game is finished. Play again to restart.';
-    if (_phase == 1) {
-      setState(() => _endRound(right: false));
-      return 'Round skipped. It was "${_prompt.$1}".';
-    }
-    if (_phase == 2) {
-      _nextRound();
-      return '${_name(_guesser)} draws next.';
-    }
-    setState(() {
-      _recent.add('${_name(_drawer)} passed on drawing.');
-      _drawer = 1 - _drawer;
-      _tone = _drawer;
-      _peeked = false;
-    });
-    return '${_name(_drawer)} draws instead.';
+  void _undoStroke() {
+    if (_strokes.isNotEmpty) _strokes.removeLast();
+    if (_strokeTones.isNotEmpty) _strokeTones.removeLast();
   }
 
-  /// Hosts a fresh game from two phones (the menu's Play from two phones).
+  /// Takes back the last line on both canvases: the drawer's own at once,
+  /// and the partner's by message, whichever seat is drawing.
+  void _undo() {
+    if (_strokes.isEmpty) return;
+    Feel.play(Sfx.back);
+    setState(_undoStroke);
+    if (_linked) _link!.sendLive({'k': 'undo'});
+  }
+
+  void _freshGame() {
+    _score = 0;
+    _streak = 0;
+    _over = false;
+    _phase = 0;
+    _peeked = false;
+    _drawer = _starter;
+    _tone = _drawer;
+    _strokeEpoch++;
+    _strokes.clear();
+    _strokeTones.clear();
+    _guessController.clear();
+    _seconds = _roundSeconds;
+    _feedback = null;
+    _guessedRight = false;
+    _timedOut = false;
+    _recent.clear();
+    _shuffleDeck();
+  }
+
+  /// Hosts a fresh game and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _timer?.cancel();
     setState(() {
-      _score = 0;
-      _streak = 0;
-      _over = false;
-      _phase = 0;
-      _peeked = false;
-      _drawer = _starter;
-      _tone = _drawer;
-      _strokeEpoch++;
-      _strokes.clear();
-      _strokeTones.clear();
-      _guessController.clear();
-      _seconds = _roundSeconds;
-      _feedback = null;
-      _recent.clear();
-      _shuffleDeck();
-      _recent.add('Two phones. ${_name(_drawer)} draws first.');
+      _freshGame();
+      _recent.add('${_name(_drawer)} draws first.');
     });
     try {
       final created = await GameLink.host(_kind, _wire());
@@ -340,10 +471,25 @@ class _CharadesState extends State<CharadesPage> {
       }
       setState(() {
         _link = created;
-        _link!.onLive = _onLive;
+        _bind();
       });
-      _syncHostClock();
       _broadcast();
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
+  }
+
+  /// A finished game's Play again is a fresh invite, so the partner
+  /// accepts it from Games; this board leaves rather than sit on a dead
+  /// one.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null) return;
+    _starter = 1 - _drawer;
+    _freshGame();
+    try {
+      await link.rematch(_wire());
+      if (mounted) Navigator.of(context).maybePop();
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     }
@@ -356,7 +502,7 @@ class _CharadesState extends State<CharadesPage> {
       _recent.add('Game left at ${formatNumber(_score)}.');
     });
     // The server records it so the partner's list stops offering the game.
-    if (_linked) unawaited(_link!.resign());
+    if (_linked && _link!.active) unawaited(_link!.resign());
   }
 
   void _startDrawing() {
@@ -375,7 +521,7 @@ class _CharadesState extends State<CharadesPage> {
         _seconds--;
         if (_seconds <= 0) _endRound(right: false, timedOut: true);
       });
-      _broadcast();
+      _linked ? _broadcast() : _cue();
     });
   }
 
@@ -416,28 +562,53 @@ class _CharadesState extends State<CharadesPage> {
       _guessController.clear();
       _seconds = _roundSeconds;
       _feedback = null;
+      _guessedRight = false;
+      _timedOut = false;
     });
+  }
+
+  /// A guess and the prompt compared loosely: case, punctuation, a leading
+  /// "a", "an" or "the" and a plural s do not make a right answer wrong.
+  static String _loose(String text) {
+    var words = text
+        .toLowerCase()
+        .replaceAll(RegExp('[^a-z ]'), ' ')
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.isNotEmpty && const {'a', 'an', 'the'}.contains(words.first)) {
+      words = words.sublist(1);
+    }
+    return [
+      for (final w in words)
+        w.length > 3 && w.endsWith('s') && !w.endsWith('ss')
+            ? w.substring(0, w.length - 1)
+            : w,
+    ].join(' ');
   }
 
   /// The host is the only judge: it is the seat that holds the prompt.
   void _judge(String guess) {
     if (_phase != 1) return;
+    final shown = guess.trim().toLowerCase();
+    if (shown.isEmpty) return;
     setState(() {
-      if (guess == _prompt.$1) {
+      if (_loose(shown) == _loose(_prompt.$1)) {
         _endRound(right: true);
       } else {
-        _feedback = 'Not "$guess". Keep drawing, ${_name(_drawer)}.';
-        _recent.add('${_name(_guesser)} guessed "$guess". No.');
+        _feedback = '"$shown" is not it. Keep going.';
+        _recent.add('${_name(_guesser)} guessed "$shown". No.');
         _guessController.clear();
       }
     });
-    if (_linked) _broadcast();
+    _linked ? _broadcast() : _cue();
   }
 
   void _submitGuess() {
     if (_phase != 1) return;
     final guess = _guessController.text.trim().toLowerCase();
     if (guess.isEmpty) return;
+    Feel.play(Sfx.send);
     if (!_linked) {
       _judge(guess);
       return;
@@ -451,49 +622,57 @@ class _CharadesState extends State<CharadesPage> {
   }
 
   void _playAgain() {
+    if (_linked && (_link!.over || _over)) {
+      unawaited(_rematch());
+      return;
+    }
     _timer?.cancel();
     setState(() {
       _starter = 1 - _starter;
-      _drawer = _starter;
-      _score = 0;
-      _streak = 0;
-      _over = false;
-      _phase = 0;
-      _peeked = false;
-      _tone = _drawer;
-      _strokeEpoch++;
-      _strokes.clear();
-      _strokeTones.clear();
-      _guessController.clear();
-      _seconds = _roundSeconds;
-      _feedback = null;
-      _shuffleDeck();
+      _freshGame();
       _recent.add('New game. ${_name(_drawer)} draws first.');
     });
   }
 
   String get _timeLabel => formatClock(_seconds);
 
+  String get _bannerText {
+    if (_over) return 'Game left at ${formatNumber(_score)}. Streak $_streak.';
+    return switch (_phase) {
+      0 =>
+        !_iAmDrawer
+            ? '${_name(_drawer)} is looking at the prompt.'
+            : _peeked
+            ? 'Got it? Start drawing when you are ready.'
+            : 'Your turn to draw. Look at the prompt when you are ready.',
+      1 =>
+        _feedback ??
+            (_iGuess
+                ? 'Your guess. ${_name(_drawer)} is drawing.'
+                : 'You are drawing. ${_name(_guesser)} is guessing.'),
+      _ =>
+        _guessedRight
+            ? 'Got it. It was "${_prompt.$1}".'
+            : _timedOut
+            ? 'Time. It was "${_prompt.$1}".'
+            : 'Skipped. It was "${_prompt.$1}".',
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    // On two phones the prompt never leaves the drawer's screen, so say so.
-    final seats = _linked
-        ? ' Each phone has one seat: the drawer sees the prompt, the '
-              'guesser never does.'
-        : '';
     return GameShell(
       title: 'Charades',
       subtitle: _phase == 1
           ? '${_name(_drawer)} draws. '
                 '${_name(_guesser)} guesses. 60 seconds.'
-          : _linked
-          ? 'Co-op across two phones. One draws, the other guesses.'
           : 'Co-op. One draws, the other guesses. 60 seconds a round.',
       howToPlay:
-          'The drawer peeks at the prompt, then draws it while the '
-          'guesser watches and types guesses. No letters, no numbers. '
-          'A right guess scores 100 plus 10 for every second left, '
-          'and builds your streak. Roles swap every round.$seats',
+          'The drawer looks at the prompt, then draws it while the '
+          'guesser watches the drawing appear and types guesses. Only the '
+          'drawer ever sees the prompt. No letters, no numbers. A right '
+          'guess scores 100 plus 10 for every second left, and builds '
+          'your streak. Roles swap every round.',
       recentTurns: _recent,
       scores: [
         ('Time', _timeLabel),
@@ -501,48 +680,23 @@ class _CharadesState extends State<CharadesPage> {
         ('Score', formatNumber(_score)),
       ],
       bannerPlayer: _phase == 0 ? _drawer : _guesser,
-      bannerText: _over
-          ? 'Game left at ${formatNumber(_score)}. Streak $_streak.'
-          : switch (_phase) {
-              0 =>
-                _peeked
-                    ? 'Got it, ${_name(_drawer)}? Start when ready.'
-                    : 'Pass the phone to ${_name(_drawer)}. '
-                          'No peeking, ${_name(_guesser)}.',
-              1 =>
-                _feedback ??
-                    'Your guess, ${_name(_guesser)}. '
-                        '${_name(_drawer)} is drawing.',
-              _ =>
-                _guessedRight
-                    ? 'Got it. It was "${_prompt.$1}".'
-                    : _timedOut
-                    ? 'Time. It was "${_prompt.$1}".'
-                    : 'Skipped. It was "${_prompt.$1}".',
-            },
+      bannerText: _bannerText,
       gameOver: _over,
-      onPlayAgain: () => _command('again', _playAgain),
+      onPlayAgain: _playAgain,
       link: _link,
       absoluteSeats: true,
-      onLink: _startLinked,
-      onPassTurn: () {
-        if (!_linked) return _passTurn();
-        if (!_link!.isHost) {
-          _link!.sendLive({'k': 'cmd', 'name': 'pass'});
-          return 'Asked ${_name(1 - _seat)} to run that. One moment.';
-        }
-        final message = _passTurn();
-        _broadcast();
-        return message;
-      },
+      onLink: api.configured && Couple.paired ? _startLinked : null,
+      // The menu no longer offers a pass: Skip ends a round instead.
+      onPassTurn: () => '',
       onResign: () {
         if (_over) return 'The game is already finished.';
-        if (_linked && !_link!.isHost) {
-          _link!.sendLive({'k': 'cmd', 'name': 'resign'});
-          return 'Asked ${_name(1 - _seat)} to call it.';
-        }
         _resign();
-        if (_linked) _broadcast();
+        if (_linked) {
+          // The host stops its clock too, and tells the board it is over.
+          _link!.isHost
+              ? _broadcast()
+              : _link!.sendLive({'k': 'cmd', 'name': 'resign'});
+        }
         return 'Game left at ${formatNumber(_score)}.';
       },
       board: _phase == 0 && !_over
@@ -550,6 +704,27 @@ class _CharadesState extends State<CharadesPage> {
           : _drawingBoard(context),
     );
   }
+
+  Widget _avatar(BuildContext context, int seat) => Center(
+    child: Container(
+      width: 64,
+      height: 64,
+      decoration: BoxDecoration(
+        color: _seatColor(context, seat),
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initialOf(_name(seat)),
+        style: Nest.ui(
+          26,
+          30,
+          FontWeight.w800,
+          color: gameOnPlayerColor(_rel(seat)),
+        ),
+      ),
+    ),
+  );
 
   Widget _peekBoard(BuildContext context) {
     final colors = context.theme.colors;
@@ -559,29 +734,10 @@ class _CharadesState extends State<CharadesPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Center(
-            child: Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                color: gamePlayerColor(context, _drawer),
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                initialOf(_name(_drawer)),
-                style: Nest.ui(
-                  26,
-                  30,
-                  FontWeight.w800,
-                  color: gameOnPlayerColor(_drawer),
-                ),
-              ),
-            ),
-          ),
+          _avatar(context, _drawer),
           const SizedBox(height: 20),
           Text(
-            _peeked ? _prompt.$1 : '${_name(_drawer)}, your prompt',
+            _peeked ? _prompt.$1 : 'Your prompt is ready',
             textAlign: TextAlign.center,
             style: Nest.display(
               _peeked ? 40 : 28,
@@ -594,7 +750,8 @@ class _CharadesState extends State<CharadesPage> {
           Text(
             _peeked
                 ? 'Hint for ${_name(_guesser)}: ${_prompt.$2}'
-                : '${_name(_guesser)}, look away for a second.',
+                : 'Only you will see it. The clock starts when you start '
+                      'drawing.',
             textAlign: TextAlign.center,
             style: Nest.ui(
               15,
@@ -605,9 +762,7 @@ class _CharadesState extends State<CharadesPage> {
           ),
           const SizedBox(height: 28),
           GameButton(
-            label: _peeked
-                ? 'Start drawing'
-                : 'I am ${_name(_drawer)}, show me',
+            label: _peeked ? 'Start drawing' : 'Show me the prompt',
             onTap: () {
               if (_peeked) {
                 _command('start', _startDrawing);
@@ -647,26 +802,7 @@ class _CharadesState extends State<CharadesPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Center(
-            child: Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                color: gamePlayerColor(context, _drawer),
-                shape: BoxShape.circle,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                initialOf(_name(_drawer)),
-                style: Nest.ui(
-                  26,
-                  30,
-                  FontWeight.w800,
-                  color: gameOnPlayerColor(_drawer),
-                ),
-              ),
-            ),
-          ),
+          _avatar(context, _drawer),
           const SizedBox(height: 20),
           Text(
             '${_name(_drawer)} is picking a prompt',
@@ -680,7 +816,7 @@ class _CharadesState extends State<CharadesPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            'No peeking. The drawing starts in a moment.',
+            'The drawing appears here as it is drawn.',
             textAlign: TextAlign.center,
             style: Nest.ui(
               15,
@@ -697,6 +833,7 @@ class _CharadesState extends State<CharadesPage> {
 
   Widget _drawingBoard(BuildContext context) {
     final colors = context.theme.colors;
+    final drawing = _phase == 1 && !_over && _iAmDrawer;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -713,7 +850,7 @@ class _CharadesState extends State<CharadesPage> {
                         (local.dy / constraints.maxHeight).clamp(0, 1),
                       );
                       return GestureDetector(
-                        onPanStart: _phase == 1 && !_over && _iAmDrawer
+                        onPanStart: drawing
                             ? (details) {
                                 final pt = norm(details.localPosition);
                                 setState(() {
@@ -721,9 +858,7 @@ class _CharadesState extends State<CharadesPage> {
                                   _strokeTones.add(_tone);
                                 });
                                 if (!_linked) return;
-                                _pendingStroke
-                                  ..clear()
-                                  ..add(pt);
+                                _pendingStroke.clear();
                                 _lastStrokeSend = DateTime.now();
                                 _link!.sendLive({
                                   'k': 'stroke',
@@ -734,8 +869,9 @@ class _CharadesState extends State<CharadesPage> {
                                 });
                               }
                             : null,
-                        onPanUpdate: _phase == 1 && !_over && _iAmDrawer
+                        onPanUpdate: drawing
                             ? (details) {
+                                if (_strokes.isEmpty) return;
                                 final pt = norm(details.localPosition);
                                 setState(() => _strokes.last.add(pt));
                                 if (!_linked) return;
@@ -748,14 +884,13 @@ class _CharadesState extends State<CharadesPage> {
                                 }
                               }
                             : null,
-                        onPanEnd: _phase == 1 && !_over && _iAmDrawer
-                            ? (_) => _flushStroke()
-                            : null,
+                        onPanEnd: drawing ? (_) => _flushStroke() : null,
                         child: CustomPaint(
                           size: Size.infinite,
                           painter: _SketchPainter(
                             strokes: _strokes,
                             tones: _strokeTones,
+                            me: _me,
                             cobalt: Nest.partnerA(context),
                             tangerine: Nest.partnerB(context),
                             ink: colors.foreground,
@@ -769,7 +904,11 @@ class _CharadesState extends State<CharadesPage> {
                   top: 0,
                   left: 0,
                   child: Text(
-                    _over ? 'Final drawing' : '${_name(_drawer)} is drawing',
+                    _over
+                        ? 'The last drawing'
+                        : _iAmDrawer && _linked
+                        ? 'Your drawing'
+                        : '${_name(_drawer)} is drawing',
                     style: Nest.ui(
                       13,
                       17,
@@ -794,6 +933,7 @@ class _CharadesState extends State<CharadesPage> {
                     autocorrect: false,
                     textCapitalization: TextCapitalization.none,
                     textInputAction: TextInputAction.done,
+                    inputFormatters: [LengthLimitingTextInputFormatter(40)],
                     onSubmitted: (_) => _submitGuess(),
                     style: Nest.ui(
                       17,
@@ -837,22 +977,27 @@ class _CharadesState extends State<CharadesPage> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                for (var tone = 0; tone < 3; tone++) ...[
-                  if (tone > 0) const SizedBox(width: 10),
+                // Two pens: the drawer's own colour and ink. The partner's
+                // colour belongs to the partner.
+                for (final (i, tone) in [_drawer, 2].indexed) ...[
+                  if (i > 0) const SizedBox(width: 10),
                   Semantics(
                     button: true,
-                    label: ['Cobalt pen', 'Tangerine pen', 'Ink pen'][tone],
+                    selected: _tone == tone,
+                    label: tone == 2 ? 'Ink pen' : 'Your colour pen',
                     child: GestureDetector(
-                      onTap: () => setState(() => _tone = tone),
+                      onTap: () {
+                        if (_tone == tone) return;
+                        Feel.play(Sfx.select);
+                        setState(() => _tone = tone);
+                      },
                       child: Container(
                         width: 38,
                         height: 38,
                         decoration: BoxDecoration(
-                          color: [
-                            Nest.partnerA(context),
-                            Nest.partnerB(context),
-                            colors.foreground,
-                          ][tone],
+                          color: tone == 2
+                              ? colors.foreground
+                              : _seatColor(context, tone),
                           shape: BoxShape.circle,
                           border: _tone == tone
                               ? Border.all(color: colors.foreground, width: 3)
@@ -863,17 +1008,7 @@ class _CharadesState extends State<CharadesPage> {
                   ),
                 ],
                 const SizedBox(width: 18),
-                GameButton(
-                  label: 'Undo',
-                  onTap: () => _command('undo', () {
-                    if (_strokes.isEmpty) return;
-                    setState(() {
-                      _strokes.removeLast();
-                      _strokeTones.removeLast();
-                    });
-                  }),
-                  primary: false,
-                ),
+                GameButton(label: 'Undo', onTap: _undo, primary: false),
                 const SizedBox(width: 10),
                 GameButton(
                   label: 'Skip',
@@ -887,7 +1022,9 @@ class _CharadesState extends State<CharadesPage> {
           ],
         ] else if (!_over)
           GameButton(
-            label: 'Next round, ${_name(_guesser)} draws',
+            label: _linked && _iGuess
+                ? 'Next round, you draw'
+                : 'Next round, ${_name(_guesser)} draws',
             onTap: () => _command('next', _nextRound),
           ),
       ],
@@ -898,12 +1035,16 @@ class _CharadesState extends State<CharadesPage> {
 class _SketchPainter extends CustomPainter {
   final List<List<Offset>> strokes;
   final List<int> tones;
+
+  /// The seat this phone draws in cobalt; the other seat is tangerine.
+  final int me;
   final Color cobalt;
   final Color tangerine;
   final Color ink;
   const _SketchPainter({
     required this.strokes,
     required this.tones,
+    required this.me,
     required this.cobalt,
     required this.tangerine,
     required this.ink,
@@ -911,9 +1052,14 @@ class _SketchPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    for (var i = 0; i < strokes.length; i++) {
+    for (var i = 0; i < strokes.length && i < tones.length; i++) {
+      final tone = tones[i];
       final paint = Paint()
-        ..color = [cobalt, tangerine, ink][tones[i]]
+        ..color = tone == 2
+            ? ink
+            : tone == me
+            ? cobalt
+            : tangerine
         ..strokeWidth = 6
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
@@ -922,6 +1068,7 @@ class _SketchPainter extends CustomPainter {
         for (final p in strokes[i])
           Offset(p.dx * size.width, p.dy * size.height),
       ];
+      if (points.isEmpty) continue;
       if (points.length == 1) {
         canvas.drawCircle(points.first, 3, paint..style = PaintingStyle.fill);
       } else {

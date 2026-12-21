@@ -155,9 +155,17 @@ bool isShikakuSolved(
 }
 
 /// One solution rectangle the player has not placed yet, for hints.
+/// One that fits around what is already placed comes first: the players
+/// may have drawn a different but legal rectangle for a clue, and an
+/// outline on top of it would only be a hint they cannot follow. When
+/// every unplaced one is blocked, the first is returned anyway, so the
+/// overlap points at the rectangle to lift.
 ShikakuRect? shikakuHint(ShikakuPuzzle puzzle, List<ShikakuRect> placed) {
+  ShikakuRect? blocked;
   for (final r in puzzle.solution) {
-    if (!placed.contains(r)) return r;
+    if (placed.contains(r)) continue;
+    if (!placed.any(r.overlaps)) return r;
+    blocked ??= r;
   }
-  return null;
+  return blocked;
 }

@@ -60,7 +60,8 @@ void main() {
               expect(
                 puzzle.solution[i].overlaps(puzzle.solution[j]),
                 isFalse,
-                reason: '$where: ${puzzle.solution[i]} vs ${puzzle.solution[j]}',
+                reason:
+                    '$where: ${puzzle.solution[i]} vs ${puzzle.solution[j]}',
               );
             }
           }
@@ -85,6 +86,44 @@ void main() {
     test('rejects a rectangle holding two clues', () {
       const clues = [ShikakuClue(0, 0, 4), ShikakuClue(1, 1, 4)];
       expect(isLegalPlacement(const ShikakuRect(0, 0, 2, 2), clues), isFalse);
+    });
+  });
+
+  group('shikakuHint', () {
+    // A 4x2 board: a 2x2 on the left and a 2x2 on the right.
+    const puzzle = ShikakuPuzzle(
+      4,
+      2,
+      [ShikakuClue(0, 0, 4), ShikakuClue(3, 1, 4)],
+      [ShikakuRect(0, 0, 2, 2), ShikakuRect(2, 0, 2, 2)],
+    );
+
+    test('skips a rectangle already placed', () {
+      expect(
+        shikakuHint(puzzle, const [ShikakuRect(0, 0, 2, 2)]),
+        const ShikakuRect(2, 0, 2, 2),
+      );
+    });
+
+    test('prefers an outline that fits around what is placed', () {
+      // A wrong 2x1 on the left overlaps the left solution
+      // rectangle only, so the right one is the hint that can be followed.
+      expect(
+        shikakuHint(puzzle, const [ShikakuRect(0, 0, 2, 1)]),
+        const ShikakuRect(2, 0, 2, 2),
+      );
+    });
+
+    test('falls back to a blocked outline when nothing else is left', () {
+      // A wrong 3x1 strip blocks both solution rectangles.
+      expect(
+        shikakuHint(puzzle, const [ShikakuRect(1, 0, 3, 1)]),
+        const ShikakuRect(0, 0, 2, 2),
+      );
+    });
+
+    test('a solved board has no hint', () {
+      expect(shikakuHint(puzzle, puzzle.solution), isNull);
     });
   });
 

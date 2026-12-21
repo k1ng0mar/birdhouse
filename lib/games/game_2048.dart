@@ -4,29 +4,49 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
 import '../widgets.dart';
 import 'game_link.dart';
 import 'game_shell.dart';
 
+/// One swipe worked out ahead of drawing it: the board before the new tile
+/// lands, where every tile travelled (from, to, value), which squares hold
+/// a merge, and the points it earned.
+typedef _Slide = ({
+  List<int> next,
+  List<(int, int, int)> moves,
+  Set<int> merged,
+  int gained,
+});
+
 class Game2048Page extends StatefulWidget {
   const Game2048Page({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Non-null once the partner is invited.
   final GameLink? link;
 
   @override
   State<Game2048Page> createState() => _Game2048State();
 }
 
-class _Game2048State extends State<Game2048Page> {
+class _Game2048State extends State<Game2048Page>
+    with SingleTickerProviderStateMixin {
   static const _n = 5; // a 5x5 board, twenty-five tiles
   static const _kind = '2048';
+  static const _dirs = {
+    'left': (0, -1),
+    'right': (0, 1),
+    'up': (-1, 0),
+    'down': (1, 0),
+  };
+
   final _random = math.Random();
   List<int> _cells = List.filled(_n * _n, 0); // 0 empty, row-major
   int _score = 0;
@@ -40,6 +60,16 @@ class _Game2048State extends State<Game2048Page> {
   bool _dragUsed = false;
   final List<String> _recent = [];
   GameLink? _link;
+
+  // The last swipe as it plays out on both phones: tiles slide, then the
+  // merges swell and the new tile grows in.
+  late final AnimationController _anim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 230),
+  )..addListener(() => setState(() {}));
+  List<(int, int, int)> _moves = const [];
+  Set<int> _merged = const {};
+  int? _spawned;
 
   int get _bestTile => _cells.fold(0, math.max);
 
@@ -66,6 +96,7 @@ class _Game2048State extends State<Game2048Page> {
   void dispose() {
     _link?.removeListener(_onLink);
     _link?.close();
+    _anim.dispose();
     super.dispose();
   }
 
@@ -97,7 +128,9 @@ class _Game2048State extends State<Game2048Page> {
     };
   }
 
-  /// Redraws from the server's state, in this phone's colours.
+  /// Redraws from the server's state, in this phone's colours. The
+  /// partner's swipe arrives as a whole board; when it is the board this
+  /// phone holds slid one way plus one new tile, it plays as a slide.
   void _load() {
     final link = _link;
     if (link == null) return;
@@ -107,19 +140,23 @@ class _Game2048State extends State<Game2048Page> {
     final raw = (s['cells'] as List?) ?? const [];
     final cells = List.filled(_n * _n, 0);
     for (var i = 0; i < cells.length && i < raw.length; i++) {
-      cells[i] = (raw[i] as num?)?.toInt() ?? 0;
+      final v = (raw[i] as num?)?.toInt() ?? 0;
+      // Read as data: only real tiles (powers of two) are drawn.
+      cells[i] = v >= 2 && v <= 1 << 20 && v & (v - 1) == 0 ? v : 0;
     }
+    final lastMove = s['lastMove'] as String?;
+    final before = _cells;
     _cells = cells;
-    // A partner's state is read as data: a board with no tile would leave
-    // this phone with no move to send, so it seeds two.
+    // A board with no tile would leave this phone with no move to send.
     if (_cells.every((v) => v == 0)) {
       _spawn();
       _spawn();
     }
-    _score = (s['score'] as num?)?.toInt() ?? 0;
-    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
-    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
-    _lastMove = s['lastMove'] as String?;
+    if (!listEquals(before, _cells)) _replay(before, lastMove);
+    _score = math.max(0, (s['score'] as num?)?.toInt() ?? 0);
+    _turn = f((s['turn'] as num?)?.toInt() == 1 ? 1 : 0);
+    _starter = f((s['starter'] as num?)?.toInt() == 1 ? 1 : 0);
+    _lastMove = _dirs.containsKey(lastMove) ? lastMove : null;
     _over = s['over'] as bool? ?? false;
     _reached2048 = s['reached2048'] as bool? ?? false;
     _resigned = false;
@@ -128,6 +165,29 @@ class _Game2048State extends State<Game2048Page> {
       _over = true;
       _resigned = true;
     }
+  }
+
+  /// Animates the partner's swipe when [before] slid [label] explains the
+  /// board just loaded; anything else (a rematch, a reconnect) just shows.
+  void _replay(List<int> before, String? label) {
+    final dir = _dirs[label];
+    if (dir == null) return;
+    final slide = _plan(before, dir.$1, dir.$2);
+    final diff = [
+      for (var i = 0; i < _n * _n; i++)
+        if (slide.next[i] != _cells[i]) i,
+    ];
+    // A full board after the slide gets no new tile.
+    if (diff.isEmpty) return _animate(slide, null);
+    if (diff.length != 1 || slide.next[diff.single] != 0) return;
+    _animate(slide, diff.single);
+  }
+
+  void _animate(_Slide slide, int? spawned) {
+    _moves = slide.moves;
+    _merged = slide.merged;
+    _spawned = spawned;
+    _anim.forward(from: 0);
   }
 
   void _fresh() {
@@ -143,8 +203,8 @@ class _Game2048State extends State<Game2048Page> {
     _spawn();
   }
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
-  /// from Games; this board leaves rather than sit on a dead board.
+  /// A rematch is a fresh invite, so the partner accepts it from Games;
+  /// this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
     if (link == null) return;
@@ -157,7 +217,7 @@ class _Game2048State extends State<Game2048Page> {
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _fresh();
@@ -180,15 +240,16 @@ class _Game2048State extends State<Game2048Page> {
     if (mounted) showToast(context, message);
   }
 
-  void _spawn() {
+  /// Places a 2 (or now and then a 4) on an empty square; returns where.
+  int? _spawn() {
     final empty = [
       for (var i = 0; i < _n * _n; i++)
         if (_cells[i] == 0) i,
     ];
-    if (empty.isEmpty) return;
-    _cells[empty[_random.nextInt(empty.length)]] = _random.nextDouble() < 0.9
-        ? 2
-        : 4;
+    if (empty.isEmpty) return null;
+    final at = empty[_random.nextInt(empty.length)];
+    _cells[at] = _random.nextDouble() < 0.9 ? 2 : 4;
+    return at;
   }
 
   void _reset() {
@@ -213,13 +274,13 @@ class _Game2048State extends State<Game2048Page> {
     unawaited(_rematch());
   }
 
-  /// One swipe. Direction is (dr, dc). Returns true if the board moved.
-  bool _swipe(int dr, int dc, String label) {
-    if (_over) return false;
-    if (_link != null && !_link!.myTurn) return false;
+  /// Slides [cells] towards (dr, dc), walking each line from the edge the
+  /// tiles slide to, so a tile merges at most once per swipe.
+  static _Slide _plan(List<int> cells, int dr, int dc) {
     final next = List<int>.filled(_n * _n, 0);
+    final moves = <(int, int, int)>[];
+    final merged = <int>{};
     var gained = 0;
-    // Walk each line from the edge tiles slide towards.
     for (var line = 0; line < _n; line++) {
       final indexes = [
         for (var step = 0; step < _n; step++)
@@ -229,44 +290,75 @@ class _Game2048State extends State<Game2048Page> {
       ];
       final tiles = [
         for (final i in indexes)
-          if (_cells[i] > 0) _cells[i],
+          if (cells[i] > 0) i,
       ];
-      final merged = <int>[];
-      for (var i = 0; i < tiles.length; i++) {
-        if (i + 1 < tiles.length && tiles[i] == tiles[i + 1]) {
-          merged.add(tiles[i] * 2);
-          gained += tiles[i] * 2;
-          i++;
+      var slot = 0;
+      for (var k = 0; k < tiles.length; k++) {
+        final value = cells[tiles[k]];
+        final to = indexes[slot];
+        if (k + 1 < tiles.length && cells[tiles[k + 1]] == value) {
+          next[to] = value * 2;
+          gained += value * 2;
+          merged.add(to);
+          moves
+            ..add((tiles[k], to, value))
+            ..add((tiles[k + 1], to, value));
+          k++;
         } else {
-          merged.add(tiles[i]);
+          next[to] = value;
+          moves.add((tiles[k], to, value));
         }
-      }
-      for (var step = 0; step < merged.length; step++) {
-        next[indexes[step]] = merged[step];
+        slot++;
       }
     }
-    if (next.toString() == _cells.toString()) return false;
+    return (next: next, moves: moves, merged: merged, gained: gained);
+  }
+
+  /// One swipe. Direction is (dr, dc). Returns true if the board moved.
+  bool _swipe(int dr, int dc, String label) {
+    if (_over) return false;
+    if (_link != null && !_link!.myTurn) {
+      Feel.buzz(Buzz.error);
+      return false;
+    }
+    final slide = _plan(_cells, dr, dc);
+    if (listEquals(slide.next, _cells)) {
+      Feel.play(Sfx.error);
+      return false;
+    }
+    final bestBefore = _bestTile;
     var text = '';
     setState(() {
-      _cells = next;
-      _score += gained;
+      _cells = [...slide.next];
+      _score += slide.gained;
       _lastMove = label;
-      if (_bestTile >= 2048) _reached2048 = true;
+      final first2048 = !_reached2048 && _bestTile >= 2048;
+      if (first2048) _reached2048 = true;
       text =
           '${gamePlayerName(_turn)} went $label'
-          '${gained > 0 ? ', +${formatNumber(gained)}' : ''}.';
+          '${slide.gained > 0 ? ', +${formatNumber(slide.gained)}' : ''}.';
       _recent.add(text);
-      _spawn();
+      _animate(slide, _spawn());
       _turn = 1 - _turn;
       if (!_anyMove()) {
         _over = true;
         _recent.add('No moves left. Final score ${formatNumber(_score)}.');
       }
+      if (first2048) {
+        Feel.play(Sfx.chime);
+      } else if (_bestTile > bestBefore && _bestTile >= 256) {
+        Feel.play(Sfx.coin);
+      } else if (slide.merged.isNotEmpty) {
+        Feel.play(Sfx.pop);
+      } else {
+        Feel.play(Sfx.slide);
+      }
     });
     if (_link == null) return true;
     final wire = _wire();
     if (_over) {
-      unawaited(_link!.finish('me', wire));
+      // Co-op: the board running out of moves has no winner.
+      unawaited(_link!.finish('draw', wire));
     } else {
       unawaited(_link!.move(text, wire));
     }
@@ -285,6 +377,9 @@ class _Game2048State extends State<Game2048Page> {
     return false;
   }
 
+  /// A swipe resolves the moment the finger has travelled 28 px, so there
+  /// is no half-made move to stream: the partner watches the slide itself,
+  /// which reaches them on the socket as the turn is handed over.
   void _onDrag(Offset delta) {
     if (_dragUsed) return;
     _drag += delta;
@@ -295,6 +390,24 @@ class _Game2048State extends State<Game2048Page> {
     } else {
       _swipe(_drag.dy > 0 ? 1 : -1, 0, _drag.dy > 0 ? 'down' : 'up');
     }
+  }
+
+  String get _bannerText {
+    if (_over) {
+      return _resigned
+          ? 'Board left at ${formatNumber(_score)}. Best tile $_bestTile.'
+          : 'No moves left. ${formatNumber(_score)} together, best tile $_bestTile.';
+    }
+    final lead = _reached2048 ? '2048 reached together. ' : '';
+    final last = _lastMove;
+    if (_turn == 0) {
+      return last == null
+          ? '${lead}You swipe first.'
+          : '$lead${gamePlayerName(1)} went $last. Your swipe.';
+    }
+    return last == null
+        ? '$lead${gamePlayerName(1)} swipes first.'
+        : '${lead}You went $last. ${gamePlayerName(1)} is swiping.';
   }
 
   @override
@@ -310,31 +423,13 @@ class _Game2048State extends State<Game2048Page> {
       recentTurns: _link?.recent ?? _recent,
       scores: [('Score', formatNumber(_score)), ('Best tile', '$_bestTile')],
       bannerPlayer: _turn,
-      bannerText: _over
-          ? _resigned
-                ? 'Board left at ${formatNumber(_score)}. Best tile $_bestTile.'
-                : 'No moves left. ${formatNumber(_score)} together, best tile $_bestTile.'
-          : _reached2048
-          ? '2048 reached. ${gamePlayerName(_turn)} keeps it going.'
-          : _lastMove == null
-          ? '${gamePlayerName(_turn)} swipes first.'
-          : 'Your swipe, ${gamePlayerName(_turn)}. '
-                '${gamePlayerName(1 - _turn)} went $_lastMove.',
+      bannerText: _bannerText,
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
-      onPassTurn: () {
-        if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
-        }
-        if (_over) return 'The board is finished. Play again to keep going.';
-        setState(() {
-          _recent.add('${gamePlayerName(_turn)} passed the swipe.');
-          _turn = 1 - _turn;
-        });
-        return 'Swipe passed to ${gamePlayerName(_turn)}.';
-      },
+      // The menu no longer offers a pass: turns hand over with each swipe.
+      onPassTurn: () => '',
       onResign: () {
         final link = _link;
         if (link != null) {
@@ -365,31 +460,69 @@ class _Game2048State extends State<Game2048Page> {
                 builder: (context, constraints) {
                   const gap = 6.0;
                   final cell = (constraints.maxWidth - gap * (_n - 1)) / _n;
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: gap,
-                    children: [
-                      for (final value in _cells)
-                        value == 0
-                            ? Container(
-                                width: cell,
-                                height: cell,
-                                decoration: BoxDecoration(
-                                  color: context.theme.colors.border,
-                                  borderRadius: BorderRadius.circular(
-                                    cell * 0.18,
-                                  ),
-                                ),
-                              )
-                            : gameNumberTile(context, value, cell),
-                    ],
-                  );
+                  return _grid(context, cell, gap);
                 },
               ),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _grid(BuildContext context, double cell, double gap) {
+    final step = cell + gap;
+    Offset at(int i) => Offset((i % _n) * step, (i ~/ _n) * step);
+    final t = _anim.isAnimating ? _anim.value : 1.0;
+    // The first half of the animation slides, the second swells merges
+    // and grows the new tile.
+    final slide = Curves.easeOutCubic.transform((t / 0.55).clamp(0, 1));
+    final pop = ((t - 0.55) / 0.45).clamp(0.0, 1.0);
+    final sliding = _anim.isAnimating && t < 0.55;
+
+    Widget tile(Offset o, int value, {double scale = 1}) => Positioned(
+      left: o.dx,
+      top: o.dy,
+      child: Transform.scale(
+        scale: scale,
+        child: gameNumberTile(context, value, cell),
+      ),
+    );
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        for (var i = 0; i < _n * _n; i++)
+          Positioned(
+            left: at(i).dx,
+            top: at(i).dy,
+            child: Container(
+              width: cell,
+              height: cell,
+              decoration: BoxDecoration(
+                color: context.theme.colors.border,
+                borderRadius: BorderRadius.circular(cell * 0.18),
+              ),
+            ),
+          ),
+        if (sliding)
+          for (final (from, to, value) in _moves)
+            tile(Offset.lerp(at(from), at(to), slide)!, value)
+        else
+          for (var i = 0; i < _n * _n; i++)
+            if (_cells[i] > 0)
+              tile(
+                at(i),
+                _cells[i],
+                scale: !_anim.isAnimating
+                    ? 1
+                    : i == _spawned
+                    ? Curves.easeOutBack.transform(pop)
+                    : _merged.contains(i)
+                    ? 1 + 0.12 * math.sin(math.pi * pop)
+                    : 1,
+              ),
+      ],
     );
   }
 }

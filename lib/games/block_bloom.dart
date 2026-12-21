@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
 import '../theme.dart';
@@ -15,13 +16,11 @@ import '../widgets.dart';
 import 'game_link.dart';
 import 'game_shell.dart';
 
-/// A tray piece: cell offsets from its top-left, plus a colour index
-/// (0 cobalt, 1 tangerine, 2 black, 3 grey) so the board keeps who
-/// placed what.
+/// A tray piece: cell offsets from its top-left. It takes the colour of
+/// whoever places it, so the board keeps who placed what.
 class _Piece {
   final List<(int, int)> cells; // (row, col)
-  final int tone;
-  const _Piece(this.cells, this.tone);
+  const _Piece(this.cells);
 
   int get rows => cells.map((c) => c.$1).reduce(math.max) + 1;
   int get cols => cells.map((c) => c.$2).reduce(math.max) + 1;
@@ -46,10 +45,50 @@ const _shapes = <List<(int, int)>>[
   [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1), (2, 2)], // big L
 ];
 
+/// Sends the newest live frame at most every [gap]: a frame that comes
+/// sooner waits and a newer one replaces it, so the last always goes out
+/// and the socket stays well under its 15 a second.
+class _LiveThrottle {
+  _LiveThrottle();
+  static const gap = Duration(milliseconds: 100);
+  DateTime _last = DateTime(0);
+  Map<String, dynamic>? _pending;
+  Timer? _timer;
+  GameLink? _link;
+
+  void send(GameLink? link, Map<String, dynamic> frame) {
+    if (link == null) return;
+    _link = link;
+    final wait = gap - DateTime.now().difference(_last);
+    if (wait <= Duration.zero && _timer == null) {
+      _push(frame);
+      return;
+    }
+    _pending = frame;
+    _timer ??= Timer(wait.isNegative ? Duration.zero : wait, () {
+      _timer = null;
+      final next = _pending;
+      _pending = null;
+      if (next != null) _push(next);
+    });
+  }
+
+  void _push(Map<String, dynamic> frame) {
+    _last = DateTime.now();
+    _link?.sendLive(frame);
+  }
+
+  void cancel() {
+    _timer?.cancel();
+    _timer = null;
+    _pending = null;
+  }
+}
+
 class BlockBloomPage extends StatefulWidget {
   const BlockBloomPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Non-null once the partner is invited.
   final GameLink? link;
 
   @override
@@ -58,24 +97,42 @@ class BlockBloomPage extends StatefulWidget {
 
 class _BlockBloomState extends State<BlockBloomPage> {
   static const _n = 8;
+  static const _gap = 3.0;
   static const _kind = 'block_bloom';
-  // Shared best, seeded from the board design. Persists for the session.
-  // In memory only: the server keeps no per-board best scores.
-  static int _best = 2860;
+
+  /// How far above the finger a dragged piece rides, so the finger never
+  /// hides where it will land.
+  static const _lift = 56.0;
+
+  // Best score this session, in memory only: the server keeps no
+  // per-board best scores.
+  static int _best = 0;
 
   final _random = math.Random();
-  List<int> _cells = List.filled(_n * _n, -1); // -1 empty, else tone
+  final _gridKey = GlobalKey();
+  final _live = _LiveThrottle();
+  // -1 empty, 0 this phone's player, 1 the partner, 2 an older board's
+  // neutral block.
+  List<int> _cells = List.filled(_n * _n, -1);
   List<_Piece?> _tray = [null, null, null];
   int _selected = 0;
   int _score = 0;
   int _streak = 0;
   int _turn = 0;
-  int? _lastPlacedBy;
+  String? _last;
   String? _hint;
   bool _over = false;
   bool _resigned = false;
   final List<String> _recent = [];
   GameLink? _link;
+
+  // The piece being dragged, by whoever holds the turn: (tray slot, row,
+  // col of its top-left). The watching phone fills it from the stream.
+  (int, int, int)? _ghost;
+  double _cell = 32;
+  DateTime _lastTick = DateTime(0);
+
+  bool get _canPlay => !_over && (_link == null || _link!.myTurn);
 
   @override
   void initState() {
@@ -97,6 +154,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
 
   @override
   void dispose() {
+    _live.cancel();
     _link?.removeListener(_onLink);
     _link?.close();
     super.dispose();
@@ -107,11 +165,30 @@ class _BlockBloomState extends State<BlockBloomPage> {
     if (link == null) return;
     _load();
     link.addListener(_onLink);
+    link.onLive = _onPartnerDrag;
   }
 
   void _onLink() {
     if (!mounted) return;
     setState(_load);
+  }
+
+  /// The placer's tray pick and dragged piece, drawn on the watching phone.
+  /// Read as data: a slot or square that makes no sense is dropped.
+  void _onPartnerDrag(Map<String, dynamic> live) {
+    final link = _link;
+    if (!mounted || link == null || link.myTurn || _over) return;
+    int? whole(Object? v) => v is num && v.isFinite ? v.toInt() : null;
+    final sel = whole(live['sel']);
+    if (sel == null || sel < 0 || sel > 2 || _tray[sel] == null) return;
+    final r = whole(live['r']);
+    final c = whole(live['c']);
+    final onBoard =
+        r != null && c != null && r > -_n && r < _n && c > -_n && c < _n;
+    setState(() {
+      _selected = sel;
+      _ghost = onBoard ? (sel, r, c) : null;
+    });
   }
 
   // --- linked game: the server's state, the host's 0 ---
@@ -120,13 +197,19 @@ class _BlockBloomState extends State<BlockBloomPage> {
     final flip = _link != null && !_link!.isHost;
     int f(int p) => flip ? 1 - p : p;
     return {
-      'cells': [..._cells],
+      'cells': [
+        for (final v in _cells)
+          v < 0
+              ? -1
+              : v > 1
+              ? 2
+              : f(v),
+      ],
       'tray': [
         for (final p in _tray)
           p == null
               ? null
               : {
-                  'tone': p.tone,
                   'cells': [
                     for (final (r, c) in p.cells) [r, c],
                   ],
@@ -135,7 +218,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
       'score': _score,
       'streak': _streak,
       'turn': f(_turn),
-      'lastPlacedBy': _lastPlacedBy == null ? null : f(_lastPlacedBy!),
+      'last': _last,
       'over': _over,
     };
   }
@@ -150,22 +233,30 @@ class _BlockBloomState extends State<BlockBloomPage> {
     final raw = (s['cells'] as List?) ?? const [];
     final cells = List.filled(_n * _n, -1);
     for (var i = 0; i < cells.length && i < raw.length; i++) {
-      cells[i] = (raw[i] as num?)?.toInt() ?? -1;
+      final v = (raw[i] as num?)?.toInt() ?? -1;
+      // Seats 0 and 1 are people; an older board's tones 2 and 3 stay
+      // neutral rather than borrow somebody's colour.
+      cells[i] = v < 0
+          ? -1
+          : v > 1
+          ? 2
+          : f(v);
     }
     _cells = cells;
     _tray = _readTray(s['tray']);
-    // A partner's state is read as data: an empty tray would leave this
-    // phone with no piece to place, so it refills.
+    // An empty tray would leave this phone with no piece to place.
     if (_tray.every((p) => p == null)) _refill();
     // The mover leaves the tray on the first piece they could still place.
     _selected = _tray.indexWhere((p) => p != null);
-    _score = (s['score'] as num?)?.toInt() ?? 0;
-    _streak = (s['streak'] as num?)?.toInt() ?? 0;
-    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
-    final last = (s['lastPlacedBy'] as num?)?.toInt();
-    _lastPlacedBy = last == null ? null : f(last);
+    _score = math.max(0, (s['score'] as num?)?.toInt() ?? 0);
+    _streak = math.max(0, (s['streak'] as num?)?.toInt() ?? 0);
+    _turn = f((s['turn'] as num?)?.toInt() == 1 ? 1 : 0);
+    final last = s['last'];
+    _last = last is String && last.length <= 120 ? last : null;
     _over = s['over'] as bool? ?? false;
+    if (_score > _best) _best = _score;
     _hint = null;
+    _ghost = null;
     _resigned = false;
     // A resignation ends the game with the board still live in the state.
     if (link.status == 'finished' && !_over) {
@@ -174,9 +265,9 @@ class _BlockBloomState extends State<BlockBloomPage> {
     }
   }
 
-  /// The three tray slots as sent: a null slot or a piece's tone and cells.
-  /// A partner's state is read as data, so a slot that would not render
-  /// (no cells) comes back empty rather than crashing the board.
+  /// The three tray slots as sent: a null slot or a piece's cells. A
+  /// partner's state is read as data, so a slot that would not render
+  /// (no cells, or cells outside a 5 by 5 box) comes back empty.
   List<_Piece?> _readTray(Object? raw) {
     final list = raw is List ? raw : const [];
     final tray = <_Piece?>[];
@@ -186,17 +277,21 @@ class _BlockBloomState extends State<BlockBloomPage> {
         tray.add(null);
         continue;
       }
-      final cells = <(int, int)>[];
+      final cells = <(int, int)>{};
+      var sound = true;
       for (final c in (slot['cells'] as List? ?? const [])) {
-        if (c is List && c.length >= 2) {
-          cells.add(((c[0] as num).toInt(), (c[1] as num).toInt()));
+        if (c is! List || c.length < 2 || c[0] is! num || c[1] is! num) {
+          sound = false;
+          break;
         }
+        final cell = ((c[0] as num).toInt(), (c[1] as num).toInt());
+        if (cell.$1 < 0 || cell.$1 > 4 || cell.$2 < 0 || cell.$2 > 4) {
+          sound = false;
+          break;
+        }
+        cells.add(cell);
       }
-      tray.add(
-        cells.isEmpty
-            ? null
-            : _Piece(cells, (slot['tone'] as num?)?.toInt() ?? 0),
-      );
+      tray.add(sound && cells.isNotEmpty ? _Piece(cells.toList()) : null);
     }
     return tray;
   }
@@ -206,15 +301,16 @@ class _BlockBloomState extends State<BlockBloomPage> {
     _score = 0;
     _streak = 0;
     _turn = 0;
-    _lastPlacedBy = null;
+    _last = null;
     _hint = null;
+    _ghost = null;
     _over = false;
     _resigned = false;
     _refill();
   }
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
-  /// from Games; this board leaves rather than sit on a dead board.
+  /// A rematch is a fresh invite, so the partner accepts it from Games;
+  /// this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
     if (link == null) return;
@@ -227,7 +323,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _fresh();
@@ -253,7 +349,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
   void _refill() {
     _tray = [
       for (var i = 0; i < 3; i++)
-        _Piece(_shapes[_random.nextInt(_shapes.length)], _random.nextInt(4)),
+        _Piece(_shapes[_random.nextInt(_shapes.length)]),
     ];
     _selected = 0;
   }
@@ -293,35 +389,65 @@ class _BlockBloomState extends State<BlockBloomPage> {
     return false;
   }
 
+  /// Rows and columns that would be full with [extra] squares filled.
+  (List<int>, List<int>) _fullLines(Set<int> extra) {
+    bool filled(int i) => _cells[i] >= 0 || extra.contains(i);
+    return (
+      [
+        for (var r = 0; r < _n; r++)
+          if (List.generate(_n, (c) => r * _n + c).every(filled)) r,
+      ],
+      [
+        for (var c = 0; c < _n; c++)
+          if (List.generate(_n, (r) => r * _n + c).every(filled)) c,
+      ],
+    );
+  }
+
+  void _select(int index) {
+    if (_tray[index] == null) return;
+    if (!_canPlay) {
+      Feel.buzz(Buzz.error);
+      return;
+    }
+    Feel.play(Sfx.select);
+    setState(() {
+      _selected = index;
+      _hint = null;
+    });
+    _live.send(_link, {'sel': index});
+  }
+
   void _place(int trayIndex, int row, int col) {
     if (_over) return;
-    if (_link != null && !_link!.myTurn) return;
+    if (_link != null && !_link!.myTurn) {
+      Feel.buzz(Buzz.error);
+      return;
+    }
+    if (trayIndex < 0 || trayIndex > 2) return;
     final piece = _tray[trayIndex];
     if (piece == null) return;
     if (!_fits(piece, row, col)) {
+      Feel.play(Sfx.error);
       setState(() => _hint = 'That piece does not fit there.');
       return;
     }
+    _live.cancel();
     var text = '';
+    var lines = 0;
     setState(() {
-      for (final (dr, dc) in piece.cells) {
-        _cells[(row + dr) * _n + col + dc] = piece.tone;
+      _ghost = null;
+      final squares = {
+        for (final (dr, dc) in piece.cells) (row + dr) * _n + col + dc,
+      };
+      for (final i in squares) {
+        _cells[i] = _turn;
       }
       _tray[trayIndex] = null;
-      _lastPlacedBy = _turn;
       _hint = null;
       // Full rows and columns clear together.
-      final fullRows = [
-        for (var r = 0; r < _n; r++)
-          if (List.generate(_n, (c) => _cells[r * _n + c]).every((v) => v >= 0))
-            r,
-      ];
-      final fullCols = [
-        for (var c = 0; c < _n; c++)
-          if (List.generate(_n, (r) => _cells[r * _n + c]).every((v) => v >= 0))
-            c,
-      ];
-      final lines = fullRows.length + fullCols.length;
+      final (fullRows, fullCols) = _fullLines(const {});
+      lines = fullRows.length + fullCols.length;
       if (lines > 0) {
         _streak++;
         for (final r in fullRows) {
@@ -345,6 +471,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
           ? '${gamePlayerName(_turn)} cleared $lines '
                 '${lines == 1 ? 'line' : 'lines'}, streak x$_streak.'
           : '${gamePlayerName(_turn)} placed a piece.';
+      _last = text;
       _recent.add(text);
       if (_tray.every((p) => p == null)) _refill();
       _selected = _tray.indexWhere((p) => p != null);
@@ -354,38 +481,97 @@ class _BlockBloomState extends State<BlockBloomPage> {
         _recent.add('Nothing fits. Final score ${formatNumber(_score)}.');
       }
     });
+    Feel.play(lines > 0 ? Sfx.clear : Sfx.place);
     if (_link == null) return;
     final wire = _wire();
     if (_over) {
-      unawaited(_link!.finish('me', wire));
+      // Co-op: a board with nothing left to fit has no winner.
+      unawaited(_link!.finish('draw', wire));
     } else {
       unawaited(_link!.move(text, wire));
     }
   }
 
-  Color _toneColor(BuildContext context, int tone) => switch (tone) {
+  // --- dragging a piece, streamed to the partner ---
+
+  Offset _anchor(_Piece piece) {
+    final step = _cell + _gap;
+    return Offset(piece.cols * step / 2, piece.rows * step + _lift);
+  }
+
+  /// Follows the floating piece: its top-left square snaps to the nearest
+  /// board square, and the watching phone gets the same square.
+  void _dragTo(int index, Offset global) {
+    final piece = _tray[index];
+    final box = _gridKey.currentContext?.findRenderObject();
+    if (piece == null || box is! RenderBox || !_canPlay) return;
+    final local = box.globalToLocal(global - _anchor(piece));
+    final step = _cell + _gap;
+    final r = (local.dy / step).round();
+    final c = (local.dx / step).round();
+    final onBoard = r > -_n && r < _n && c > -_n && c < _n;
+    final next = onBoard ? (index, r, c) : null;
+    if (next == _ghost) return;
+    setState(() => _ghost = next);
+    final now = DateTime.now();
+    if (next != null && now.difference(_lastTick).inMilliseconds >= 60) {
+      _lastTick = now;
+      Feel.play(Sfx.tick);
+    }
+    _live.send(_link, {
+      'sel': index,
+      if (next != null) ...{'r': r, 'c': c},
+    });
+  }
+
+  void _dragDone(int index) {
+    final ghost = _ghost;
+    if (ghost == null || ghost.$1 != index) {
+      setState(() => _ghost = null);
+      _live.send(_link, {'sel': index});
+      return;
+    }
+    final piece = _tray[index];
+    if (piece != null && _fits(piece, ghost.$2, ghost.$3)) {
+      _place(index, ghost.$2, ghost.$3);
+      return;
+    }
+    Feel.play(Sfx.error);
+    setState(() {
+      _ghost = null;
+      _hint = 'That piece does not fit there.';
+    });
+    _live.send(_link, {'sel': index});
+  }
+
+  Color _cellColor(BuildContext context, int value) => switch (value) {
     0 => Nest.partnerA(context),
     1 => Nest.partnerB(context),
-    2 => context.theme.colors.foreground,
     _ => Nest.n300,
   };
 
-  Widget _piecePreview(BuildContext context, _Piece piece, double cell) {
+  Widget _piecePreview(
+    BuildContext context,
+    _Piece piece,
+    double step,
+    double size,
+    Color color,
+  ) {
     return SizedBox(
-      width: piece.cols * cell,
-      height: piece.rows * cell,
+      width: piece.cols * step,
+      height: piece.rows * step,
       child: Stack(
         children: [
           for (final (r, c) in piece.cells)
             Positioned(
-              left: c * cell,
-              top: r * cell,
+              left: c * step,
+              top: r * step,
               child: Container(
-                width: cell - 3,
-                height: cell - 3,
+                width: size,
+                height: size,
                 decoration: BoxDecoration(
-                  color: _toneColor(context, piece.tone),
-                  borderRadius: BorderRadius.circular(5),
+                  color: color,
+                  borderRadius: BorderRadius.circular(size * 0.22),
                 ),
               ),
             ),
@@ -394,17 +580,29 @@ class _BlockBloomState extends State<BlockBloomPage> {
     );
   }
 
+  String get _bannerText {
+    if (_over) {
+      return _resigned
+          ? 'Board left at ${formatNumber(_score)}. Best together is ${formatNumber(_best)}.'
+          : 'Nothing fits. ${formatNumber(_score)} together.';
+    }
+    if (_hint != null) return _hint!;
+    final last = _last == null ? '' : '$_last ';
+    return _turn == 0
+        ? '${last}Your turn. Drag a piece onto the board.'
+        : '$last${gamePlayerName(1)} is placing a piece.';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = context.theme.colors;
     return GameShell(
       title: 'Block Bloom',
       subtitle: 'Co-op. Drag pieces in, clear rows and columns.',
       howToPlay:
-          'Pick a piece from the tray, then drag it onto the board or '
-          'tap a square to place it there. Fill a whole row or column '
-          'to clear it. Clearing on back-to-back turns builds the '
-          'streak multiplier. The board ends when no piece fits.',
+          'Drag a piece from the tray onto the board, or pick one and tap '
+          'a square to place its top-left corner there. Fill a whole row '
+          'or column to clear it. Clearing on back-to-back turns builds '
+          'the streak multiplier. The board ends when no piece fits.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
         ('Score', formatNumber(_score)),
@@ -412,26 +610,13 @@ class _BlockBloomState extends State<BlockBloomPage> {
         ('Streak', 'x$_streak'),
       ],
       bannerPlayer: _turn,
-      bannerText: _over
-          ? _resigned
-                ? 'Board left at ${formatNumber(_score)}. Best together is ${formatNumber(_best)}.'
-                : 'Nothing fits. ${formatNumber(_score)} together.'
-          : _hint ?? 'Your piece, ${gamePlayerName(_turn)}.',
+      bannerText: _bannerText,
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
-      onPassTurn: () {
-        if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
-        }
-        if (_over) return 'The board is finished. Play again to keep going.';
-        setState(() {
-          _recent.add('${gamePlayerName(_turn)} passed the piece.');
-          _turn = 1 - _turn;
-        });
-        return 'Piece passed to ${gamePlayerName(_turn)}.';
-      },
+      // The menu no longer offers a pass: turns hand over with each piece.
+      onPassTurn: () => '',
       onResign: () {
         final link = _link;
         if (link != null) {
@@ -458,79 +643,15 @@ class _BlockBloomState extends State<BlockBloomPage> {
                   context,
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      const gap = 3.0;
-                      final cell = (constraints.maxWidth - gap * 7) / _n;
-                      return Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: [
-                          for (var i = 0; i < _n * _n; i++)
-                            DragTarget<int>(
-                              onAcceptWithDetails: (details) =>
-                                  _place(details.data, i ~/ _n, i % _n),
-                              builder: (context, candidate, rejected) =>
-                                  GestureDetector(
-                                    onTap: () =>
-                                        _place(_selected, i ~/ _n, i % _n),
-                                    child: Container(
-                                      width: cell,
-                                      height: cell,
-                                      decoration: BoxDecoration(
-                                        color: _cells[i] < 0
-                                            ? colors.background
-                                            : _toneColor(context, _cells[i]),
-                                        borderRadius: BorderRadius.circular(7),
-                                        border: _cells[i] < 0
-                                            ? Border.all(color: colors.border)
-                                            : candidate.isNotEmpty
-                                            ? Border.all(
-                                                color: colors.foreground,
-                                                width: 2,
-                                              )
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                            ),
-                        ],
-                      );
+                      _cell = (constraints.maxWidth - _gap * (_n - 1)) / _n;
+                      return _board(context);
                     },
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'DRAG A PIECE IN',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Nest.ui(
-                    12,
-                    16,
-                    FontWeight.w700,
-                    color: colors.mutedForeground,
-                  ).copyWith(letterSpacing: 1.1),
-                ),
-              ),
-              if (_lastPlacedBy != null)
-                Text(
-                  '${gamePlayerName(_lastPlacedBy!).toUpperCase()} PLACED LAST',
-                  style: Nest.ui(
-                    12,
-                    16,
-                    FontWeight.w700,
-                    color: _lastPlacedBy == 0
-                        ? Nest.partnerAText(context)
-                        : Nest.partnerBText(context),
-                  ).copyWith(letterSpacing: 1.1),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 16),
           Row(
             children: [
               for (var i = 0; i < 3; i++) ...[
@@ -544,10 +665,75 @@ class _BlockBloomState extends State<BlockBloomPage> {
     );
   }
 
+  Widget _board(BuildContext context) {
+    final colors = context.theme.colors;
+    final placer = gamePlayerColor(context, _turn);
+    // Where the dragged piece would land, whether it fits there, and the
+    // lines it would clear.
+    final ghost = _ghost;
+    final piece = ghost == null ? null : _tray[ghost.$1];
+    final squares = <int>{};
+    var fits = false;
+    if (ghost != null && piece != null) {
+      fits = _fits(piece, ghost.$2, ghost.$3);
+      for (final (dr, dc) in piece.cells) {
+        final r = ghost.$2 + dr;
+        final c = ghost.$3 + dc;
+        if (r >= 0 && r < _n && c >= 0 && c < _n) squares.add(r * _n + c);
+      }
+    }
+    final clearing = <int>{};
+    if (fits) {
+      final (rows, cols) = _fullLines(squares);
+      for (final r in rows) {
+        for (var c = 0; c < _n; c++) {
+          clearing.add(r * _n + c);
+        }
+      }
+      for (final c in cols) {
+        for (var r = 0; r < _n; r++) {
+          clearing.add(r * _n + c);
+        }
+      }
+    }
+    return Wrap(
+      key: _gridKey,
+      spacing: _gap,
+      runSpacing: _gap,
+      children: [
+        for (var i = 0; i < _n * _n; i++)
+          GestureDetector(
+            onTap: () => _place(_selected, i ~/ _n, i % _n),
+            child: Container(
+              width: _cell,
+              height: _cell,
+              decoration: BoxDecoration(
+                color: _cells[i] >= 0
+                    ? _cellColor(
+                        context,
+                        _cells[i],
+                      ).withValues(alpha: clearing.contains(i) ? 0.55 : 1)
+                    : squares.contains(i) && fits
+                    ? placer.withValues(alpha: 0.45)
+                    : colors.background,
+                borderRadius: BorderRadius.circular(7),
+                border: squares.contains(i) && !fits
+                    ? Border.all(color: Nest.red, width: 2)
+                    : _cells[i] < 0
+                    ? Border.all(color: colors.border)
+                    : null,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _traySlot(BuildContext context, int index) {
     final colors = context.theme.colors;
     final piece = _tray[index];
     final selected = index == _selected && piece != null;
+    final color = gamePlayerColor(context, _turn);
     final slot = Container(
       height: 88,
       decoration: BoxDecoration(
@@ -555,22 +741,31 @@ class _BlockBloomState extends State<BlockBloomPage> {
         borderRadius: BorderRadius.circular(24),
       ),
       alignment: Alignment.center,
-      child: piece == null ? null : _piecePreview(context, piece, 19),
+      child: piece == null
+          ? null
+          : _piecePreview(context, piece, 19, 16, color),
     );
     if (piece == null) return slot;
-    return GestureDetector(
-      onTap: () => setState(() {
-        _selected = index;
-        _hint = null;
-      }),
-      child: Draggable<int>(
-        data: index,
-        feedback: Material(
-          color: Colors.transparent,
-          child: _piecePreview(context, piece, 34),
+    final anchor = _anchor(piece);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Piece ${index + 1}, ${piece.cells.length} squares',
+      child: GestureDetector(
+        onTap: () => _select(index),
+        child: Draggable<int>(
+          data: index,
+          maxSimultaneousDrags: _canPlay ? 1 : 0,
+          dragAnchorStrategy: (_, _, _) => anchor,
+          onDragStarted: () => _select(index),
+          onDragUpdate: (d) => _dragTo(index, d.globalPosition),
+          onDragEnd: (_) => _dragDone(index),
+          feedback: IgnorePointer(
+            child: _piecePreview(context, piece, _cell + _gap, _cell, color),
+          ),
+          childWhenDragging: Opacity(opacity: 0.35, child: slot),
+          child: slot,
         ),
-        childWhenDragging: Opacity(opacity: 0.35, child: slot),
-        child: slot,
       ),
     );
   }

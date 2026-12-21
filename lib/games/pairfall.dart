@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
 import '../widgets.dart';
@@ -324,6 +325,7 @@ class _PairfallState extends State<PairfallPage> {
     // frames it streams (_onPartnerPiece).
     if (_link != null && !_link!.myTurn) return;
     var locked = false;
+    final lines = _lines;
     setState(() {
       if (!_collides(_piece, _px, _py + 1)) {
         _py++;
@@ -333,6 +335,7 @@ class _PairfallState extends State<PairfallPage> {
       }
     });
     if (locked) {
+      Feel.play(_lines > lines ? Sfx.clear : Sfx.place);
       _dispatch();
     } else {
       _streamPiece();
@@ -372,16 +375,22 @@ class _PairfallState extends State<PairfallPage> {
 
   void _move(int dx) {
     if (_over || _paused) return;
-    if (_link != null && !_link!.myTurn) return;
+    if (_link != null && !_link!.myTurn) return _notYours();
+    final free = !_collides(_piece, _px + dx, _py);
+    free ? Feel.play(Sfx.tick) : Feel.buzz(Buzz.tick);
     setState(() {
       if (!_collides(_piece, _px + dx, _py)) _px += dx;
     });
     _streamPiece();
   }
 
+  /// A control pressed while the partner is placing: felt, not heard.
+  void _notYours() => Feel.buzz(Buzz.error);
+
   void _rotate() {
     if (_over || _paused) return;
-    if (_link != null && !_link!.myTurn) return;
+    if (_link != null && !_link!.myTurn) return _notYours();
+    Feel.play(Sfx.swap);
     final height = _piece.map((c) => c.$1).reduce(math.max) + 1;
     final rotated = [for (final (r, c) in _piece) (c, height - 1 - r)];
     setState(() {
@@ -399,7 +408,8 @@ class _PairfallState extends State<PairfallPage> {
 
   void _drop() {
     if (_over || _paused) return;
-    if (_link != null && !_link!.myTurn) return;
+    if (_link != null && !_link!.myTurn) return _notYours();
+    final lines = _lines;
     setState(() {
       while (!_collides(_piece, _px, _py + 1)) {
         _py++;
@@ -407,6 +417,7 @@ class _PairfallState extends State<PairfallPage> {
       }
       _lock();
     });
+    Feel.play(_lines > lines ? Sfx.clear : Sfx.drop);
     _dispatch();
   }
 
@@ -505,7 +516,9 @@ class _PairfallState extends State<PairfallPage> {
                 _paused ? Icons.play_arrow : Icons.pause,
                 _paused ? 'Resume' : 'Pause',
                 () {
-                  if (!_over) setState(() => _paused = !_paused);
+                  if (_over) return;
+                  Feel.play(Sfx.toggle);
+                  setState(() => _paused = !_paused);
                 },
               ),
             ],
