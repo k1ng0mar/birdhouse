@@ -55,14 +55,20 @@ the server itself: it simulates at twenty ticks a second and broadcasts
 snapshots, which is why it is the only board that turns the phone to
 landscape.
 
-Date ideas are a hand written long distance list, not a swipe deck. Live
-Distance is text, kilometres apart and last seen, because there is no map
-SDK and no third party tile request.
+Date ideas are a swipe deck. An idea you both like goes on the bucket list
+by itself. A house can ask for a few new ones to be written for it by the
+AI endpoint its server is configured with; with no endpoint the deck keeps
+the ideas it already has. Distance is text, kilometres apart and last seen,
+because there is no map SDK and no third party tile request.
 
 ## Privacy
 
 The server is one Rust service and one Postgres database that you host
-yourself. Nothing leaves the two phones except what the partner sees.
+yourself. Nothing leaves the two phones except what the partner sees,
+and the one exception the server owner chooses: when the AI endpoint is
+configured, a request for new date ideas sends it the fixed instructions
+and the idea text the house has already seen. It never sends names, notes,
+answers or locations. With AI_BASE_URL unset that request leaves nowhere.
 
 Firebase Cloud Messaging is the only third party service, and it is used
 for wake ups only. A push carries a type and an opaque id; the notification
