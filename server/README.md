@@ -170,8 +170,7 @@ only the player whose turn it is, version must match (optimistic
 concurrency), `next_turn` is `partner` (default), `me`, or `none`
 (either may move next, for co-op). State max 32KB, move max 8KB.
 
-Battleship and Guess Who are server-managed (rules in
-`docs/games-18-19-mechanics.md`). The host sends a validated
+Battleship and Guess Who are server-managed. The host sends a validated
 `secret` with create; the accepting player sends theirs to `/lock`. The
 second player to lock gets the first turn. Fleets and character picks are
 stored in `game_secrets`; owner-only create, lock and game-GET responses may

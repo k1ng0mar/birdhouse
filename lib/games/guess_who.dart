@@ -1,5 +1,5 @@
 /// Guess Who?, versus across two phones (game 19). Character picks stay sealed
-/// on the server until the match ends; rules: docs/games-18-19-mechanics.md.
+/// on the server until the match ends.
 library;
 
 import 'dart:async';

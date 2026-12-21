@@ -16,9 +16,9 @@ the maintainer and keeps the report off the public issue tracker.
 
 If you cannot use advisories, email the address in the git commit log.
 
-For context before you report: `docs/security-audit-2026-12-15.md` is the
-original audit, with the findings and their fixes. Fixes for that audit are
-landed; anything you find that is not in that list is new.
+The controls this describes are in the code: auth and session handling in
+`server/src/security.rs`, per-couple scoping in `server/src/lib.rs`, sealed
+game state in `server/src/sealed_games.rs`.
 
 ## Out of scope
 

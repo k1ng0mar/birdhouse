@@ -1,5 +1,5 @@
 /// Battleship, versus across two phones (game 18). Fleets stay sealed on the
-/// server until the match ends; rules: docs/games-18-19-mechanics.md.
+/// server until the match ends.
 library;
 
 import 'dart:async';

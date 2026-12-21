@@ -168,9 +168,6 @@ the file across) and pair once.
 | `server/` | The Rust backend, axum plus Postgres, self hosted |
 | `server/migrations/` | Schema and seed content, applied on boot |
 | `android/.../widgets/` | The ten Glance home screen widgets |
-| `docs/product-spec.md` | The feature spec and the pinned design language |
-| `DESIGN.md` | The design tokens as built |
-| `docs/security-audit-2026-12-15.md` | The audit the code is written against |
 | `LICENSE` | MIT, with a note on the bundled fonts |
 | `SECURITY.md` | Threat model and how to report something |
 | `CHANGELOG.md` | What ships, by version |

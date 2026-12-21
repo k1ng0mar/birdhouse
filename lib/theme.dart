@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
-/// Birdhouse design tokens — pinned design language (docs/product-spec.md §17).
+/// Birdhouse design tokens.
 /// "Black and white interface. Colour comes from the couple."
 abstract final class Nest {
   // Neutral ramp
