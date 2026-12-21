@@ -220,7 +220,6 @@ class BucketItem {
   );
 }
 
-/// One idea's votes on the two phones (spec 9). A match is both true.
 /// One date idea from the server's deck: the hand-written ones every
 /// house shares, and the ones written for this house on request.
 class DateIdea {
