@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
 import '../feel.dart';
+import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
 import '../theme.dart';
@@ -325,6 +326,38 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
     }
   }
 
+  /// Sounds and haptics for what the snapshot changed: the countdown,
+  /// the start, orbs, power, a round result and the match. Snapshot polls
+  /// repeat the same state, so only real transitions make a sound.
+  void _cue(MazeSnapshot? before, MazeSnapshot now) {
+    if (before == null) return;
+    if (before.phase != now.phase) {
+      if (now.phase == 'playing') Feel.play(Sfx.confirm);
+      if (now.phase == 'round_result') {
+        final chaserWon =
+            (now.result?['winner_role'] as String?) == 'chaser';
+        Feel.play(chaserWon == !_iRun ? Sfx.chime : Sfx.lose);
+      }
+      if (now.phase == 'finished') {
+        final chaserWon =
+            (now.result?['winner_role'] as String?) == 'chaser';
+        Feel.play(chaserWon != _iRun ? Sfx.win : Sfx.lose);
+      }
+    }
+    if (now.phase == 'countdown' &&
+        (now.countdownMs / 1000).ceil() !=
+            (before.countdownMs / 1000).ceil()) {
+      Feel.play(Sfx.tick);
+    }
+    if (now.orbsLeft.length < before.orbsLeft.length) {
+      Feel.play(_iRun ? Sfx.coin : Sfx.pop);
+    }
+    if (before.powerMs == 0 && now.powerMs > 0) Feel.play(Sfx.chime);
+    if (before.cherry != 'eaten' && now.cherry == 'eaten') {
+      Feel.play(Sfx.chirp);
+    }
+  }
+
   void _adopt(MazeSnapshot snap) {
     if (!mounted) return;
     // Stale snapshots are dropped by clock: a finish never walks backwards.
@@ -335,6 +368,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
       return;
     }
     final showBanner = current?.banner != snap.banner;
+    _cue(current, snap);
     setState(() {
       _previous = current;
       _previousAt = _snapshotAt;
@@ -585,6 +619,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
     final d = _parseDir(dir);
     if (d == null) return;
     final local = _mine[character];
+    if (local != null && local.wanted != d) Feel.buzz(Buzz.tick);
     if (local != null) {
       final current = local.dir;
       if (current != null &&
@@ -617,6 +652,11 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
   void _surge(int ghost) {
     final id = _gameId;
     if (id == null) return;
+    if ((_snapshot?.surgeReadyMs ?? 1) > 0) {
+      Feel.buzz(Buzz.error);
+      return;
+    }
+    Feel.play(Sfx.whoosh, buzzAs: Buzz.heavy);
     unawaited(
       api
           .mazeInput(id, [
@@ -632,6 +672,7 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
     if ((_snapshot?.dashCharges ?? 0) == 0) {
       return; // nothing to spend, no error
     }
+    Feel.play(Sfx.whoosh, buzzAs: Buzz.heavy);
     unawaited(
       api
           .mazeInput(id, [
