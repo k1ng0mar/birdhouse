@@ -21,3 +21,4 @@
 -keep class androidx.lifecycle.** { *; }
 -keepclassmembers class androidx.compose.** { *; }
 -keepattributes *Annotation*, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-keep class es.antonborri.home_widget.** { *; }
