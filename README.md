@@ -1,126 +1,132 @@
 # Birdhouse
 
-A private app for two people in a long-distance relationship. One shared
-house: days together, a Daily Spark, love notes, a live drawing canvas,
-quiz packs, twenty two-player boards, shared plans, memories and
-home-screen widgets. Built for one couple, to the craft bar of a shipped
-product.
+A private app for two people in a long distance relationship. One shared
+house: the days you have together, a Daily Spark each morning, love notes,
+a drawing canvas you both draw on at once, forty two quiz packs, twenty two
+player boards, shared plans and memories, and ten widgets that sit on your
+home screen.
 
-Everything the two of you write stays between the two of you. No ads, no
-analytics, no trackers, no session replay. No email or phone number: a
-username, a password and the pairing are the whole identity.
+Built for one couple, at the standard of something you would ship. No ads,
+no analytics, no trackers, no session replay. There is no email address and
+no phone number: a username, a password and a one time invite code are the
+whole identity.
 
-## What is in the tree
+## What is in it
 
-| Path | What it is |
-|---|---|
-| `lib/` | The Flutter app (Android first; iOS builds but is untested): one file per screen or service |
-| `lib/games/` | The Games tab: catalogue (`games_page.dart`), shared board chrome (`game_shell.dart`), two-phone sync (`game_link.dart`) and one file per board |
-| `server/` | The Rust backend: axum + Postgres, self-hosted |
-| `docs/product-spec.md` | The feature spec and the pinned design language (§17) |
-| `DESIGN.md` | The design tokens as built |
-| `docs/security-audit-2026-12-15.md` | The audit the code is written against |
-| `server/HANDOVER.md` | How to deploy, verify, back up and roll back the server |
-| `android/app/src/main/kotlin/.../widgets/` | The ten Glance home-screen widgets |
+Five tabs, one navigation bar. Home carries today: days together, streak,
+the Daily Spark and whatever your partner has sent. Draw is a shared canvas
+and the love notes. Games holds the quiz packs and the twenty boards. Plans
+holds the calendar, the bucket list, memories and promises. Profile holds
+the account.
 
-## Dependencies
+Everything syncs the moment you pair. Pair once and both accounts see the
+same house, the same streak and the same boards, so neither of you has to
+set anything up twice.
 
-New since the first build: `flutter_timezone` (the couple's timezone),
-`image_picker` + `path_provider` (memory photos, widget images),
-`geolocator` (location sharing), `share_plus` (invite and recovery code
-sharing), `firebase_core`, `firebase_messaging` and
-`flutter_local_notifications` (push). Run `flutter pub get` on a machine
-with Flutter before anything else; `pubspec.lock` is rewritten by it.
+The twenty boards split into two kinds. Seventeen take turns through
+`/v1/games`, so a move on one phone appears on the other. Three of them
+(Charades, Sling Puck and Table Tennis) run continuously instead, and relay
+over the socket rather than waiting for a turn. Maze Chase is refereed by
+the server itself: it simulates at twenty ticks a second and broadcasts
+snapshots, which is why it is the only board that turns the phone to
+landscape.
 
-## Push notifications (Firebase)
+Date ideas are a hand written long distance list, not a swipe deck. Live
+Distance is text, kilometres apart and last seen, because there is no map
+SDK and no third party tile request.
 
-Push needs a Firebase project, and the Android build fails without its
-config file:
+## Privacy
 
-1. Create a Firebase project and add an Android app with the application
-   id `com.thatonebird.birdhouse`.
-2. Download `google-services.json` into `android/app/` (gitignored).
-3. On the server, set `FCM_SERVICE_ACCOUNT_FILE` (and optionally
-   `FCM_PROJECT_ID`) to a service account JSON with the Cloud Messaging
-   API enabled; see `server/.env.example`.
+The server is one Rust service and one Postgres database that you host
+yourself. Nothing leaves the two phones except what the partner sees.
 
-Without the file the build stops; without the server credentials the
-Notifications toggle reports that push is not available. Wake-ups carry a
-type and an opaque id only (audit M2); the notification text is composed
-on the phone.
+Firebase Cloud Messaging is the only third party service, and it is used
+for wake ups only. A push carries a type and an opaque id; the notification
+text is composed on the phone. Permissions are asked in context: location
+is off until you turn it on, and only the latest position is kept.
 
-## Run it against your server
+Unlink ends the house for both of you and deletes everything shared in it.
+Delete account is refused while you still have a house, so one partner can
+never erase the other's.
 
-The app takes the backend address at build time. Without it the app shows
-empty states and a "no server configured" screen, so it is only useful once
-you point it at a server.
+## Run it
+
+The app takes its backend address at build time.
 
 ```bash
 flutter pub get
 flutter run --dart-define=BIRDHOUSE_SERVER=https://api.your-host
 ```
 
-Sign in or create an account, note the recovery code shown once, then pair:
-share your invite code or enter your partner's. Invite codes are single use
-and last 24 hours, and a code cannot be shown again after you leave the
-screen, so `New code` on the pair-up step issues a fresh one (the old one
-stops working, and nothing in the house is lost).
+Without that define the app shows empty states and a "no server configured"
+screen. It is only useful once you point it at a server.
 
-Behaviour worth knowing:
+Sign in or create an account, write down the recovery code it shows once,
+then pair. Share your invite code or enter your partner's. Invite codes are
+single use and last 24 hours. A code cannot be shown a second time, so
+`New code` on the pair up step issues a fresh one; the old one stops working
+and nothing in the house is lost.
 
-- A stored session is restored on launch, so each phone signs in once. If
-  the server cannot be reached while a session is on the phone, the app says
-  so instead of dropping into demo data.
-- The phone's IANA timezone is sent at sign-in and on resume, so the couple
-  day (Spark, streak, days together) flips after both partners' midnights.
-- Forgot the password? Sign in screen, then "Forgot your password?" — the
-  recovery code sets a new password and issues a fresh code.
-- In Profile: anniversary (day one), Widget Studio, hide note text, push
-  notifications, location sharing (off by default), a new recovery code,
-  password change, sign out (this phone, or everywhere: every session of the
-  account is revoked on the server), unlink and delete account.
-- **Unlink** ends the house for both and deletes everything shared in it
-  (notes, plans, drawings, photos, memories, bucket list, games, canvas,
-  streak). Both accounts stay and either can pair again.
-- **Delete account** is refused while you still have a house: unlink first,
-  so a delete can never erase a partner's house.
-- Signing out clears the session, drops the push token and blanks the
-  widget data on that phone.
+A stored session is restored on launch, so each phone signs in once. If the
+server cannot be reached while a session is on the phone, the app says so
+rather than falling back to sample data.
+
+The phone's IANA timezone goes up at sign in and on resume, so the couple
+day flips after both partners' midnights.
+
+Forgot the password? From the sign in screen, `Forgot your password?`. The
+recovery code sets a new password and issues a fresh code.
+
+In Profile you will find the anniversary, Widget Studio, hide note text,
+push notifications, location sharing, a new recovery code, password change,
+sign out (this phone, or everywhere, which revokes every session of the
+account on the server), unlink and delete account.
 
 ## Love Coins
 
-A small economy earned by showing up together; nothing is bought with real
-money. The server owns it: `coin_ledger` is the truth (balances are sums),
-every reward has an idempotency key per recipient, daily caps count rows on
-the couple's timezone day, and values/prices live in `eco_config` and
-`shop_items` so rebalancing needs SQL, not a release.
+A small economy earned by showing up together. Nothing is bought with real
+money.
 
-- **Coins**: personal wallets plus a house jar. Earn from the Daily Spark
-  (both answered), notes, drawings, finished plans, memories, streak
-  milestones and the weekly goal; caps stop farming. Move coins into the jar
-  to spend on Pip's shared wardrobe and habitats.
-- **Three levels**: your affection level, your partner's, and Pip's house
-  level (combined XP). Cosmetic and permanent: no perks, no decay, no buying
-  XP. XP curve: level 1 at 0, level n costs 100 + 25(n−1), so level 2 is 100
-  total and level 3 is 225.
-- **Shop**: Pip's wardrobe and habitats (house-owned), four paid Widget
-  Studio looks (personally owned, giftable), promises (movie night, dinner
-  date, an hour of attention, voice/video notes, pick the next game, future
-  date voucher) and custom rewards one partner writes for the other.
-- **Promises** are experiences, not parcels: purchased → accepted →
-  scheduled (creates a plan in Plans) → completed when the recipient
-  redeems it. Declined, cancelled or expired (14 days) refunds are
-  idempotent; cancelling or deleting the linked plan returns the promise to
-  accepted.
+The server owns it. `coin_ledger` is the truth and balances are sums of it,
+every reward carries an idempotency key per recipient, and daily caps count
+rows on the couple's timezone day. Values and prices live in `eco_config`
+and `shop_items`, so rebalancing is a SQL change rather than a release.
+
+Coins come from the Daily Spark when both have answered, notes, drawings,
+finished plans, memories, streak milestones and the weekly goal. Caps stop
+farming. Coins move into the house jar to spend on Pip's wardrobe and
+habitats.
+
+Three levels run alongside: your affection level, your partner's, and Pip's
+house level from combined XP. They are cosmetic and permanent. No perks, no
+decay, no buying XP. Level 2 costs 100 XP, level 3 costs 225.
+
+Promises are experiences rather than parcels: purchased, accepted,
+scheduled, which creates a plan, then completed when the recipient redeems
+it. Declined, cancelled and expired promises refund idempotably, and
+cancelling the linked plan returns the promise to accepted.
+
+## Build the server
+
+The backend is Rust with axum, sqlx and Postgres. It runs in Docker
+Compose behind Caddy.
+
+```bash
+cd server
+docker compose up -d
+```
+
+`server/.env.example` lists the variables; copy it to `.env` (mode 0600,
+never committed) and fill it in. Migrations run on boot.
+
+`server/README.md` documents the HTTP surface, endpoint by endpoint.
 
 ## Build the release APK
 
-Release builds refuse to run without a real keystore:
-`android/app/build.gradle.kts` throws rather than sign with the debug key
-(`android/key.properties` is gitignored; the example is
-`android/key.properties.example`). The release manifest declares INTERNET,
-location and notification permissions itself — the debug and profile
-manifests only carry INTERNET for the Flutter tool.
+Release builds refuse to run without a real keystore.
+`android/app/build.gradle.kts` throws rather than sign with the debug key,
+so `android/key.properties` (gitignored, example alongside it) has to exist
+first.
 
 ```bash
 # once, kept outside the repo: losing it means losing the ability to update
@@ -130,60 +136,44 @@ keytool -genkey -v -keystore ~/birdhouse-release.jks -keyalg RSA \
 cp android/key.properties.example android/key.properties
 # fill in storePassword, keyPassword, keyAlias, storeFile (absolute path)
 
-# and android/app/google-services.json from your Firebase project
-
 flutter build apk --release --dart-define=BIRDHOUSE_SERVER=https://api.your-host
-# android/app/build/outputs/flutter-apk/app-release.apk
+# build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Install it on both phones (`adb install -r app-release.apk`, or copy the file
-across) and pair once.
+Push needs Firebase, and the Android build stops without its config file.
+Create a Firebase project with the application id
+`com.thatonebird.birdhouse`, drop `google-services.json` into `android/app/`
+(gitignored), and point the server at a service account JSON with the Cloud
+Messaging API enabled. Without the server credentials the Notifications
+toggle reports that push is unavailable rather than failing.
 
-A debug APK builds (widget Kotlin included) with any `google-services.json`
-in place; the release build additionally needs the keystore above.
+Install the APK on both phones (`adb install -r app-release.apk`, or copy
+the file across) and pair once.
 
-## What is local on purpose
+## How the repo is laid out
 
-- Four in a Row, Battleship and Guess Who play across two phones through
-  `/v1/games`; Battleship and Guess Who keep fleets and character picks
-  private until the match ends. Maze Chase runs live on both phones at
-  once: the server simulates at 20 ticks a second and broadcasts snapshots
-  over the socket, so it is the only board that turns the phone to
-  landscape. Thirteen more boards take the same turn model (Pairfall, 2048,
-  Block Bloom, Tower Together, Word Connect, Shikaku, Crushwords, Find the
-  Match, Chess, Number Connect, Hangman, Darts 301, Dots and Boxes).
-  Charades, Sling Puck and Table Tennis stay pass-and-play on one phone:
-  each is continuous rather than turn-based, so they need a stroke relay or
-  a server live engine instead.
-  Arcade rewards pay on finish or resign; Maze Chase pays none (build spec,
-  game 20).
-- Live Distance is text (kilometres apart and last seen), not a map: no map
-  SDK and no third-party tile requests.
-- Date ideas are a hand-written long-distance list; nothing is swiped.
-- Widget Studio sets a card colour (including the four paid looks once
-  owned) and an optional photo background per widget and adds it to the
-  home screen. Glance cannot load custom fonts.
+| Path | What it is |
+|---|---|
+| `lib/` | The Flutter app, one file per screen or service |
+| `lib/games/` | The Games tab: catalogue, shared board chrome, two phone sync, one file per board |
+| `server/` | The Rust backend, axum plus Postgres, self hosted |
+| `server/migrations/` | Schema and seed content, applied on boot |
+| `android/.../widgets/` | The ten Glance home screen widgets |
+| `docs/product-spec.md` | The feature spec and the pinned design language |
+| `DESIGN.md` | The design tokens as built |
+| `docs/security-audit-2026-12-15.md` | The audit the code is written against |
 
-## Deploy the server
+Fonts are Cabinet Grotesk for display and Switzer for UI, both under the
+Fontshare free licence; the licence files ship in `assets/licenses/`.
 
-`server/HANDOVER.md` is the whole procedure: box hardening, secrets, Docker
-Compose or systemd, Caddy, the functional checklist, backup and restore,
-rollback. Read it before touching the box, and deploy the server before
-installing an APK that talks to it: migration 0005 adds the anniversary,
-last-seen, location and drawings endpoints; migration 0007 adds sealed setup
-storage and character data for Battleship and Guess Who. The app also needs a
-server that sends `together_since` and `days_together` from `/v1/me`.
-
-## No tests, on purpose (one exception)
+## Tests
 
 The owner's ruling: tests written by the person who wrote the code confirm
-bias rather than prove anything. Verify by running the real app and the real
+bias rather than prove anything. Verify against the real app and the real
 service instead. Do not add a test suite or a CI test step.
 
-The exception the owner asked for is the Love Coins economy backend:
-`server/tests/economy.rs` covers duplicate rewards, caps, concurrent
-purchases, insufficient funds, promise refunds and dual-partner rewards
-against a real Postgres:
+The one exception asked for is the Love Coins economy, which runs against a
+real Postgres:
 
 ```bash
 cd server

@@ -1,8 +1,8 @@
 # Birdhouse server
 
 Private backend for two people. No pricing, no ads, no analytics, no
-session replay. Rust (axum 0.8) + Postgres, runs on Umar's US VPS behind
-Caddy. Deploying it is `HANDOVER.md`'s job; this file is the map.
+session replay. Rust (axum 0.8) + Postgres, runs on one VPS behind Caddy.
+Deploying it is `docker compose`'s job; this file is the map.
 
 ## Shape
 
@@ -235,8 +235,8 @@ into the room, to everyone but the actor. 16KB max message,
 
 ## Configuration
 
-Environment only; see `.env.example` for names and `HANDOVER.md` for
-deploy. Optional integrations degrade gracefully: no
+Environment only; see `.env.example` for names; `docker compose up -d`
+deploys. Optional integrations degrade gracefully: no
 `FCM_SERVICE_ACCOUNT_FILE` means no push, missing `R2_MEDIA_*` means
 media endpoints answer 503. Startup logs say which are enabled.
 
@@ -244,16 +244,15 @@ media endpoints answer 503. Startup logs say which are enabled.
 
 Needs Postgres. `DATABASE_URL=postgres://... cargo run` applies
 migrations on boot and binds `BIND_ADDR` (default `127.0.0.1:8080`).
-No test suite, by the owner's decision (see HANDOVER.md): verify by
-running the real service against a real Postgres and walking the
-HANDOVER.md checklist.
+No test suite, by the owner's decision, with one exception:
+`tests/economy.rs` runs against a real Postgres (command in the root
+README). Otherwise verify by running the real service and walking the
+deploy checklist.
 
 ## Not built yet (deliberate)
 
-- Saved drawings gallery on the server is done (`/v1/drawings`); date-idea
-  swiping still has no server shape: the app shows a hand-written list.
-- The other sixteen boards remain local pass-and-play games and do not sync
-  through `/v1/games`.
+- Every board syncs through `/v1/games` or the socket relay; none are
+  local only.
 - Live Distance is text only: no map tile service, no third-party SDK.
 - One house per user for life no longer holds: unlink ends and deletes the
   house, so a partner can pair again.
