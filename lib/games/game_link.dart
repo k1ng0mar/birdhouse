@@ -235,7 +235,7 @@ class GameLink extends ChangeNotifier {
   /// other, and a conflict re-syncs instead of overwriting a newer board.
   Future<bool> saveState(Map<String, dynamic> next) {
     final result = _stateQueue.then((_) => _saveState(next));
-    _stateQueue = result.then((_) {});
+    _stateQueue = result.then((_) {}, onError: (_) {});
     return result;
   }
 
