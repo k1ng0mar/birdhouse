@@ -17,13 +17,18 @@ Deploying it is `docker compose`'s job; this file is the map.
 - `src/sealed_games.rs` server-owned Battleship and Guess Who rules. Unrevealed
   fleets and character picks live in `game_secrets`, never in public state or
   turn logs.
+- `src/ideas.rs` the date-idea deck, votes, automatic bucket matches and
+  AI-written batches; `src/ai.rs` the optional OpenAI-compatible client.
+- `src/advent.rs` the shared December doors.
 - `src/media.rs` R2 presigning: SigV4 implemented directly, private
   bucket, one exact key per URL, content-length/type bound into the
   upload signature (audit M1).
 - `src/push.rs` FCM wake-up sender: OAuth2 JWT-bearer grant (RS256 via
   ring), data-only messages, type + opaque id payload (audit M2).
 - `src/ws.rs` WebSocket presence + canvas stroke/text relay + live-game
-  relay.
+  relay. `src/live.rs` adds the changed events for every write: after any
+  successful non-GET, the partner's open sockets get
+  `{type: "changed", topic, id}` for the one thing that moved.
 - `src/security.rs` Argon2id, tokens, codes, lockout, rate limiter,
   sealed-answer rule, in-sync score, push payload shape.
 - `src/streak.rs` freeze/repair state machine + per-partner timezone
@@ -123,12 +128,17 @@ row per partner, overwritten, deleted when sharing is switched off). `PUT`
 takes `{lat, lng}` with range checks and a 240/hour limit; `GET` returns
 the partner's latest point and `updated_at`, or null.
 
-Date ideas: `GET /v1/ideas/state` returns the house's votes as
-`{votes: {idea: {me, partner}}}`; an idea appears once either partner
-voted on it. `POST /v1/ideas/vote` `{idea, liked}` overwrites my vote and
-answers with the same map. `idea` is an opaque client-chosen id, 1-64
-chars, never checked against content; a match is an idea with both sides
-true, derived in the client. 600 votes/hour/user.
+Date ideas: `GET /v1/ideas` returns the deck (the five shared seed ideas
+plus any written for this house) with both partners' votes.
+`POST /v1/ideas/vote` `{idea, liked}` overwrites my vote; when the vote
+makes a match, the bucket item is inserted once, tied to the idea.
+`POST /v1/ideas/more` asks the AI endpoint for a batch for this house
+(8 a day), sending it idea text only. `GET /v1/ideas/state` stays for
+older clients. 600 votes/hour/user.
+
+Advent: `GET /v1/advent` returns the house's opened doors; `POST
+/v1/advent/{day}/open` opens a December day, and `POST
+/v1/advent/{day}/done` marks it done, both visible on both phones.
 
 Love Coins (economy): `GET /v1/economy` (read-only: balances you/partner/
 house, the three levels you/partner/Pip with XP, into-level and title, Pip's
@@ -237,7 +247,9 @@ into the room, to everyone but the actor. 16KB max message,
 Environment only; see `.env.example` for names; `docker compose up -d`
 deploys. Optional integrations degrade gracefully: no
 `FCM_SERVICE_ACCOUNT_FILE` means no push, missing `R2_MEDIA_*` means
-media endpoints answer 503. Startup logs say which are enabled.
+media endpoints answer 503, and no `AI_BASE_URL` means new-idea requests
+answer 503 while the deck keeps its own ideas. Startup logs say which
+are enabled.
 
 ## Run locally
 
