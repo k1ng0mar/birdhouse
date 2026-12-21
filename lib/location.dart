@@ -5,7 +5,7 @@ import 'package:geolocator/geolocator.dart';
 
 import 'api_client.dart';
 
-/// Location sharing on this phone (audit M4: latest point only, overwritten
+/// Distance (location sharing) on this phone (audit M4: latest point only, overwritten
 /// on the server, deleted when switched off). Off by default, and the
 /// permission is asked in context when the toggle is turned on, never on
 /// launch.

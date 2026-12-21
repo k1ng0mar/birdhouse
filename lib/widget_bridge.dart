@@ -16,7 +16,7 @@ enum BirdhouseWidgetKind {
     'plans-countdown',
     'Plans Countdown',
   ),
-  liveDistance('LiveDistanceReceiver', 'live-distance', 'Live Distance'),
+  liveDistance('LiveDistanceReceiver', 'live-distance', 'Distance'),
   memories('MemoriesReceiver', 'memories', 'Memories'),
   daysCompact('DaysCompactReceiver', 'days-compact', 'Days Compact');
 

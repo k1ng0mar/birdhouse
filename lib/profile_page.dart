@@ -112,7 +112,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       if (!on) _distanceKm = null;
     });
     if (value && !on) {
-      _toast('Location permission is needed to share where you are.');
+      _toast('Distance needs location permission on this phone.');
     }
     if (on) await _loadDistance();
   }
@@ -395,7 +395,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               const SizedBox(height: 8),
               Text(
                 km == null
-                    ? 'Location sharing is off on one of your phones.'
+                    ? 'Distance is off for one of you.'
                     : '${km.round()} km apart right now',
                 style: Nest.ui(
                   15,
@@ -622,7 +622,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ),
         ),
         _Row(
-          label: 'Location sharing',
+          label: 'Distance',
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

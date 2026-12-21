@@ -240,7 +240,7 @@ class LiveDistanceWidget : BirdhouseWidget("live-distance") {
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
         val sub = when {
-            data.distanceKm < 0 -> "Location sharing is off"
+            data.distanceKm < 0 -> "Distance is off"
             data.partnerSeenAtMs <= 0L -> "No last seen yet"
             data.hideText -> "${data.partnerName} saw it"
             else -> "${data.partnerName} seen ${relativeTime(data.partnerSeenAtMs)}"
