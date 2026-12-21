@@ -106,6 +106,10 @@ class GameLink extends ChangeNotifier {
   StreamSubscription<Map<String, dynamic>>? _ws;
   Timer? _poll;
 
+  /// A turn shown from the mover's socket preview before the server's
+  /// copy arrived; the next sync reads the move log for it.
+  bool _logBehind = false;
+
   String get status => _status;
   bool get myTurn => _myTurn && _status == 'active';
   int get version => _version;
@@ -133,6 +137,11 @@ class GameLink extends ChangeNotifier {
 
   void _listen() {
     _ws = api.wsEvents().listen((msg) {
+      // A reconnect may have missed a turn: read the board again.
+      if (msg['type'] == 'connected') {
+        unawaited(sync());
+        return;
+      }
       if (msg['type'] != 'game') return;
       final payload = msg['payload'] as Map<String, dynamic>? ?? const {};
       if (payload['game_id'] != id) return;
@@ -143,8 +152,14 @@ class GameLink extends ChangeNotifier {
         onLive?.call(live);
         return;
       }
+      final commit = payload['commit'];
+      if (commit is Map<String, dynamic>) {
+        _applyCommit(commit);
+        return;
+      }
       unawaited(sync());
     });
+
     // The socket covers an open app; this catches anything it missed while
     // the phone slept, and idles once the game is mine or over.
     _poll = Timer.periodic(const Duration(seconds: 4), (_) {
@@ -169,6 +184,18 @@ class GameLink extends ChangeNotifier {
     bool bookkeeping = false,
   }) async {
     if (!myTurn && !bookkeeping) return false;
+    if (action == null && !bookkeeping) {
+      // The partner's board takes over the moment the piece lands: the
+      // whole next state rides the socket ahead of the HTTP round trip,
+      // and the server's copy confirms it a beat later.
+      api.wsSend('game', {
+        'game_id': id,
+        'commit': {'state': next, 'version': _version + 1},
+      });
+      _myTurn = false;
+      _state = next;
+      notifyListeners();
+    }
     try {
       final res = await api.gameTurn(
         id,
@@ -249,6 +276,24 @@ class GameLink extends ChangeNotifier {
     _adopt(g);
   }
 
+  /// The partner's turn as previewed on the socket. Only a preview that
+  /// follows the version this phone holds is taken; anything else waits
+  /// for the server's copy.
+  void _applyCommit(Map<String, dynamic> commit) {
+    final next = commit['state'];
+    final version = (commit['version'] as num?)?.toInt();
+    if (next is! Map<String, dynamic> || version != _version + 1) {
+      unawaited(sync());
+      return;
+    }
+    if (_closed || over || _myTurn) return;
+    _state = next;
+    _version = version!;
+    _myTurn = true;
+    _logBehind = true;
+    notifyListeners();
+  }
+
   /// Re-reads the game and catches up the move log. The socket and the poll
   /// timer call this; a sync that finds nothing new changes nothing.
   Future<void> sync() async {
@@ -256,8 +301,13 @@ class GameLink extends ChangeNotifier {
     _syncing = true;
     try {
       final g = await api.gameGet(id);
-      if (g.version != _version || g.status != _status) {
-        _adopt(g);
+      final moved =
+          g.version != _version ||
+          g.status != _status ||
+          g.myTurn != _myTurn;
+      if (moved) _adopt(g);
+      if (moved || _logBehind) {
+        _logBehind = false;
         await _pullTurns();
       }
     } on ApiException catch (e) {

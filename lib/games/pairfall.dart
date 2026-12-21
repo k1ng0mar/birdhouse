@@ -92,6 +92,45 @@ class _PairfallState extends State<PairfallPage> {
     if (link == null) return;
     _load();
     link.addListener(_onLink);
+    link.onLive = _onPartnerPiece;
+  }
+
+  /// The placer's falling piece, streamed while it moves so the watching
+  /// phone sees the same fall instead of a frozen spawn.
+  void _onPartnerPiece(Map<String, dynamic> live) {
+    final link = _link;
+    if (!mounted || link == null || link.myTurn || _over) return;
+    final piece = live['piece'];
+    if (piece is! List) return;
+    final cells = [
+      for (final p in piece)
+        if (p is List && p.length >= 2)
+          ((p[0] as num).toInt(), (p[1] as num).toInt()),
+    ];
+    final px = (live['px'] as num?)?.toInt() ?? _px;
+    final py = (live['py'] as num?)?.toInt() ?? _py;
+    // Read as data: a frame that would sit outside the well is ignored.
+    final inside = cells.every(
+      (c) => px + c.$2 >= 0 && px + c.$2 < _cols && py + c.$1 < _rows,
+    );
+    if (cells.isEmpty || !inside) return;
+    setState(() {
+      _piece = cells;
+      _px = px;
+      _py = py;
+    });
+  }
+
+  void _streamPiece() {
+    final link = _link;
+    if (link == null || !link.myTurn || _over) return;
+    link.sendLive({
+      'piece': [
+        for (final (r, c) in _piece) [r, c],
+      ],
+      'px': _px,
+      'py': _py,
+    });
   }
 
   void _onLink() {
@@ -281,8 +320,8 @@ class _PairfallState extends State<PairfallPage> {
 
   void _tick() {
     if (_over || _paused || !mounted) return;
-    // shortcut: only the turn's phone runs gravity, so the partner's copy
-    // waits at the spawn; relay per tick if watching the fall matters.
+    // Only the placer's phone runs gravity; the other one draws the
+    // frames it streams (_onPartnerPiece).
     if (_link != null && !_link!.myTurn) return;
     var locked = false;
     setState(() {
@@ -293,7 +332,11 @@ class _PairfallState extends State<PairfallPage> {
         locked = true;
       }
     });
-    if (locked) _dispatch();
+    if (locked) {
+      _dispatch();
+    } else {
+      _streamPiece();
+    }
   }
 
   void _lock() {
@@ -333,6 +376,7 @@ class _PairfallState extends State<PairfallPage> {
     setState(() {
       if (!_collides(_piece, _px + dx, _py)) _px += dx;
     });
+    _streamPiece();
   }
 
   void _rotate() {
@@ -350,6 +394,7 @@ class _PairfallState extends State<PairfallPage> {
         }
       }
     });
+    _streamPiece();
   }
 
   void _drop() {
