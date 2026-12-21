@@ -2,9 +2,9 @@
 
 A private app for two people in a long distance relationship. One shared
 house: the days you have together, a Daily Spark each morning, love notes,
-a drawing canvas you both draw on at once, forty two quiz packs, twenty two
-player boards, shared plans and memories, and ten widgets that sit on your
-home screen.
+a drawing canvas you both draw on at once, forty two quiz packs, twenty
+boards for two players, shared plans and memories, and ten widgets that sit
+on your home screen.
 
 Built for one couple, at the standard of something you would ship. No ads,
 no analytics, no trackers, no session replay. There is no email address and
