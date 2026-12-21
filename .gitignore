@@ -60,3 +60,12 @@ google-services.json
 # Agent tooling (machine-specific, not project material)
 .gemini/
 .impeccable/
+
+# Non-Android platform scaffolding. The Flutter tool regenerates these
+# directories on every run, so they are build output, not source. This
+# project is Android only.
+/ios/
+/macos/
+/windows/
+/linux/
+/web/

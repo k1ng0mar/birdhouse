@@ -175,9 +175,9 @@ the file across) and pair once.
 Fonts are Cabinet Grotesk for display and Switzer for UI, both under the
 Fontshare free licence; the licence files ship in `assets/licenses/`.
 
-Only `android/` is supported. The `ios/`, `macos/`, `windows/`, `linux/` and
-`web/` directories are untouched Flutter template, left in place so the
-tooling recognises the project. Nothing builds or tests them.
+Android only. There are no `ios/`, `macos/`, `windows/`, `linux/` or `web/`
+directories; the app guards on `TargetPlatform.android` and nothing else is
+built or tested.
 
 ## Tests and CI
 
