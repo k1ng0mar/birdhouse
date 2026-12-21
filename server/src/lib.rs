@@ -1,5 +1,6 @@
 #![allow(clippy::type_complexity)] // sqlx row tuples
 
+pub mod advent;
 pub mod ai;
 pub mod economy;
 pub mod error;
@@ -257,6 +258,9 @@ pub fn router(state: AppState) -> Router {
             get(house::media_get).delete(house::media_delete),
         )
         .route("/v1/ideas/state", get(house::ideas_state))
+        .route("/v1/advent", get(advent::get))
+        .route("/v1/advent/{day}/open", post(advent::open))
+        .route("/v1/advent/{day}/done", post(advent::done))
         .route("/v1/ideas", get(ideas::list))
         .route("/v1/ideas/vote", post(ideas::vote))
         .route("/v1/ideas/more", post(ideas::more))

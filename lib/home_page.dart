@@ -91,6 +91,7 @@ class _HomePageState extends State<HomePage> {
         if (mounted) setState(() => _plan = pool.isEmpty ? null : pool.first);
       }),
       _guard(_loadYourTurn),
+      if (Seasonal.inSeason()) Advent.load(),
     ]);
     if (mounted) setState(() => _loaded = true);
   }

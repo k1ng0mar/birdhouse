@@ -277,6 +277,16 @@ Widget _dotsBoxesPageLinked(GameLink link) => DotsBoxesPage(link: link);
 
 final _gameByKind = {for (final g in _games) g.kind: g};
 
+/// Opens a fresh board of [kind] from outside Games (an advent door):
+/// like a tile tap, it invites the partner as it opens.
+Future<void> startGameKind(BuildContext context, String kind) async {
+  final game = _gameByKind[kind];
+  if (game == null) return;
+  await Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (_) => game.page()));
+}
+
 /// The tile name for a server game kind, for lines outside Games.
 String gameTitle(String kind) => _gameByKind[kind]?.name ?? 'A game';
 

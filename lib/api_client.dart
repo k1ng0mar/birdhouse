@@ -64,7 +64,7 @@ class ApiException implements Exception {
     'invalid_action' => 'That action is not valid.',
     'version_conflict' => 'That board moved on already. Catching up.',
     'not_your_turn' => 'Your partner is still taking their turn.',
-    'no_partner' => 'Pair up first, then play from two phones.',
+    'no_partner' => 'Pair up with your partner first.',
     'state_too_large' => 'That board is too big to sync.',
     'move_too_large' => 'That move is too big to send.',
     'invalid_fleet' => 'Each ship needs a straight, non-overlapping placement.',
@@ -85,7 +85,10 @@ class ApiException implements Exception {
     'invalid_map' => 'Pick a map from the three Maze Chase maps.',
     'invalid_role' => 'Pick Chase or Run for round one.',
     'too_many_inputs' => 'Too many moves were sent at once.',
-    'not_accepted' => 'Waiting for both phones to accept first.',
+    'door_shut' => 'That door has not opened yet.',
+    'ai_disabled' => 'New ideas need an AI address on your server.',
+    'ai_unavailable' => 'Could not write new ideas just now.',
+    'not_accepted' => 'Waiting for your partner to join.',
 
     'session_expired' ||
     'invalid_token' => 'Your session ended. Sign in again.',
@@ -254,6 +257,27 @@ class DateIdea {
     partner: j['partner'] as bool? ?? false,
     iVoted: j['i_voted'] as bool? ?? false,
     partnerVoted: j['partner_voted'] as bool? ?? false,
+  );
+}
+
+/// The house's advent calendar: which doors are open, and which the two
+/// of you did.
+class AdventState {
+  final int year;
+  final Map<int, ({bool openedByMe, bool done, bool doneByMe})> doors;
+  const AdventState(this.year, this.doors);
+
+  factory AdventState.fromJson(Map<String, dynamic> j) => AdventState(
+    (j['year'] as num?)?.toInt() ?? DateTime.now().year,
+    {
+      for (final d in (j['doors'] as List? ?? const []))
+        if (d is Map<String, dynamic>)
+          (d['day'] as num).toInt(): (
+            openedByMe: d['opened_by_me'] as bool? ?? false,
+            done: d['done'] as bool? ?? false,
+            doneByMe: d['done_by_me'] as bool? ?? false,
+          ),
+    },
   );
 }
 
@@ -1424,6 +1448,18 @@ class BirdhouseApi {
   Future<IdeaDeck> ideaVote(String idea, bool liked) async => IdeaDeck.fromJson(
     await _call('POST', '/v1/ideas/vote', body: {'idea': idea, 'liked': liked}),
   );
+
+  /// This December's shared advent doors.
+  Future<AdventState> advent() async =>
+      AdventState.fromJson(await _call('GET', '/v1/advent'));
+
+  Future<AdventState> adventOpen(int day) async =>
+      AdventState.fromJson(await _call('POST', '/v1/advent/$day/open'));
+
+  Future<AdventState> adventDone(int day, {bool done = true}) async =>
+      AdventState.fromJson(
+        await _call('POST', '/v1/advent/$day/done', body: {'done': done}),
+      );
 
   /// Asks the server's AI for a few new ideas for this house.
   Future<IdeaDeck> ideasMore() async =>

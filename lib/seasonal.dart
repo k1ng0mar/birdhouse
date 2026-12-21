@@ -2,20 +2,28 @@
 /// twenty-four doors, the snowfall and the ice-blue streak flame.
 ///
 /// The season is December alone, so every piece here keys off
-/// [Seasonal.inSeason] and is absent the rest of the year. Nothing here
-/// talks to the server: opening a door is local, and the opened days are
-/// stored on this phone under the year they belong to.
+/// [Seasonal.inSeason] and is absent the rest of the year. The doors are
+/// shared: the server keeps which are open and which the two of you did
+/// (/v1/advent), so both phones show the same calendar. Each door has
+/// something to do: answer it as a note, put it on the bucket list,
+/// start the game it names, or mark it done.
 library;
 
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'api_client.dart';
+import 'draw_page.dart';
+import 'feel.dart';
+import 'games/games_page.dart';
+import 'live.dart';
+import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// The twenty-four doors in day order: entry 0 is door 1. Kinds are the
@@ -48,6 +56,36 @@ const adventDoors = <(String, String)>[
   ('Mini quiz', 'What is your wish for us this new year?'),
 ];
 
+/// What a door asks the house to do, by door (entry 0 is door 1).
+enum AdventAction { answer, gesture, bucket, game, draw }
+
+const adventActions = <(AdventAction, String?)>[
+  (AdventAction.answer, null),
+  (AdventAction.gesture, null),
+  (AdventAction.bucket, null),
+  (AdventAction.game, 'four_in_a_row'),
+  (AdventAction.answer, null),
+  (AdventAction.answer, null),
+  (AdventAction.bucket, null),
+  (AdventAction.game, '2048'),
+  (AdventAction.answer, null),
+  (AdventAction.gesture, null),
+  (AdventAction.bucket, null),
+  (AdventAction.draw, null),
+  (AdventAction.answer, null),
+  (AdventAction.gesture, null),
+  (AdventAction.bucket, null),
+  (AdventAction.game, 'crushwords'),
+  (AdventAction.answer, null),
+  (AdventAction.gesture, null),
+  (AdventAction.bucket, null),
+  (AdventAction.gesture, null),
+  (AdventAction.answer, null),
+  (AdventAction.gesture, null),
+  (AdventAction.bucket, null),
+  (AdventAction.answer, null),
+];
+
 /// The season gate and the one colour it brings (spec 13).
 abstract final class Seasonal {
   /// Ice blue: the streak flame wears it through December.
@@ -63,23 +101,15 @@ abstract final class Seasonal {
   static Color flameText() => inSeason() ? iceDeep : Nest.citronDeep;
 }
 
-/// Opening doors, local to this phone. The stored value reads
-/// "2026:3,7,12", so a new December starts empty instead of inheriting
-/// last year's doors.
+/// The shared calendar, cached here so Home's card and the page agree.
 abstract final class Advent {
-  static const _storage = FlutterSecureStorage();
-  static const _key = 'advent_opened';
+  static final ValueNotifier<AdventState?> state = ValueNotifier(null);
 
-  static final Set<int> _opened = {};
+  static int get openCount => state.value?.doors.length ?? 0;
 
-  /// True once the stored value has been read (or was absent). A failed
-  /// read never gets overwritten by a partial set, so a broken keystore
-  /// costs this session's doors rather than last week's.
-  static bool _read = false;
+  static bool isOpen(int day) => state.value?.doors.containsKey(day) ?? false;
 
-  static int get openCount => _opened.length;
-
-  static bool isOpen(int day) => _opened.contains(day);
+  static bool isDone(int day) => state.value?.doors[day]?.done ?? false;
 
   /// Whether the door for [day] can be opened at [now]: a day that has
   /// not arrived stays shut.
@@ -88,45 +118,20 @@ abstract final class Advent {
     return Seasonal.inSeason(d) && day >= 1 && day <= 24 && day <= d.day;
   }
 
-  /// Reads the saved days from the phone. Anything unreadable leaves the
-  /// doors open for this session only.
+  /// Reads the house's doors. Kept from main() for the old call site;
+  /// nothing is stored on the phone any more.
   static Future<void> load() async {
+    if (!api.configured || !Couple.paired || !Seasonal.inSeason()) return;
     try {
-      final raw = await _storage.read(key: _key);
-      _read = true;
-      if (raw == null) return;
-      final parts = raw.split(':');
-      if (parts.length != 2 || int.tryParse(parts[0]) != DateTime.now().year) {
-        return;
-      }
-      for (final part in parts[1].split(',')) {
-        final day = int.tryParse(part);
-        if (day != null && day >= 1 && day <= 24) _opened.add(day);
-      }
+      state.value = await api.advent();
     } catch (_) {
-      // No keystore on this platform: the set stays as this session left it.
-    }
-  }
-
-  /// Records a door as opened. The day joins the set before the write, so
-  /// the UI can show it even when storage fails.
-  static Future<void> open(int day) async {
-    assert(day >= 1 && day <= 24);
-    _opened.add(day);
-    if (!_read) return;
-    try {
-      await _storage.write(
-        key: _key,
-        value: '${DateTime.now().year}:${_opened.join(',')}',
-      );
-    } catch (_) {
-      // The door stays open for this session; the next launch re-reads.
+      // Offline: the calendar shows what it last knew.
     }
   }
 }
 
 /// The advent calendar: twenty-four doors in a grid. Today's and past
-/// days open, future days stay shut, and every opening is local.
+/// days open, future days stay shut. Opening and doing are shared.
 class AdventPage extends StatefulWidget {
   const AdventPage({super.key});
 
@@ -135,53 +140,214 @@ class AdventPage extends StatefulWidget {
 }
 
 class _AdventPageState extends State<AdventPage> {
-  void _tap(int day) {
+  StreamSubscription<LiveChange>? _live;
+
+  @override
+  void initState() {
+    super.initState();
+    Advent.state.addListener(_redraw);
+    unawaited(Advent.load());
+    _live = Live.watch({'advent'}, (_) => Advent.load());
+  }
+
+  @override
+  void dispose() {
+    Advent.state.removeListener(_redraw);
+    _live?.cancel();
+    super.dispose();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _run(Future<AdventState> Function() call) async {
+    try {
+      Advent.state.value = await call();
+    } on ApiException catch (e) {
+      if (mounted) showToast(context, e.message);
+    }
+  }
+
+  Future<void> _tap(int day) async {
     if (!Advent.canOpen(day)) {
+      Feel.play(Sfx.error, haptic: false);
+      Feel.buzz(Buzz.tick);
       showToast(context, 'Door $day opens on $day December.');
       return;
     }
-    final (kind, text) = adventDoors[day - 1];
     if (!Advent.isOpen(day)) {
-      unawaited(Advent.open(day));
-      setState(() {});
+      Feel.play(Sfx.open, buzzAs: Buzz.double);
+      if (api.configured && Couple.paired) {
+        unawaited(_run(() => api.adventOpen(day)));
+      }
+    } else {
+      Feel.play(Sfx.tap);
     }
-    _showDoor(day, kind, text);
+    await _showDoor(day);
   }
 
-  void _showDoor(int day, String kind, String text) {
-    final colors = context.theme.colors;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text('Door $day'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                kind.toUpperCase(),
-                style: Nest.ui(
-                  12,
-                  16,
-                  FontWeight.w700,
-                  color: colors.mutedForeground,
-                ).copyWith(letterSpacing: 1.1),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                text,
-                style: Nest.display(20, 26, FontWeight.w700),
-              ),
-            ],
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+  Future<void> _markDone(int day, {bool done = true}) async {
+    Feel.play(done ? Sfx.confirm : Sfx.toggle);
+    await _run(() => api.adventDone(day, done: done));
+  }
+
+  Future<void> _act(int day) async {
+    final (kind, text) = adventDoors[day - 1];
+    final (action, game) = adventActions[day - 1];
+    final nav = Navigator.of(context);
+    switch (action) {
+      case AdventAction.answer:
+        final answer = await promptSheet(
+          context,
+          title: text,
+          body:
+              'Your answer goes to ${_partner()} as a note, with the '
+              'question on top.',
+          hint: 'Your answer',
+          action: 'Send',
+          maxLength: 1500,
+          maxLines: 4,
+        );
+        if (answer == null || !mounted) return;
+        try {
+          await api.createNote('Door $day: $text\n\n$answer');
+          Feel.play(Sfx.send);
+          await _markDone(day);
+          if (mounted) showToast(context, 'Sent to ${_partner()}.');
+        } on ApiException catch (e) {
+          if (mounted) showToast(context, e.message);
+        }
+      case AdventAction.bucket:
+        try {
+          await api.createBucketItem(title: text);
+          await _markDone(day);
+          if (mounted) showToast(context, 'It is on your bucket list.');
+        } on ApiException catch (e) {
+          if (mounted) showToast(context, e.message);
+        }
+      case AdventAction.game:
+        if (game == null) return;
+        await _markDone(day);
+        if (mounted) await startGameKind(context, game);
+      case AdventAction.draw:
+        await _markDone(day);
+        if (!mounted) return;
+        await nav.push(
+          MaterialPageRoute(
+            builder: (context) => Scaffold(
+              backgroundColor: context.theme.colors.background,
+              body: const SafeArea(child: DrawPage()),
             ),
-          ],
-        ),
+          ),
+        );
+      case AdventAction.gesture:
+        await _markDone(day, done: !Advent.isDone(day));
+    }
+    // `kind` is the door's category, shown on the sheet.
+    assert(kind.isNotEmpty);
+  }
+
+  String _partner() =>
+      Couple.partnerName.isEmpty ? 'your partner' : Couple.partnerName;
+
+  Future<void> _showDoor(int day) {
+    final (kind, text) = adventDoors[day - 1];
+    final (action, game) = adventActions[day - 1];
+    final shared = api.configured && Couple.paired;
+    return showAppSheet<void>(
+      context,
+      builder: (sheet) => ValueListenableBuilder<AdventState?>(
+        valueListenable: Advent.state,
+        builder: (sheet, _, _) {
+          final colors = sheet.theme.colors;
+          final done = Advent.isDone(day);
+          final label = switch (action) {
+            AdventAction.answer => done ? 'Answer again' : 'Answer it',
+            AdventAction.bucket => 'Add to the bucket list',
+            AdventAction.game => 'Play ${gameTitle(game ?? '')}',
+            AdventAction.draw => 'Open the canvas',
+            AdventAction.gesture => done ? 'Not done yet' : 'We did it',
+          };
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Door $day, $kind',
+                  style: Nest.ui(
+                    15,
+                    20,
+                    FontWeight.w600,
+                    color: colors.mutedForeground,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  text,
+                  style: Nest.display(
+                    24,
+                    30,
+                    FontWeight.w800,
+                    color: colors.foreground,
+                  ),
+                ),
+                if (done) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle,
+                        size: 18,
+                        color: colors.foreground,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Done together',
+                        style: Nest.ui(
+                          14,
+                          18,
+                          FontWeight.w600,
+                          color: colors.foreground,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 22),
+                if (shared)
+                  AppButton(
+                    label,
+                    primary: !(action == AdventAction.gesture && done),
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      unawaited(_act(day));
+                    },
+                  ),
+                if (shared && action != AdventAction.gesture && !done) ...[
+                  const SizedBox(height: 10),
+                  AppButton(
+                    'Mark as done',
+                    primary: false,
+                    onTap: () => _markDone(day),
+                  ),
+                ],
+                if (!shared)
+                  Text(
+                    'Pair up to open doors together.',
+                    style: Nest.ui(
+                      14,
+                      19,
+                      FontWeight.w500,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -190,6 +356,8 @@ class _AdventPageState extends State<AdventPage> {
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
     final today = DateTime.now().day;
+    final doneCount =
+        Advent.state.value?.doors.values.where((d) => d.done).length ?? 0;
     return Scaffold(
       backgroundColor: colors.background,
       body: SafeArea(
@@ -231,10 +399,13 @@ class _AdventPageState extends State<AdventPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              '${Advent.openCount} of ${adventDoors.length} doors open',
+              'A door a day until the 24th, the same calendar on both '
+              'phones. Each one has something small for the two of you '
+              'to do: answer it, play it, plan it or just do it. '
+              '$doneCount of ${adventDoors.length} done so far.',
               style: Nest.ui(
-                14,
-                19,
+                15,
+                21,
                 FontWeight.w500,
                 color: colors.mutedForeground,
               ),
@@ -259,9 +430,11 @@ class _AdventPageState extends State<AdventPage> {
   }
 
   /// Shut doors sit quiet, ready doors take the inverting fill, opened
-  /// doors keep the page colour behind a border and a check.
+  /// doors keep the page colour behind a border, and done doors carry a
+  /// check.
   Widget _door(int day, int today, FColors colors) {
     final opened = Advent.isOpen(day);
+    final done = Advent.isDone(day);
     final ready = !opened && day <= today;
     final ink = ready
         ? colors.background
@@ -273,12 +446,15 @@ class _AdventPageState extends State<AdventPage> {
       behavior: HitTestBehavior.opaque,
       child: Semantics(
         button: true,
-        label: opened
+        label: done
+            ? 'Door $day, done'
+            : opened
             ? 'Door $day, opened'
             : day <= today
             ? 'Door $day, open it'
             : 'Door $day, opens $day December',
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
           decoration: BoxDecoration(
             color: ready
                 ? colors.foreground
@@ -286,7 +462,9 @@ class _AdventPageState extends State<AdventPage> {
                 ? colors.background
                 : colors.muted,
             borderRadius: BorderRadius.circular(16),
-            border: opened ? Border.all(color: colors.border, width: 1.5) : null,
+            border: opened
+                ? Border.all(color: colors.border, width: 1.5)
+                : null,
           ),
           alignment: Alignment.center,
           child: Column(
@@ -296,9 +474,9 @@ class _AdventPageState extends State<AdventPage> {
                 '$day',
                 style: Nest.display(22, 26, FontWeight.w800, color: ink),
               ),
-              if (opened) ...[
+              if (done) ...[
                 const SizedBox(height: 2),
-                Icon(Icons.check, size: 14, color: colors.mutedForeground),
+                Icon(Icons.check, size: 14, color: colors.foreground),
               ],
             ],
           ),
@@ -319,14 +497,18 @@ class SeasonalCard extends StatelessWidget {
     final colors = context.theme.colors;
     final day = DateTime.now().day;
     final ready = day <= 24;
-    final title = ready ? 'Door $day is ready' : 'All 24 doors are open';
+    final title = ready
+        ? (Advent.isOpen(day)
+              ? 'Advent door $day is open'
+              : 'Advent door $day is ready')
+        : 'Every advent door is open';
     final sub = ready
-        ? 'One door a day, opened together'
-        : 'Catch up on any you missed';
+        ? 'Something small for the two of you today.'
+        : 'Catch up on any you missed.';
     return GestureDetector(
-      onTap: () => Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const AdventPage())),
+      onTap: () =>
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const AdventPage())),
       behavior: HitTestBehavior.opaque,
       child: Container(
         padding: const EdgeInsets.all(20),
@@ -354,16 +536,6 @@ class SeasonalCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'ADVENT CALENDAR',
-                    style: Nest.ui(
-                      12,
-                      16,
-                      FontWeight.w700,
-                      color: colors.mutedForeground,
-                    ).copyWith(letterSpacing: 1.2),
-                  ),
-                  const SizedBox(height: 4),
                   Text(
                     title,
                     style: Nest.ui(
@@ -506,7 +678,11 @@ class _SnowPainter extends CustomPainter {
   final List<_Flake> flakes;
   final Color color;
 
-  _SnowPainter({required this.phase, required this.flakes, required this.color});
+  _SnowPainter({
+    required this.phase,
+    required this.flakes,
+    required this.color,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -516,7 +692,8 @@ class _SnowPainter extends CustomPainter {
       final seconds = phase * 24;
       final y = ((seconds * flake.speed + flake.y) % 1) * size.height;
       final x =
-          flake.x * size.width + math.sin(phase * math.pi * 4 + flake.phase) * flake.sway;
+          flake.x * size.width +
+          math.sin(phase * math.pi * 4 + flake.phase) * flake.sway;
       paint.color = color.withValues(alpha: flake.alpha);
       canvas.drawCircle(Offset(x, y), flake.radius, paint);
     }
