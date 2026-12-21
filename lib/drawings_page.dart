@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'live.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'ui_kit.dart';
@@ -20,11 +23,19 @@ class _DrawingsPageState extends State<DrawingsPage> {
   List<Drawing>? _drawings;
   String? _error;
   bool _busy = false;
+  StreamSubscription<LiveChange>? _live;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _live = Live.watch({'drawings'}, (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _live?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
