@@ -20,16 +20,16 @@ void main() {
   });
 
   test('real names win over the fallback', () {
-    Couple.selfName = 'Umar';
+    Couple.selfName = 'Alex';
     Couple.partnerName = 'Faruk';
-    expect(gamePlayerName(0), 'Umar');
+    expect(gamePlayerName(0), 'Alex');
     expect(gamePlayerName(1), 'Faruk');
   });
 
   test('one filled seat does not leak into the other', () {
-    Couple.selfName = 'Umar';
+    Couple.selfName = 'Alex';
     Couple.partnerName = '';
-    expect(gamePlayerName(0), 'Umar');
+    expect(gamePlayerName(0), 'Alex');
     expect(gamePlayerName(1), 'Partner');
   });
 }

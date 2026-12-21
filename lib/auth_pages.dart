@@ -13,7 +13,7 @@ import 'widgets.dart';
 
 /// Auth: username + password is the whole account. No email, no PIN.
 ///
-/// Screens follow couples-app-design/login.html: sign in, create account
+/// Screens: sign in, create account
 /// (step 1), recovery code (step 2), pairing invite (step 3), and the
 /// new-device restore variant of sign in.
 ///

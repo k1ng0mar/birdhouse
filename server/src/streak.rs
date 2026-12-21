@@ -1,4 +1,4 @@
-//! Streak freeze/repair (Umar, 2026-12-15): bank a freeze every 7 days
+//! Streak freeze/repair (2026-12-15): bank a freeze every 7 days
 //! together, max 2; Pip auto-uses a freeze on a missed day; otherwise the
 //! next day is a repair window (Spark from both + one shared action).
 //! A streak day completes when both partners answered that day's Spark.

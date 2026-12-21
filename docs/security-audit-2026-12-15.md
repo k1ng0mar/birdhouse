@@ -118,8 +118,8 @@ server-side after upload before the object is shown to the partner.
 ### M2. Firebase push payload and keys (design, medium)
 
 FCM data payloads transit Google infrastructure and can surface on lock
-screens. A payload containing "Leo: saved you the last mango" leaks the note
-to Google and to anyone holding the phone. The FCM service-account key on
+screens. A payload carrying the note's own text leaks it to Google and to
+anyone holding the phone. The FCM service-account key on
 the VPS can send pushes to every device if stolen.
 
 Fix: payload carries only a type and an opaque id ("note", "spark",
@@ -143,7 +143,7 @@ from that data with no auth.
 
 Fix: treat widget data as public-on-device: cap what widgets show (note text
 is the point, but make it a setting, with a "hide note text" option that
-shows only "Leo left you a note"), never put tokens or location in widget
+shows only "your partner left you a note"), never put tokens or location in widget
 shared data, exclude widget prefs from Android backup (see L2), and offer a
 biometric app lock for opening the app itself. This is a product choice as
 much as a security one; the default should favour the couple's privacy story.
@@ -160,7 +160,7 @@ table; round or truncate precision to what the feature needs (distance and
 city, not metres); off means the client stops sending and the server deletes
 the stored point; location never in push payloads, logs, or widgets; the
 permission ask happens in context with a plain explanation, matching the
-borrowings doc. Distance between partners can be computed server-side from
+privacy stance in the README. Distance between partners can be computed server-side from
 the two latest points and only the distance shared, if exact position is not
 a feature.
 
@@ -202,7 +202,7 @@ upgrade, run `flutter pub outdated` monthly, prefer fewer plugins, and check
 each plugin's permissions in the merged manifest after adding it. No
 dependency currently shows a known advisory from source inspection alone;
 a proper OSV check against the lockfile is worth doing before first release
-(it sends package names and versions to OSV, so it needs Umar's go-ahead).
+(it sends package names and versions to OSV, so it needs the owner's go-ahead).
 
 ### M7. Abuse and availability on a two-person backend (design, medium)
 
@@ -244,11 +244,10 @@ rotation hassle. Pinning is optional for a private app; strict TLS is not.
 
 ### L4. Demo data and the pairing gate (repo, low)
 
-lib/demo_data.dart holds the fictional Maya/Leo data, clearly placeholder,
-no real personal data. Risk is only shipping it: a build that still reads
-Demo shows fake data and, worse, the current gate pairs on any tap. Fix:
-gate demo data behind a debug flag or delete it when real state lands, and
-add a release checklist item. No hardcoded credentials, API keys, or secrets
+Resolved: lib/demo_data.dart has been deleted and no build reads Demo any
+more. A configured build ships with no placeholder state, and pairing
+requires a real account with a real invite code. Verified by scanning the
+release APK for every demo marker. No hardcoded credentials, API keys, or secrets
 were found anywhere in the tree or git history; .gitignore covers build
 output but should gain .env*, *.jks, key.properties before secrets exist
 near the repo.
@@ -274,7 +273,7 @@ or keep it to local, user-shared reports.
 
 No secrets in tree or history. No network code, storage, or tracking SDKs.
 Release manifest has zero permissions. Fonts bundled locally. Privacy stance
-written down in docs/borrowings.md (no ads, no session replay, no permission
+written down in the README (no ads, no session replay, no permission
 coaching, while-using location). Invite codes expire in 24 hours by design.
 Push planned as wake-up only. These are the correct defaults; the findings
 above are about keeping them true under implementation pressure.
@@ -295,6 +294,6 @@ above are about keeping them true under implementation pressure.
 
 ## OSV advisory scan, 2026-12-15
 
-Ran with Umar's approval. All 73 packages in `pubspec.lock` queried against OSV (Pub ecosystem) at their locked versions.
+Ran with the owner's approval. All 73 packages in `pubspec.lock` queried against OSV (Pub ecosystem) at their locked versions.
 
 Result: no known advisories affect any locked package. Nothing to upgrade, no reachability questions. Re-run when dependencies change, especially before adding chessground/dartchess and any networking or storage packages for the backend slice. The earlier google_fonts transitive-dependency privacy note stands; that is a behaviour concern, not an advisory.

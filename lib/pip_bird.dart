@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'theme.dart';
 
 /// Pip, the couple's bird. Layered CustomPainter, no assets, matched to
-/// Umar's character sheets (2026-12-15) in Nest tokens: cobalt body, white
+/// Character sheets (2026-12-15) in Nest tokens: cobalt body, white
 /// face and belly, tangerine beak and feet, near-black outline. Citron
 /// stays the streak's, so the crown and level-up rays are tangerine.
 ///

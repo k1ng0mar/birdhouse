@@ -1,28 +1,20 @@
 # Games 18 and 19: Battleship and Guess Who
 
-Build spec for Hermes. Umar asked for these two after reviewing his Offline Games screen recordings on 2026-12-16. The recordings show a same-device version. Birdhouse plays long distance, so both games here are async over the backend with sealed secrets, the same pattern as Daily Spark answers and quiz answers.
+Build spec for the two boards added after the first release. Both play long distance, so both are async over the backend with sealed secrets, the same pattern as Daily Spark answers and quiz answers.
 
-Designs live outside this repo, in `~/workspace/couples-app-design/games-18-19.html`, with screenshots in `~/workspace/couples-app-design/shots/games-18-19-v1/`:
-
-1. `01-battleship-deploy.png`
-2. `02-battleship-battle.png`
-3. `03-guess-who-pick.png`
-4. `04-guess-who-board.png`
-5. `05-guess-who-reveal.png`
-
-Match those screens. Maya is cobalt, Leo is tangerine, names in the designs are demo data. Real names and colours come from the couple profile, the way the other boards do it.
+Colour means person: cobalt for one partner, tangerine for the other. Names in every copy example below are placeholders. Real names and colours come from the couple profile, the way the other boards do it.
 
 ## Rules that apply to both games
 
-- Versus tiles in the Games grid. Subtitle on the Games page becomes "Nineteen games plus quizzes for two. Live, or take turns." Update the count comment near the tile list too.
-- Standard game menu on both boards: How to play, Mute sounds, Recent turns, Pass turn, Resign match in red. The dots button is the 40px white rounded square with hairline border and three black dots, same as every other board. No send feedback item. Umar removed it on 2026-12-15 and it stays removed.
+- Versus tiles in the Games grid. Subtitle on the Games page reads "Twenty games plus quizzes for two. Live, or take turns." Update the count comment near the tile list too.
+- Standard game menu on both boards: How to play, Mute sounds, Recent turns, Pass turn, Resign match in red. The dots button is the 40px white rounded square with hairline border and three black dots, same as every other board. No send feedback item.
 - No nav bar inside a game.
-- Colour means person. Cobalt marks Maya's ships, picks and guesses. Tangerine marks Leo's. Always pair colour with a name or initial, never colour alone.
+- Colour means person. Cobalt marks your ships, picks and guesses. Tangerine marks your partner's. Always pair colour with a name or initial, never colour alone.
 - Black and white interface, Nest tokens, Cabinet Grotesk headings, Switzer body. Citron stays streak only, keep it out of both games. Green is done and online states. Red is resign and errors.
 - Secrets stay sealed on the server. A fleet layout and a secret pick never travel to the partner's phone before the reveal moment defined below. The client renders only what the server sends it. This matches the security audit rule for sealed answers: couple id comes from the session, sealed data is never serialised to the other client early.
 - Async first. Both games must work when one partner is offline for hours. Push is a wake-up ping with type and opaque id only, content stays on the server, same as the rest of the app. Live presence is a bonus: if both are in the game, turns land over the existing WebSocket.
-- Waiting states name who and what next. "Leo is placing his fleet too", "Your shot, Maya", "Leo is picking his person too". One opt-in nudge a day at most, same as the other waiting states.
-- No test code. Umar's ruling from 2026-12-15: tests written by whoever wrote the code confirm bias, so Birdhouse has no test suite (the focused tests in test/ pin behaviour; see the root README). Verify by running the real thing against the real backend, the way the other boards were checked. The full reasoning is recorded in the commit history.
+- Waiting states name who and what next. "your partner is placing their fleet too", "Your shot", "your partner is picking their person too". One opt-in nudge a day at most, same as the other waiting states.
+- Tests: see the root README. Verify by running the real thing against the real backend, the way the other boards were checked.
 - Private project, no pricing, no paywall, no ads, no unlock banners.
 
 ## Shared state model
@@ -57,12 +49,12 @@ match {
   - Patrol boat, length 2
 - Ships sit horizontal or vertical. No diagonals. Ships may touch each other, edges and corners included. Overlap is the only placement ban. Touching allowed keeps placement forgiving on a phone and matches the recording, where ships sit close.
 - One shot per turn, hit or miss. A hit earns no extra shot. Alternating single shots keeps async play fair when one partner checks in more often.
-- A ship sinks when every square of it has been hit. The shooter learns the ship name on sinking: "You sank Leo's Cruiser."
+- A ship sinks when every square of it has been hit. The shooter learns the ship name on sinking: "You sank your partner's Cruiser."
 - First to sink all five enemy ships wins. The match ends on that shot. There is no equalising turn.
 
 ### Phases and turn flow
 
-1. `deploy`: both partners place fleets at the same time, each on their own phone. Neither sees the other's grid, progress beyond a ready flag, or ship positions. The design shows the partner line "Leo is placing his fleet too", which flips to "Leo's fleet is ready" when he locks in.
+1. `deploy`: both partners place fleets at the same time, each on their own phone. Neither sees the other's grid, progress beyond a ready flag, or ship positions. The partner line reads "your partner is placing their fleet too", which flips to "your partner's fleet is ready" when they lock in.
 2. When both fleets are locked, phase becomes `battle`. First shot goes to the partner who locked in second, so rushing deployment earns nothing. Tell both sides whose shot it is.
 3. `battle`: turns alternate one shot at a time until a fleet is fully sunk, someone resigns, or a pass turn is used.
 4. `finished`: reveal screen state. Both full fleets become visible to both sides, with every shot marked. Winner copy names the winner. Rematch and back to games buttons, same layout family as the Guess Who reveal.
@@ -88,7 +80,7 @@ Design: `02-battleship-battle.png`.
 - Tap an unknown square to aim, tap Fire in the turn banner to shoot. Aiming is free and repeatable. Firing is final. Tapping an already shot square does nothing and shows a small hint: "Already shot there."
 - Your fleet mini grid bottom left, your ships in your colour, partner hits marked on them, partner misses as crosses.
 - Fleets card bottom right: one pip row per partner, grouped by ship in fleet order. A pip fills with the owner's colour while that square is unhit, turns black when hit, and the whole ship's pips turn black on sinking. Last shot line under the pips: "Last shot: hit at D4. One more sinks that ship." Variants: miss, hit, sunk with ship name, pass.
-- Turn banner at the bottom. Your turn shows your avatar, "Your shot" copy and the Fire button, disabled until a square is aimed. Partner turn shows their avatar and "Leo is aiming" or "Waiting on Leo", with the grid still readable and aiming disabled.
+- Turn banner at the bottom. Your turn shows your avatar, "Your shot" copy and the Fire button, disabled until a square is aimed. Partner turn shows their avatar and "your partner is aiming" or "Waiting on your partner", with the grid still readable and aiming disabled.
 - Cannon moment from the recording, adapted: on firing, a shell arc travels from the bottom of the screen to the aimed square, a small smoke puff at launch, then the result lands. Hit gets a diamond pop and a short haptic. Sinking gets the ship blackening square by square with a deeper haptic. Keep the whole sequence under a second and skippable by tapping. Respect mute sounds from the menu and reduced motion settings: reduced motion swaps the arc for a fade on the target square.
 - When the partner fires while you are in the game, their shot animates on your mini grid the same way, then the banner flips to your turn.
 
@@ -116,7 +108,7 @@ battleship_state {
 
 - Thirty characters, same set for both partners, listed in the trait table below. Each partner secretly picks one character. Both may pick the same character, that is legal and the reveal handles it.
 - On your turn you either ask one question or make a guess.
-- Questions come from the category chips: Gender, Eye colour, Hair, Hair colour, Skin tone, Glasses, Headwear, Facial hair, Earrings. Tapping a chip opens the values for that category. Picking a value asks the question, for example "Does Leo's person have blue eyes?" The server answers yes or no against the sealed pick, instantly, no partner input needed. That auto-answer is the recording's core mechanic and it suits async play.
+- Questions come from the category chips: Gender, Eye colour, Hair, Hair colour, Skin tone, Glasses, Headwear, Facial hair, Earrings. Tapping a chip opens the values for that category. Picking a value asks the question, for example "Does your partner's person have blue eyes?" The server answers yes or no against the sealed pick, instantly, no partner input needed. That auto-answer is the recording's core mechanic and it suits async play.
 - After the answer, the asker taps cards to eliminate candidates on their own board. Elimination is personal bookkeeping. Your board shows your eliminations, the partner's board shows theirs, and the counts are public: score cards show candidates left per side.
 - Eliminating is free, reversible and untimed. Tap again to restore a card. Undo button restores the last elimination change. The turn ends when the asker taps Pass, or when they guess. Asking a question does not end the turn by itself, the elimination step belongs to the same turn.
 - A guess names one character. Correct guess wins at once. Wrong guess loses at once, the partner wins without needing a turn. The recording ends exactly this way, a wrong guess on Jack against a secret David. Guess needs a confirmation sheet naming the character: "Guess Nia? Wrong ends the game."
@@ -133,7 +125,7 @@ battleship_state {
 
 Design: `03-guess-who-pick.png`.
 
-- Thirty faces in a five column grid, name under each face. Selected card gets a cobalt outline and tint, or tangerine when Leo is the viewer. Selection colour always follows the viewer.
+- Thirty faces in a five column grid, name under each face. Selected card gets a cobalt outline and tint, or tangerine when your partner is the viewer. Selection colour always follows the viewer.
 - Surprise me picks a random character and selects it, still changeable before locking.
 - Lock button names the pick: "Lock in Nia". Disabled with no selection, hint line explains the pick stays hidden until the reveal.
 - Locking is final for the match, confirmation sheet once.
@@ -144,8 +136,8 @@ Design: `04-guess-who-board.png`.
 
 - Score cards: your candidates left, partner candidates left, questions asked.
 - Face grid five columns. Eliminated cards fade to grey at low opacity, name still readable. Your secret pick is marked only on your board, with a small dot in your colour on the card corner, so you can check your own pick at a glance. The partner never sees that mark.
-- Category chips under the grid, wrapping. The active category chip is black. Tapping a chip opens a value sheet for that category, values as large tap targets with the question wording previewed: "Does Leo's person wear glasses?" Values already asked this match show their answer in the sheet, yes or no, and asking again is blocked with the answer shown instead. Repeat questions waste a turn in the recording, blocking them is kinder and costs nothing.
-- Turn banner carries the last answer: "Leo's person has blue eyes? No." plus the Guess button on your turn. Guess opens a picker state: grid cards become guess targets, banner asks "Who is Leo's person?" with a cancel. Tapping a card opens the confirmation sheet.
+- Category chips under the grid, wrapping. The active category chip is black. Tapping a chip opens a value sheet for that category, values as large tap targets with the question wording previewed: "Does your partner's person wear glasses?" Values already asked this match show their answer in the sheet, yes or no, and asking again is blocked with the answer shown instead. Repeat questions waste a turn in the recording, blocking them is kinder and costs nothing.
+- Turn banner carries the last answer: "your partner's person has blue eyes? No." plus the Guess button on your turn. Guess opens a picker state: grid cards become guess targets, banner asks "Who is your partner's person?" with a cancel. Tapping a card opens the confirmation sheet.
 - Partner turn: chips and guess disabled, banner names the partner and shows their last question and answer once it lands. Your eliminations stay editable on either turn, bookkeeping never blocks on turn order. Undo sits next to the banner.
 - Answer moment: yes answers land in green text, no answers in red text, matching the recording's Yes and No treatment, with the question restated. Keep colour paired with the word, never colour alone.
 
@@ -154,7 +146,7 @@ Design: `04-guess-who-board.png`.
 Design: `05-guess-who-reveal.png`.
 
 - Two cards side by side. Left card is the guess, tinted with the guesser's colour, labelled "You guessed" or the partner equivalent from the viewer's side. Right card is the actual pick, tinted with the picker's colour, labelled with their name.
-- Headline names the outcome in plain copy: "Leo keeps his secret." for a wrong guess, "You found Tariq." for a correct one, mirrored for the other viewer.
+- Headline names the outcome in plain copy: "your partner keeps their secret." for a wrong guess, "You found Tariq." for a correct one, mirrored for the other viewer.
 - Sub line: questions asked and faces eliminated, for example "Nine questions, twenty two faces down."
 - Both picks are revealed even when the guess was wrong, and even when both picked the same character. In that case the headline acknowledges it: "You both picked Nia."
 - Rematch and back to games buttons.
@@ -169,19 +161,19 @@ Trait values and how they draw:
 - Hair style: long (hair panel behind the face), short (cap of hair on top), curly (cluster of circles), bun (top cap plus bun circle), bald (nothing).
 - Hair colour: black `#161619`, brown `#6B4226`, blond `#E8C766`, grey `#C4C4CA`, red `#C4502B`. Bald characters still carry a hair colour value in the table for facial hair drawing. Hair colour questions about a bald pick answer by the table value, which would mislead, so the server treats hair colour as matching only when hair style is not bald. Same guard for hair style questions: bald is its own value and answers cleanly.
 - Eyes: blue `#2F55F5`, green `#14995A`, brown `#6B4226`, black `#161619`, drawn as coloured dots on white.
-- Glasses: black round frames. Headwear: cap in shirt-rotation colour. Facial hair: moustache or beard in hair colour. Earrings: citron dots at both ears. Citron appears here as jewellery only, tiny and literal, which keeps the streak colour rule intact in spirit. If Umar objects, swap earrings to white dots.
+- Glasses: black round frames. Headwear: cap in shirt-rotation colour. Facial hair: moustache or beard in hair colour. Earrings: citron dots at both ears. Citron appears here as jewellery only, tiny and literal, which keeps the streak colour rule intact in spirit. 
 
 Question wording per category, partner name substituted:
 
-- Gender: "Is Leo's person female?" and the male variant.
-- Eye colour: "Does Leo's person have blue eyes?"
-- Hair: "Does Leo's person have long hair?" with short, curly, bun and bald variants. Bald wording: "Is Leo's person bald?"
-- Hair colour: "Does Leo's person have blond hair?"
-- Skin tone: "Does Leo's person have dark skin?" Values light, medium, dark, deep. Wording for deep: "very dark skin".
-- Glasses: "Does Leo's person wear glasses?"
-- Headwear: "Does Leo's person wear a cap?"
-- Facial hair: "Does Leo's person have a moustache?" and beard variant. None is not askable, the two positive values cover it.
-- Earrings: "Does Leo's person wear earrings?"
+- Gender: "Is your partner's person female?" and the male variant.
+- Eye colour: "Does your partner's person have blue eyes?"
+- Hair: "Does your partner's person have long hair?" with short, curly, bun and bald variants. Bald wording: "Is your partner's person bald?"
+- Hair colour: "Does your partner's person have blond hair?"
+- Skin tone: "Does your partner's person have dark skin?" Values light, medium, dark, deep. Wording for deep: "very dark skin".
+- Glasses: "Does your partner's person wear glasses?"
+- Headwear: "Does your partner's person wear a cap?"
+- Facial hair: "Does your partner's person have a moustache?" and beard variant. None is not askable, the two positive values cover it.
+- Earrings: "Does your partner's person wear earrings?"
 
 ### Character trait table
 
