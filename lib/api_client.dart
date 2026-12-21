@@ -221,11 +221,69 @@ class BucketItem {
 }
 
 /// One idea's votes on the two phones (spec 9). A match is both true.
-class IdeaVote {
-  final bool me;
-  final bool partner;
-  const IdeaVote(this.me, this.partner);
+/// One date idea from the server's deck: the hand-written ones every
+/// house shares, and the ones written for this house on request.
+class DateIdea {
+  final String id;
+  final String title;
+  final String? duration;
+  final bool fromAi;
+  final bool me; // I liked it
+  final bool partner; // they liked it
+  final bool iVoted;
+  final bool partnerVoted;
+
+  const DateIdea({
+    required this.id,
+    required this.title,
+    this.duration,
+    this.fromAi = false,
+    this.me = false,
+    this.partner = false,
+    this.iVoted = false,
+    this.partnerVoted = false,
+  });
+
   bool get matched => me && partner;
+
+  factory DateIdea.fromJson(Map<String, dynamic> j) => DateIdea(
+    id: j['id'] as String,
+    title: j['title'] as String? ?? '',
+    duration: j['duration'] as String?,
+    fromAi: j['source'] == 'ai',
+    me: j['me'] as bool? ?? false,
+    partner: j['partner'] as bool? ?? false,
+    iVoted: j['i_voted'] as bool? ?? false,
+    partnerVoted: j['partner_voted'] as bool? ?? false,
+  );
+}
+
+/// The deck as the server sees it, plus what the last call changed.
+class IdeaDeck {
+  final List<DateIdea> ideas;
+  final bool canGenerate;
+  final bool matched;
+  final bool bucketAdded;
+  final int added;
+
+  const IdeaDeck(
+    this.ideas, {
+    this.canGenerate = false,
+    this.matched = false,
+    this.bucketAdded = false,
+    this.added = 0,
+  });
+
+  factory IdeaDeck.fromJson(Map<String, dynamic> j) => IdeaDeck(
+    [
+      for (final i in (j['ideas'] as List? ?? const []))
+        DateIdea.fromJson(i as Map<String, dynamic>),
+    ],
+    canGenerate: j['can_generate'] as bool? ?? false,
+    matched: j['matched'] as bool? ?? false,
+    bucketAdded: j['bucket_added'] as bool? ?? false,
+    added: (j['added'] as num?)?.toInt() ?? 0,
+  );
 }
 
 /// One uploaded photo or video in the private bucket.
@@ -1358,28 +1416,19 @@ class BirdhouseApi {
   // --- date ideas (spec 9) ---
 
   /// Votes on every idea, keyed by the idea's slug: `me` and `partner`.
-  Future<Map<String, IdeaVote>> ideasState() async =>
-      _ideaVotes((await _call('GET', '/v1/ideas/state'))['votes'] as Map? ?? const {});
+  /// Every idea this house can see, with both votes.
+  Future<IdeaDeck> ideas() async =>
+      IdeaDeck.fromJson(await _call('GET', '/v1/ideas'));
 
-  /// Sets my vote for [idea]. The answer carries the whole state again, so
-  /// one call refreshes both sides.
-  Future<Map<String, IdeaVote>> ideasVote(String idea, bool liked) async =>
-      _ideaVotes(
-        (await _call(
-          'POST',
-          '/v1/ideas/vote',
-          body: {'idea': idea, 'liked': liked},
-        ))['votes'] as Map? ?? const {},
-      );
+  /// One vote. A vote that makes a match puts the idea on the bucket list
+  /// on the server, and the answer says so.
+  Future<IdeaDeck> ideaVote(String idea, bool liked) async => IdeaDeck.fromJson(
+    await _call('POST', '/v1/ideas/vote', body: {'idea': idea, 'liked': liked}),
+  );
 
-  static Map<String, IdeaVote> _ideaVotes(Map raw) => {
-    for (final e in raw.entries)
-      if (e.value is Map)
-        e.key.toString(): IdeaVote(
-          ((e.value as Map)['me'] as bool?) ?? false,
-          ((e.value as Map)['partner'] as bool?) ?? false,
-        ),
-  };
+  /// Asks the server's AI for a few new ideas for this house.
+  Future<IdeaDeck> ideasMore() async =>
+      IdeaDeck.fromJson(await _call('POST', '/v1/ideas/more'));
 
   // --- house: memories and media ---
 
