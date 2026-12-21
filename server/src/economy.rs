@@ -1846,7 +1846,7 @@ pub async fn economy_ledger(
         DateTime<Utc>,
         Option<Uuid>,
     )> = sqlx::query_as(
-        "SELECT id, wallet, user_id, delta, kind, reason, day, created_at, ref_id
+        "SELECT id, wallet, user_id, delta::bigint, kind, reason, day, created_at, ref_id
          FROM coin_ledger
          WHERE couple_id = $1
            AND (wallet = 'house' OR user_id = $2 OR ($3::uuid IS NOT NULL AND user_id = $3))
