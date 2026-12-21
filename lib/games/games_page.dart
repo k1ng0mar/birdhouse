@@ -454,8 +454,17 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
 
   /// A tile goes back into the game of that kind already under way, or
-  /// opens a fresh board that invites the partner as it opens.
+  /// opens a fresh board that invites the partner as it opens. Boards are
+  /// only ever played together, so there is no solo table.
   Future<void> _start(_Game game) async {
+    if (!api.configured) {
+      showToast(context, 'Games need your server and your partner.');
+      return;
+    }
+    if (!Couple.paired) {
+      showToast(context, 'Pair up with your partner to play ${game.name}.');
+      return;
+    }
     final open = [
       ..._opens,
       ..._invites,
