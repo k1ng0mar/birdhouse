@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'live.dart';
 import 'session.dart';
 import 'theme.dart';
 
@@ -23,11 +26,20 @@ class _QuizzesPageState extends State<QuizzesPage> {
   _Filter _filter = _Filter.all;
   List<QuizPackSummary>? _packs;
   String? _error;
+  StreamSubscription<LiveChange>? _live;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // The partner finishing a pack flips its row the moment it happens.
+    _live = Live.watch({'quiz'}, (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _live?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -63,7 +75,10 @@ class _QuizzesPageState extends State<QuizzesPage> {
     final yourTurnCount = all.where((p) => !p.myDone).length;
     final tabs = [
       (_Filter.all, 'All'),
-      (_Filter.yourTurn, 'Your turn · $yourTurnCount'),
+      (
+        _Filter.yourTurn,
+        yourTurnCount == 0 ? 'Your turn' : 'Your turn ($yourTurnCount)',
+      ),
       (_Filter.answered, 'Answered'),
     ];
     return Scaffold(
@@ -227,11 +242,11 @@ class _QuizzesPageState extends State<QuizzesPage> {
   Widget _packRow(FColors colors, QuizPackSummary pack) {
     final detail = pack.myDone
         ? (pack.partnerDone
-              ? 'Both answered · ${pack.inSyncPercent ?? 0}% in sync'
-              : 'You answered · waiting on ${Couple.partnerName}')
+              ? 'You were ${pack.inSyncPercent ?? 0}% in sync.'
+              : 'Waiting on ${Couple.partnerName}.')
         : (pack.partnerDone
-              ? '${Couple.partnerName} answered · your turn'
-              : '${pack.questionCount} questions · not answered yet');
+              ? '${Couple.partnerName} answered. Your turn.'
+              : '${pack.questionCount} questions');
     return GestureDetector(
       onTap: () async {
         await Navigator.of(context).push(
@@ -312,11 +327,22 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
   int _index = 0;
   final Map<int, int> _picked = {};
   bool _busy = false;
+  StreamSubscription<LiveChange>? _live;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // Waiting on the partner clears itself when their answers land.
+    _live = Live.watch({'quiz'}, (c) {
+      if (c.id == null || c.id == widget.packId) _load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _live?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -468,7 +494,7 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
     final last = _index == quiz.questions.length - 1;
     return [
       Text(
-        '${Couple.selfName} answers · ${_index + 1} of ${quiz.questions.length}',
+        'Question ${_index + 1} of ${quiz.questions.length}',
         style: Nest.ui(14, 19, FontWeight.w600, color: colors.mutedForeground),
       ),
       const SizedBox(height: 10),

@@ -29,6 +29,9 @@ class GameLink extends ChangeNotifier {
 
   static final Set<GameLink> _open = {};
 
+  /// True while a board for game [id] is on screen on this phone.
+  static bool isOpen(String id) => _open.any((l) => l.id == id && !l._closed);
+
   /// Hosts a new game with [state] and invites the partner.
   static Future<GameLink> host(
     String kind,

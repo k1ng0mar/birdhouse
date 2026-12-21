@@ -281,9 +281,9 @@ abstract final class Session {
       sparkStatus = spark.partnerAnswer != null
           ? 'Both answered. Open it.'
           : selfDone
-          ? 'You answered · waiting on ${Couple.partnerName}'
+          ? 'Waiting on ${Couple.partnerName}.'
           : partnerDone
-          ? '${Couple.partnerName} answered · your turn'
+          ? '${Couple.partnerName} answered. Your turn.'
           : 'Not answered yet';
     } catch (_) {
       // Same: no Spark line rather than a stale one.

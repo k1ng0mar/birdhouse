@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'api_client.dart';
+import 'games/game_link.dart';
 import 'session.dart';
 
 /// FCM wake-ups (audit M2: type + opaque id only, never content). The
@@ -18,7 +21,7 @@ import 'session.dart';
 String _bgCopy(String type) => switch (type) {
   'note' => 'A note from your partner.',
   'spark' => 'Your partner answered the Daily Spark.',
-  'quiz' => 'A quiz is ready to play.',
+  'quiz' => 'Your partner answered a quiz. Your turn.',
   'drawing' => 'A drawing is waiting.',
   'plan' => 'A new plan was added.',
   'bucket' => 'A new idea landed in the bucket list.',
@@ -167,10 +170,14 @@ abstract final class PushService {
 
   static Future<void> _onForeground(RemoteMessage message) async {
     final type = message.data['type'] as String? ?? '';
+    final id = message.data['id'] as String?;
     // Compose before the refresh: an unlink clears the partner name.
     final copy = _copy(type);
-    // Refresh what is on screen and on the widgets while we are here.
-    await Session.refresh();
+    // Read only: the live socket is already reloading the screens, and a
+    // write here would bounce back to the partner as another change.
+    unawaited(Session.refreshQuiet());
+    // The board for this game is open: its own chime said it already.
+    if (type.startsWith('game_') && id != null && GameLink.isOpen(id)) return;
     try {
       await _local.show(
         DateTime.now().millisecondsSinceEpoch ~/ 1000,
@@ -197,7 +204,7 @@ abstract final class PushService {
   static String _copy(String type) => switch (type) {
     'note' => '${Couple.partnerName} left you a note.',
     'spark' => '${Couple.partnerName} answered the Daily Spark.',
-    'quiz' => '${Couple.partnerName} finished a quiz.',
+    'quiz' => '${Couple.partnerName} answered a quiz and is waiting on you.',
     'drawing' => '${Couple.partnerName} sent a drawing.',
     'plan' => '${Couple.partnerName} added a plan.',
     'bucket' => '${Couple.partnerName} added a bucket list idea.',
@@ -208,7 +215,7 @@ abstract final class PushService {
     'unlink' => '${Couple.partnerName} unlinked the house.',
     'game_invite' => '${Couple.partnerName} invited you to a game.',
     'game_accepted' => '${Couple.partnerName} accepted the game.',
-    'game_turn' => 'Your move in a game.',
+    'game_turn' => 'Your move. ${Couple.partnerName} just played.',
     'game_finished' => 'A game finished.',
     _ => 'New from ${Couple.partnerName}.',
   };

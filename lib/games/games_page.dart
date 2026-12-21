@@ -277,6 +277,37 @@ Widget _dotsBoxesPageLinked(GameLink link) => DotsBoxesPage(link: link);
 
 final _gameByKind = {for (final g in _games) g.kind: g};
 
+/// The tile name for a server game kind, for lines outside Games.
+String gameTitle(String kind) => _gameByKind[kind]?.name ?? 'A game';
+
+/// Opens [g] from anywhere (Home's "your turn" rows): accepts a partner's
+/// invite, or reopens a game already under way. Returns false when the
+/// game could not be opened, with the reason in [onError].
+Future<bool> playGame(
+  BuildContext context,
+  GameInfo g, {
+  void Function(String message)? onError,
+}) async {
+  final game = _gameByKind[g.kind];
+  if (game?.linked == null) return false;
+  final GameLink link;
+  try {
+    link = g.status == 'invited' && !g.mine
+        ? await GameLink.join(g.id)
+        : await GameLink.open(g.id);
+  } on ApiException catch (e) {
+    onError?.call(e.message);
+    return false;
+  }
+  if (!context.mounted) {
+    link.close();
+    return false;
+  }
+  await Navigator.of(context)
+      .push(MaterialPageRoute(builder: (_) => game!.linked!(link)));
+  return true;
+}
+
 /// Kinds whose boards run on both phones without taking turns: Maze Chase
 /// is refereed by the server, the rest relay live over the socket.
 const _liveKinds = {'maze_chase', 'charades', 'sling_puck', 'table_tennis'};
@@ -423,9 +454,8 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
       ..._invites,
     ].where((g) => g.kind == game.kind).firstOrNull;
     if (open == null) {
-      await Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => game.page()));
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => game.page()));
       if (mounted) unawaited(_refresh());
     } else if (open.status == 'invited' && !open.mine) {
       await _accept(open);

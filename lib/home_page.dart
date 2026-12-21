@@ -7,8 +7,11 @@ import 'api_client.dart';
 import 'app_config.dart';
 import 'coins_page.dart';
 import 'economy.dart';
+import 'feel.dart';
 import 'format.dart';
+import 'games/games_page.dart';
 import 'notes_page.dart';
+import 'quiz_pages.dart';
 import 'seasonal.dart';
 import 'session.dart';
 import 'theme.dart';
@@ -38,6 +41,8 @@ class _HomePageState extends State<HomePage> {
   List<LoveNote>? _notes;
   List<Drawing>? _drawings;
   Plan? _plan;
+  List<QuizPackSummary> _quizzesWaiting = const [];
+  List<GameInfo> _gamesWaiting = const [];
   bool _loaded = false;
 
   @override
@@ -58,7 +63,46 @@ class _HomePageState extends State<HomePage> {
     if (api.configured) unawaited(_load());
   }
 
-  Future<void> _load() async {
+  Future<void>? _inflight;
+
+  /// Everything on Home side by side, one load at a time: a pull and a
+  /// live change arriving together share the same round trip.
+  Future<void> _load() =>
+      _inflight ??= _loadAll().whenComplete(() => _inflight = null);
+
+  Future<void> _loadAll() async {
+    await Future.wait([
+      _loadSpark(),
+      _guard(() async {
+        final notes = await api.notes();
+        if (mounted) setState(() => _notes = notes);
+      }),
+      _guard(() async {
+        final drawings = await api.drawings();
+        if (mounted) setState(() => _drawings = drawings);
+      }),
+      _guard(() async {
+        final plans = await api.plans(status: 'planned');
+        final now = DateTime.now();
+        final dated = plans.where((p) => p.startsAt != null).toList();
+        final upcoming = dated.where((p) => p.startsAt!.isAfter(now)).toList();
+        final pool = upcoming.isNotEmpty ? upcoming : dated;
+        pool.sort((a, b) => a.startsAt!.compareTo(b.startsAt!));
+        if (mounted) setState(() => _plan = pool.isEmpty ? null : pool.first);
+      }),
+      _guard(_loadYourTurn),
+    ]);
+    if (mounted) setState(() => _loaded = true);
+  }
+
+  /// A failed load leaves that card empty rather than inventing content.
+  Future<void> _guard(Future<void> Function() load) async {
+    try {
+      await load();
+    } catch (_) {}
+  }
+
+  Future<void> _loadSpark() async {
     try {
       final spark = await api.sparkToday();
       if (mounted) {
@@ -76,30 +120,30 @@ class _HomePageState extends State<HomePage> {
         );
       }
     }
-    try {
-      final notes = await api.notes();
-      if (mounted) setState(() => _notes = notes);
-    } catch (_) {
-      // A failed load shows "No note yet." rather than inventing one.
-    }
-    try {
-      final drawings = await api.drawings();
-      if (mounted) setState(() => _drawings = drawings);
-    } catch (_) {
-      // Same for drawings.
-    }
-    try {
-      final plans = await api.plans(status: 'planned');
-      final now = DateTime.now();
-      final dated = plans.where((p) => p.startsAt != null).toList();
-      final upcoming = dated.where((p) => p.startsAt!.isAfter(now)).toList();
-      final pool = upcoming.isNotEmpty ? upcoming : dated;
-      pool.sort((a, b) => a.startsAt!.compareTo(b.startsAt!));
-      if (mounted) setState(() => _plan = pool.isEmpty ? null : pool.first);
-    } catch (_) {
-      // No plan line rather than a made-up one.
-    }
-    if (mounted) setState(() => _loaded = true);
+  }
+
+  /// What the partner is waiting on: quizzes they finished first, game
+  /// invites, and games where the move is ours.
+  Future<void> _loadYourTurn() async {
+    if (!Couple.paired) return;
+    final (packs, invited, active) = await (
+      api.quizzes(),
+      api.gamesList(status: 'invited'),
+      api.gamesList(status: 'active'),
+    ).wait;
+    if (!mounted) return;
+    setState(() {
+      _quizzesWaiting = [
+        for (final p in packs)
+          if (p.partnerDone && !p.myDone) p,
+      ];
+      _gamesWaiting = [
+        for (final g in invited)
+          if (!g.mine) g,
+        for (final g in active)
+          if (g.myTurn) g,
+      ];
+    });
   }
 
   Future<void> _answer(String answer) async {
@@ -145,7 +189,7 @@ class _HomePageState extends State<HomePage> {
         : null;
 
     return RefreshIndicator(
-      onRefresh: Session.refresh,
+      onRefresh: () => Future.wait([Session.refresh(), _load()]),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
@@ -179,6 +223,28 @@ class _HomePageState extends State<HomePage> {
                 ? null
                 : () => widget.onNavigate!(0),
           ),
+          if (_quizzesWaiting.isNotEmpty || _gamesWaiting.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _YourTurn(
+              colors: colors,
+              quizzes: _quizzesWaiting,
+              games: _gamesWaiting,
+              onQuiz: (p) async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => QuizPlayPage(packId: p.id)),
+                );
+                if (mounted) unawaited(_load());
+              },
+              onGame: (g) async {
+                await playGame(
+                  context,
+                  g,
+                  onError: (m) => showToast(context, m),
+                );
+                if (mounted) unawaited(_load());
+              },
+            ),
+          ],
           const SizedBox(height: 12),
           _DaysCard(colors: colors),
           const SizedBox(height: 14),
@@ -249,6 +315,116 @@ class _HomePageState extends State<HomePage> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// The partner is waiting on you: one plain row per thing, newest first,
+/// each opening straight into the quiz or the board.
+class _YourTurn extends StatelessWidget {
+  final FColors colors;
+  final List<QuizPackSummary> quizzes;
+  final List<GameInfo> games;
+  final ValueChanged<QuizPackSummary> onQuiz;
+  final ValueChanged<GameInfo> onGame;
+
+  const _YourTurn({
+    required this.colors,
+    required this.quizzes,
+    required this.games,
+    required this.onQuiz,
+    required this.onGame,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final partner = Couple.partnerName.isEmpty
+        ? 'Your partner'
+        : Couple.partnerName;
+    final rows = <(String, String, VoidCallback)>[
+      for (final g in games)
+        g.status == 'invited'
+            ? (
+                '$partner invited you to ${gameTitle(g.kind)}.',
+                'Join',
+                () => onGame(g),
+              )
+            : ('Your move in ${gameTitle(g.kind)}.', 'Play', () => onGame(g)),
+      for (final q in quizzes)
+        (
+          '$partner answered ${q.title} and is waiting on you.',
+          'Answer',
+          () => onQuiz(q),
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Your turn',
+          style: Nest.display(
+            22,
+            26,
+            FontWeight.w800,
+            color: colors.foreground,
+          ),
+        ),
+        const SizedBox(height: 4),
+        for (final (i, (line, action, onTap)) in rows.indexed) ...[
+          if (i > 0) Divider(height: 1, color: colors.border),
+          GestureDetector(
+            onTap: () {
+              Feel.play(Sfx.tap);
+              onTap();
+            },
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  InitialAvatar(
+                    initial: initialOf(Couple.partnerName),
+                    color: Nest.partnerB(context),
+                    size: 32,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      line,
+                      style: Nest.ui(
+                        15,
+                        20,
+                        FontWeight.w600,
+                        color: colors.foreground,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.foreground,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      action,
+                      style: Nest.ui(
+                        14,
+                        18,
+                        FontWeight.w700,
+                        color: colors.background,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -387,12 +563,7 @@ class _DaysCard extends StatelessWidget {
                 const SizedBox(width: 4),
                 Text(
                   '${Couple.streak} day streak',
-                  style: Nest.ui(
-                    14,
-                    18,
-                    FontWeight.w700,
-                    color: ink,
-                  ),
+                  style: Nest.ui(14, 18, FontWeight.w700, color: ink),
                 ),
               ],
             ),
@@ -454,7 +625,8 @@ class _SparkCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final configured = api.configured;
-    final prompt = spark?.prompt ??
+    final prompt =
+        spark?.prompt ??
         (configured
             ? (error == null ? 'Loading…' : 'No spark today')
             : 'Daily Spark needs your server.');
@@ -467,11 +639,11 @@ class _SparkCard extends StatelessWidget {
             ? (partnerAnswer != null
                   ? '${Couple.partnerName}: "$partnerAnswer"'
                   : myAnswer != null
-                      ? 'Sealed. It opens when ${Couple.partnerName} answers.'
-                      : partnerAnswered
-                          ? '${Couple.partnerName} answered. Yours opens both.'
-                          : 'Answer first, or wait for ${Couple.partnerName}.'
-                              ' Either way it stays sealed.')
+                  ? 'Sealed. It opens when ${Couple.partnerName} answers.'
+                  : partnerAnswered
+                  ? '${Couple.partnerName} answered. Yours opens both.'
+                  : 'Answer first, or wait for ${Couple.partnerName}.'
+                        ' Either way it stays sealed.')
             : "Connect your server to see today's Spark.");
     return _Card(
       color: Nest.partnerA(context),
