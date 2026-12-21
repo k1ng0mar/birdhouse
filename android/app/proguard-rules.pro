@@ -9,3 +9,15 @@
 # in the app references its initializer from code.
 -keep class androidx.startup.** { *; }
 -keep class androidx.work.impl.** { *; }
+
+# Jetpack Glance (the home-screen widgets) is Jetpack Compose. Flutter's
+# release R8 sees the widget receivers only through the manifest, so it
+# strips the Compose runtime they call reflectively: every widget then
+# stays on Glance's default loading layout forever. Keep the runtime,
+# the Glance appwidget layer, and their generated composables.
+-keep class androidx.compose.runtime.** { *; }
+-keep class androidx.compose.ui.** { *; }
+-keep class androidx.glance.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keepclassmembers class androidx.compose.** { *; }
+-keepattributes *Annotation*, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
