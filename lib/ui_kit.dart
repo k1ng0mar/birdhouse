@@ -44,7 +44,10 @@ class _SheetRoute<T> extends PopupRoute<T> {
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
-  ) => _SheetFrame(route: this, child: Builder(builder: builder));
+  ) => _SheetFrame(
+    route: this,
+    child: Builder(builder: builder),
+  );
 
   @override
   Widget buildTransitions(
@@ -114,7 +117,7 @@ class _SheetFrameState extends State<_SheetFrame> {
                         () => _drag = (_drag + d.delta.dy).clamp(0, 600),
                       ),
                       onVerticalDragEnd: (d) {
-                        if (_drag > 90 || d.primaryVelocity! > 700) {
+                        if (_drag > 90 || (d.primaryVelocity ?? 0) > 700) {
                           Navigator.of(context).maybePop();
                         } else {
                           setState(() => _drag = 0);
@@ -160,7 +163,12 @@ class SheetHeader extends StatelessWidget {
       children: [
         Text(
           title,
-          style: Nest.display(24, 28, FontWeight.w800, color: colors.foreground),
+          style: Nest.display(
+            24,
+            28,
+            FontWeight.w800,
+            color: colors.foreground,
+          ),
         ),
         if (body != null) ...[
           const SizedBox(height: 8),
@@ -592,9 +600,9 @@ class _DateBodyState extends State<_DateBody> {
             'Done',
             onTap: _picked == null
                 ? null
-                : () => Navigator.of(context).pop(
-                    DateTime(_picked!.year, _picked!.month, _picked!.day),
-                  ),
+                : () => Navigator.of(
+                    context,
+                  ).pop(DateTime(_picked!.year, _picked!.month, _picked!.day)),
           ),
         ],
       ),
@@ -654,9 +662,9 @@ class _TimeBodyState extends State<_TimeBody> {
           const SizedBox(height: 14),
           AppButton(
             'Done',
-            onTap: () => Navigator.of(
-              context,
-            ).pop(TimeOfDay(hour: _time.hour, minute: _time.minute)),
+            onTap: () =>
+                Navigator.of(context)
+                    .pop(TimeOfDay(hour: _time.hour, minute: _time.minute)),
           ),
         ],
       ),
