@@ -635,15 +635,15 @@ class _SparkCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Today',
-            style: Nest.ui(
-              12,
-              16,
-              FontWeight.w700,
+            'Daily Spark',
+            style: Nest.display(
+              19,
+              24,
+              FontWeight.w800,
               color: Nest.n0,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Text(
             prompt,
             style: Nest.display(24, 30, FontWeight.w700, color: Nest.n0),
@@ -901,7 +901,8 @@ class _PlanRow extends StatelessWidget {
     final when = configured
         ? (p?.startsAt == null
               ? 'Add one from Plans'
-              : '${formatWeekdayTime(p!.startsAt!)} · ${formatCountdown(p.startsAt!)}')
+              : '${formatWeekdayTime(p!.startsAt!)}. '
+                    '${formatCountdown(p.startsAt!)}')
         : 'Add one from Plans';
     return _Card(
       onTap: onTap,
