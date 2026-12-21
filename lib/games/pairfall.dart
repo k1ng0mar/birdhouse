@@ -18,7 +18,7 @@ import 'game_shell.dart';
 class PairfallPage extends StatefulWidget {
   const PairfallPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// The shared game; null only before the invite, or with no server.
   final GameLink? link;
 
   @override
@@ -213,8 +213,8 @@ class _PairfallState extends State<PairfallPage> {
     _startTimer();
   }
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
-  /// from Games; this board leaves rather than sit on a dead board.
+  /// A rematch is a fresh invite, so the partner accepts it from Games;
+  /// this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
     if (link == null) return;
@@ -227,7 +227,7 @@ class _PairfallState extends State<PairfallPage> {
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board with the partner.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _fresh();

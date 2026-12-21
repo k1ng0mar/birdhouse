@@ -303,7 +303,7 @@ class _CrushwordsState extends State<CrushwordsPage> {
     }
   }
 
-  /// A fresh board from the same two phones; the host always starts.
+  /// A fresh board with the partner; the host always starts.
   void _fresh() {
     _starter = 0;
     _deal();

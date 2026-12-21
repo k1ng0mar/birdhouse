@@ -46,8 +46,7 @@ class GamesPage extends StatefulWidget {
 enum _Tone { black, cobalt, tangerine, muted }
 
 /// One game: its server kind (GAME_KINDS in server/src/house.rs), the tile,
-/// and the board it opens. [linked] is the two-phone board for kinds the
-/// server referees; the rest are pass-and-play.
+/// and the board it opens. Every board is shared with the partner.
 class _Game {
   final String kind;
   final String name;
@@ -367,8 +366,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   }
 
   /// Invites and open games of the kinds this build can play from two
-  /// phones. A card for a pass-and-play board would open nothing, so it
-  /// stays off until that board's batch lands.
+  /// phones.
   Future<void> _refresh() async {
     try {
       final invited = await api.gamesList(status: 'invited');
