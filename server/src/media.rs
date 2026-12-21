@@ -8,7 +8,7 @@
 //! Disabled gracefully: if any R2_MEDIA_* variable is unset the config
 //! is None and media endpoints answer 503 media_disabled. The media
 //! bucket and token must be separate from the backup bucket/token
-//! (HANDOVER.md); that is why the variables are named R2_MEDIA_*.
+//! (see .env.example); that is why the variables are named R2_MEDIA_*.
 use crate::security::hex;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};

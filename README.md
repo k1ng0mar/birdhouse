@@ -168,12 +168,15 @@ Fontshare free licence; the licence files ship in `assets/licenses/`.
 
 ## Tests
 
-The owner's ruling: tests written by the person who wrote the code confirm
-bias rather than prove anything. Verify against the real app and the real
-service instead. Do not add a test suite or a CI test step.
+There is no CI test step. The owner's position: tests written by the person
+who wrote the code confirm bias rather than prove anything, so he verifies
+against the real app and the real service. What exists in the tree:
 
-The one exception asked for is the Love Coins economy, which runs against a
-real Postgres:
+- ten focused Flutter tests in `test/`, added alongside specific features
+  (the two-phone game links, the seasonal gates, shikaku, and a few UI
+  regressions). They pin behaviour; they are not a suite and not a gate.
+- the Love Coins economy integration test, which runs against a real
+  Postgres:
 
 ```bash
 cd server

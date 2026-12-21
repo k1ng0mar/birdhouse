@@ -314,7 +314,11 @@ pub async fn recover(
 ) -> ApiResult<Json<Value>> {
     let ip = client_ip(&state, &headers, addr);
     let lower = body.username.to_lowercase();
+    // Per IP+username so one user cannot lock themselves out, and per IP
+    // alone so cycling usernames cannot bypass the cap (audit H1 hardening):
+    // each attempt still runs a dummy Argon2 verify, so this is a CPU DoS.
     state.rate_limit(&format!("recover:{ip}:{lower}"), 5, 900)?;
+    state.rate_limit(&format!("recover:{ip}"), 10, 900)?;
     if !security::valid_password(&body.new_password) {
         return Err(ApiError::bad_request("weak_password"));
     }

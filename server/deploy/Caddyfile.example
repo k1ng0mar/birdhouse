@@ -1,6 +1,9 @@
 # Replace the hostname. Cloudflare DNS record for it must be DNS-only
 # (grey cloud) so Caddy terminates TLS on the VPS and Cloudflare never
 # sees plaintext (audit M5). Caddy gets the cert automatically.
+#
+# The server runs in docker compose, which publishes 127.0.0.1:8082 on the
+# host (8080 is held by another service on the deploy box). Point the proxy at 8082.
 birdhouse.example.com {
 	encode gzip
 	request_body {
@@ -12,5 +15,5 @@ birdhouse.example.com {
 		Referrer-Policy "no-referrer"
 		-Server
 	}
-	reverse_proxy 127.0.0.1:8080
+	reverse_proxy 127.0.0.1:8082
 }

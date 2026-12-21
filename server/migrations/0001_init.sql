@@ -20,8 +20,10 @@ CREATE TABLE couples (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- One house per user, ever. Regenerate flips active=false for both members;
--- re-pairing flips both back. Rows (and all house data) are never deleted.
+-- One house per user, at the time of this migration. Regenerate flips
+-- active=false for both members; re-pairing flips both back. Later migrations
+-- (0005) let unlink delete the house and its rows, so this 'never deleted'
+-- comment is historical: see 0005_wrapup.sql.
 CREATE TABLE couple_members (
     couple_id UUID NOT NULL REFERENCES couples(id),
     user_id   UUID NOT NULL UNIQUE REFERENCES users(id),

@@ -12,10 +12,61 @@ import 'session.dart';
 /// Needs a Firebase project: android/app/google-services.json at build
 /// time and FCM_SERVICE_ACCOUNT_FILE on the server. Without it [enable]
 /// returns false and the Profile toggle stays off.
+
+// Runs in a background isolate with no app state: no Couple names, no
+// Session. So compose the line from the type alone, without a refresh.
+String _bgCopy(String type) => switch (type) {
+  'note' => 'A note from your partner.',
+  'spark' => 'Your partner answered the Daily Spark.',
+  'quiz' => 'A quiz is ready to play.',
+  'drawing' => 'A drawing is waiting.',
+  'plan' => 'A new plan was added.',
+  'bucket' => 'A new idea landed in the bucket list.',
+  'memory' => 'A new memory was added.',
+  'gift' => 'You have something waiting.',
+  'promise' => 'A promise moved forward.',
+  'pairing' => 'Your partner is here.',
+  'unlink' => 'The house was unlinked.',
+  'game_invite' => 'You were invited to a game.',
+  'game_accepted' => 'Your partner accepted the game.',
+  'game_turn' => 'Your move in a game.',
+  'game_finished' => 'A game finished.',
+  _ => 'New from your partner.',
+};
+
+NotificationDetails _bgDetails() => const NotificationDetails(
+  android: AndroidNotificationDetails(
+    'birdhouse',
+    'Birdhouse',
+    channelDescription: 'Notes, Spark answers, plans, drawings and games.',
+    importance: Importance.high,
+    priority: Priority.high,
+  ),
+);
+
 @pragma('vm:entry-point')
 Future<void> _onBackgroundMessage(RemoteMessage message) async {
-  // Data-only wake-ups while killed: the OS wakes the app; fresh content
-  // arrives on next open or resume.
+  // Data-only wake-up while backgrounded or killed: show the local
+  // notification here (the foreground path composes the richer one).
+  // Without this the OS wakes the app and shows nothing.
+  final type = message.data['type'] as String? ?? '';
+  try {
+    final plugin = FlutterLocalNotificationsPlugin();
+    await plugin.initialize(
+      const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      ),
+    );
+    await plugin.show(
+      type.isEmpty ? 0 : type.hashCode,
+      'Birdhouse',
+      _bgCopy(type),
+      _bgDetails(),
+      payload: type,
+    );
+  } catch (_) {
+    // No Play Services or no permission: the app still opens on tap.
+  }
 }
 
 abstract final class PushService {

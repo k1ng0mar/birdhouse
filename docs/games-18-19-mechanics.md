@@ -22,7 +22,7 @@ Match those screens. Maya is cobalt, Leo is tangerine, names in the designs are 
 - Secrets stay sealed on the server. A fleet layout and a secret pick never travel to the partner's phone before the reveal moment defined below. The client renders only what the server sends it. This matches the security audit rule for sealed answers: couple id comes from the session, sealed data is never serialised to the other client early.
 - Async first. Both games must work when one partner is offline for hours. Push is a wake-up ping with type and opaque id only, content stays on the server, same as the rest of the app. Live presence is a bonus: if both are in the game, turns land over the existing WebSocket.
 - Waiting states name who and what next. "Leo is placing his fleet too", "Your shot, Maya", "Leo is picking his person too". One opt-in nudge a day at most, same as the other waiting states.
-- No test code. Umar's ruling from 2026-12-15: tests written by whoever wrote the code confirm bias, so Birdhouse carries none. Verify by running the real thing against the real backend, the way the other boards were checked. The full reasoning is recorded in the commit history.
+- No test code. Umar's ruling from 2026-12-15: tests written by whoever wrote the code confirm bias, so Birdhouse has no test suite (the focused tests in test/ pin behaviour; see the root README). Verify by running the real thing against the real backend, the way the other boards were checked. The full reasoning is recorded in the commit history.
 - Private project, no pricing, no paywall, no ads, no unlock banners.
 
 ## Shared state model
