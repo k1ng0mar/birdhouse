@@ -23,7 +23,7 @@ Everything syncs the moment you pair. Pair once and both accounts see the
 same house, the same streak and the same boards, so neither of you has to
 set anything up twice.
 
-The twenty boards split into two kinds. Seventeen take turns through
+The twenty boards split into three kinds. Sixteen take turns through
 `/v1/games`, so a move on one phone appears on the other. Three of them
 (Charades, Sling Puck and Table Tennis) run continuously instead, and relay
 over the socket rather than waiting for a turn. Maze Chase is refereed by
