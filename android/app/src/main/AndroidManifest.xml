@@ -3,6 +3,8 @@
          profile manifests add INTERNET for the Flutter tool alone. Without
          this line a release APK has no network at all. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Haptics only (lib/feel.dart); a normal permission, granted at install. -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <!-- Foreground location only, asked in context from the Profile toggle,
          and only while Location sharing is on (audit M4). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
