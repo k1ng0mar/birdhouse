@@ -1,9 +1,11 @@
 #![allow(clippy::type_complexity)] // sqlx row tuples
 
+pub mod ai;
 pub mod economy;
 pub mod error;
 pub mod handlers;
 pub mod house;
+pub mod ideas;
 pub mod live;
 pub mod maze;
 pub mod media;
@@ -83,6 +85,8 @@ pub struct AppState {
     /// Live Maze Chase matches by game id. Each runs its own 20 Hz task and
     /// is dropped when the match ends or both phones go away.
     pub maze: Arc<Mutex<HashMap<Uuid, Arc<Mutex<maze::Live>>>>>,
+    /// None = no AI endpoint configured; AI features answer 503.
+    pub ai: Option<Arc<ai::AiConfig>>,
 }
 
 impl AppState {
@@ -102,6 +106,7 @@ impl AppState {
             push,
             media,
             maze: Arc::new(Mutex::new(HashMap::new())),
+            ai: ai::AiConfig::from_env().map(Arc::new),
         }
     }
 
@@ -252,7 +257,9 @@ pub fn router(state: AppState) -> Router {
             get(house::media_get).delete(house::media_delete),
         )
         .route("/v1/ideas/state", get(house::ideas_state))
-        .route("/v1/ideas/vote", post(house::ideas_vote))
+        .route("/v1/ideas", get(ideas::list))
+        .route("/v1/ideas/vote", post(ideas::vote))
+        .route("/v1/ideas/more", post(ideas::more))
         .route(
             "/v1/location",
             get(house::location_get)

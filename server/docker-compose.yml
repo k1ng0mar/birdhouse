@@ -42,6 +42,10 @@ services:
       R2_MEDIA_ACCESS_KEY_ID: ${R2_MEDIA_ACCESS_KEY_ID:-}
       R2_MEDIA_SECRET_ACCESS_KEY: ${R2_MEDIA_SECRET_ACCESS_KEY:-}
       R2_MEDIA_PRESIGN_TTL_SECS: ${R2_MEDIA_PRESIGN_TTL_SECS:-600}
+      # Date ideas from an OpenAI-compatible endpoint (src/ai.rs).
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-chat}
     # FCM service account JSON: put the file at ./secrets/fcm.json, set
     # FCM_SERVICE_ACCOUNT_FILE=/run/secrets/fcm.json in .env, and make it
     # readable by the container's birdhouse user (uid 999), never anyone

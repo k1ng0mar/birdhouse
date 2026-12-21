@@ -1934,15 +1934,6 @@ pub async fn drawings_delete(
 
 // ---------- date ideas ----------
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IdeaVoteBody {
-    /// Opaque id picked by the client; stored as-is, never checked
-    /// against content. Empty or over 64 chars is rejected.
-    pub idea: String,
-    pub liked: bool,
-}
-
 /// The house's votes as {idea: {me, partner}}. An idea appears once
 /// either partner has voted on it; an idea nobody voted on is absent.
 async fn ideas_state_json(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Value> {
@@ -1967,36 +1958,6 @@ async fn ideas_state_json(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiRes
 
 pub async fn ideas_state(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
-    Ok(Json(
-        ideas_state_json(&state, couple_id, auth.user_id).await?,
-    ))
-}
-
-/// Set my vote on one idea (overwrites the previous value) and answer
-/// with the whole house's state, same shape as GET. A match is the
-/// client's job: the idea where both sides are true.
-pub async fn ideas_vote(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Json(body): Json<IdeaVoteBody>,
-) -> ApiResult<Json<Value>> {
-    let couple_id = auth.require_couple()?;
-    state.rate_limit(&format!("ideas:{}", auth.user_id), 600, 3600)?;
-    if body.idea.is_empty() || body.idea.chars().count() > 64 {
-        return Err(ApiError::bad_request("invalid_idea"));
-    }
-    sqlx::query(
-        "INSERT INTO date_idea_votes (couple_id, user_id, idea_id, liked)
-         VALUES ($1,$2,$3,$4)
-         ON CONFLICT (couple_id, user_id, idea_id)
-         DO UPDATE SET liked = EXCLUDED.liked",
-    )
-    .bind(couple_id)
-    .bind(auth.user_id)
-    .bind(&body.idea)
-    .bind(body.liked)
-    .execute(&state.pool)
-    .await?;
     Ok(Json(
         ideas_state_json(&state, couple_id, auth.user_id).await?,
     ))
@@ -2032,6 +1993,8 @@ pub async fn wipe_house(state: &AppState, couple_id: Uuid) -> ApiResult<()> {
         "DELETE FROM media_objects WHERE couple_id=$1",
         "DELETE FROM locations WHERE couple_id=$1",
         "DELETE FROM date_idea_votes WHERE couple_id=$1",
+        "DELETE FROM date_ideas WHERE couple_id=$1",
+        "DELETE FROM advent_doors WHERE couple_id=$1",
         "DELETE FROM love_notes WHERE couple_id=$1",
         "DELETE FROM plans WHERE couple_id=$1",
         "DELETE FROM bucket_items WHERE couple_id=$1",
