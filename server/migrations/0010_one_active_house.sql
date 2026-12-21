@@ -1,0 +1,19 @@
+-- One user in at most one ACTIVE house.
+--
+-- 0005 dropped the plain UNIQUE(couple_members.user_id) so that unlink can
+-- delete a user's membership and the user can later create or join a new
+-- house. That also removed the DB-level invariant, leaving it to the
+-- app layer: pairing_create checks auth.house_id and refuses while set,
+-- but that check-then-insert is not atomic, so two concurrent creates for
+-- the same user can both read "no house" and both insert, putting one
+-- user into two active houses.
+--
+-- This partial unique index restores the invariant at the DB layer without
+-- blocking unlink or re-pairing: it only forbids two ACTIVE rows for one
+-- user, which is exactly what the app promises. Unlink deletes the active
+-- row, so the user can form a new house afterwards.
+--
+-- CONCURRENTLY cannot run inside a transaction and sqlx applies each
+-- migration in one, so build the index plainly; the table is tiny (a few
+-- rows) and the lock is momentary.
+CREATE UNIQUE INDEX one_active_house ON couple_members (user_id) WHERE active;
