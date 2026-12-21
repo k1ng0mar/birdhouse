@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
 import '../feel.dart';
-import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
 import '../theme.dart';
