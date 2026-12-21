@@ -17,8 +17,10 @@ Deploying it is `docker compose`'s job; this file is the map.
 - `src/sealed_games.rs` server-owned Battleship and Guess Who rules. Unrevealed
   fleets and character picks live in `game_secrets`, never in public state or
   turn logs.
-- `src/ideas.rs` the date-idea deck, votes, automatic bucket matches and
-  AI-written batches; `src/ai.rs` the optional OpenAI-compatible client.
+- `src/ideas.rs` the date-idea deck, votes, automatic bucket matches,
+  AI-written batches and the weekly pick; `src/ai.rs` the optional
+  OpenAI-compatible client. `src/content.rs` writes quiz packs and
+  charades prompts.
 - `src/advent.rs` the shared December doors.
 - `src/media.rs` R2 presigning: SigV4 implemented directly, private
   bucket, one exact key per URL, content-length/type bound into the
@@ -139,6 +141,15 @@ older clients. 600 votes/hour/user.
 Advent: `GET /v1/advent` returns the house's opened doors; `POST
 /v1/advent/{day}/open` opens a December day, and `POST
 /v1/advent/{day}/done` marks it done, both visible on both phones.
+
+Generated content: `POST /v1/quizzes/more` writes one five-question pack,
+`GET /v1/charades/words` returns the shared prompts plus this house's, and
+`POST /v1/charades/more` writes twelve more. `POST /v1/ideas/weekly` writes
+one idea from the house's likes, at most one a week.
+
+Shared game state: `POST /v1/games/{id}/state` saves an in-progress board
+without changing whose turn it is (Charades rounds, Word Connect bonus
+words, Shikaku lift and undo). `/turn` keeps handling actual moves.
 
 Love Coins (economy): `GET /v1/economy` (read-only: balances you/partner/
 house, the three levels you/partner/Pip with XP, into-level and title, Pip's

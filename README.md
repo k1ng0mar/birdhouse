@@ -56,9 +56,11 @@ snapshots, which is why it is the only board that turns the phone to
 landscape.
 
 Date ideas are a swipe deck. An idea you both like goes on the bucket list
-by itself. A house can ask for a few new ones to be written for it by the
-AI endpoint its server is configured with; with no endpoint the deck keeps
-the ideas it already has. Distance is text, kilometres apart and last seen,
+by itself, and a match can be planned from the same card. A house can ask
+for a few new ones, or one for the week based on what it liked, to be
+written by the AI endpoint its server is configured with. The same
+endpoint writes new quiz packs and charades prompts. With no endpoint the
+deck, packs and prompts stay as they are. Distance is text, kilometres apart and last seen,
 because there is no map SDK and no third party tile request.
 
 ## Privacy
