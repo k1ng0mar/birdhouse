@@ -4,6 +4,7 @@ pub mod economy;
 pub mod error;
 pub mod handlers;
 pub mod house;
+pub mod live;
 pub mod maze;
 pub mod media;
 pub mod push;
@@ -300,6 +301,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/promises", get(economy::promises_list))
         .route("/v1/promises/{id}", post(economy::promises_act))
         .layer(DefaultBodyLimit::max(64 * 1024))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            live::layer,
+        ))
         .with_state(state)
 }
 
@@ -393,12 +398,16 @@ impl FromRequestParts<AppState> for AuthUser {
             timezone,
             partner_timezone,
         ) = row.ok_or_else(ApiError::unauthorized)?;
+        let couple_id = if active == Some(true) { house_id } else { None };
+        if let (Some(slot), Some(c)) = (parts.extensions.get::<live::AuthSlot>(), couple_id) {
+            *slot.0.lock().unwrap() = Some((c, user_id));
+        }
         Ok(AuthUser {
             user_id,
             username,
             session_id,
             family_id,
-            couple_id: if active == Some(true) { house_id } else { None },
+            couple_id,
             house_id,
             timezone,
             partner_timezone,
