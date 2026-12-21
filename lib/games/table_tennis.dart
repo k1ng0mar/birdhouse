@@ -1,5 +1,6 @@
-/// Table Tennis, live local: pass-and-play on one screen, or one phone at
-/// each end when a [GameLink] is passed in.
+/// Table Tennis, live on both phones: the host runs the table, the guest
+/// draws it from snapshots and sends its paddle. Each phone plays from the
+/// bottom of its own screen.
 library;
 
 import 'dart:async';
@@ -10,6 +11,8 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
+import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
@@ -18,7 +21,8 @@ import 'game_shell.dart';
 class TableTennisPage extends StatefulWidget {
   const TableTennisPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Set when the board opens on an invite or a game already under way;
+  /// a fresh board hosts its own as it opens.
   final GameLink? link;
 
   @override
@@ -36,33 +40,49 @@ class _TableTennisState extends State<TableTennisPage>
   Size _boardSize = Size.zero;
   final List<int> _points = [0, 0];
   final List<String> _recent = [];
-  // Paddle centre x, normalised. Index 0 is the bottom player.
+  // Paddle centre x, normalised in the host's view. Index 0 is the host
+  // at the bottom of the host's table, 1 the guest at the top of it.
   final List<double> _paddles = [0.5, 0.5];
   final List<double> _paddleVel = [0, 0]; // px per second, for spin
+
+  /// The partner's paddle as drawn: it eases toward [_paddles] so a paddle
+  /// that arrives ten times a second still slides.
+  double _drawnPartnerPaddle = 0.5;
   final Map<int, int> _pointerPaddle = {}; // pointer id -> player
   Offset _ball = const Offset(0.5, 0.85);
-  Offset _ballVel = Offset.zero; // px per second
+  Offset _ballVel = Offset.zero; // px per second on the host
+  Offset _ballVelN = Offset.zero; // normalised per second, for the glide
   bool _waiting = true; // between points, serve coming
-  bool _serveFlip = false; // pass turn hands the serve over once
-  int? _winner;
+  int? _winner; // absolute: 0 the host, 1 the guest
   Timer? _serveTimer;
   GameLink? _link;
+  GameTally? _tally;
+  bool _hostFailed = false;
   Timer? _broadcast; // host: snapshots to the guest, 10 a second
   Timer? _paddleSend; // guest: one paddle message per 100ms
 
+  /// Paddle touches per player and wall bounces, counted on the host so
+  /// the guest hears the same rally.
+  final List<int> _hits = [0, 0];
+  int _walls = 0;
+  int _recentSent = -1;
+
   bool get _over => _winner != null;
 
-  /// Pass-and-play holds no link and carries the host's authority: it runs
-  /// the board and decides the points.
+  /// The host runs the board and decides the points. With no link yet this
+  /// phone holds that role, but nothing moves until the partner is in.
   bool get _host => _link?.isHost ?? true;
+  bool get _guest => !_host;
+  int get _mySeat => _guest ? 1 : 0;
+  int _rel(int seat) => seat == _mySeat ? 0 : 1;
+  bool get _live => _link?.active == true && !_over;
 
   /// Serve swaps every two points, every point once both reach ten.
   int get _server {
     final total = _points[0] + _points[1];
-    final base = (_points[0] >= 10 && _points[1] >= 10)
+    return (_points[0] >= 10 && _points[1] >= 10)
         ? total % 2
         : (total ~/ 2) % 2;
-    return _serveFlip ? 1 - base : base;
   }
 
   @override
@@ -72,13 +92,14 @@ class _TableTennisState extends State<TableTennisPage>
     _bind();
     _ticker = createTicker(_tick)..start();
     _queueServe();
+    unawaited(_loadTally());
   }
 
   @override
   void didUpdateWidget(TableTennisPage old) {
     super.didUpdateWidget(old);
     if (old.link == widget.link) return;
-    _link?.onLive = null;
+    _unbind();
     _link = widget.link;
     _bind();
   }
@@ -87,7 +108,8 @@ class _TableTennisState extends State<TableTennisPage>
   void dispose() {
     _broadcast?.cancel();
     _paddleSend?.cancel();
-    _link?.onLive = null;
+    _unbind();
+    _link?.close();
     _serveTimer?.cancel();
     _ticker.dispose();
     super.dispose();
@@ -103,47 +125,80 @@ class _TableTennisState extends State<TableTennisPage>
     final link = _link;
     if (link == null) return;
     link.onLive = _onLive;
+    link.addListener(_onLink);
     if (link.isHost) {
       _broadcast = Timer.periodic(const Duration(milliseconds: 100), (_) {
-        if (mounted) _link?.sendLive(_snapshot());
+        if (mounted && _link?.active == true) _link?.sendLive(_snapshot());
       });
     }
   }
 
-  // --- two phones: the host runs the board, the guest draws it ---
-
-  /// Player 0 is the host (the bottom end), player 1 the guest. With no
-  /// link the bottom end is this phone, as it always was.
-  String _name(int player) {
-    final bottom = (_link == null || _link!.isHost)
-        ? gamePlayerName(0)
-        : gamePlayerName(1);
-    return player == 0
-        ? bottom
-        : (bottom == gamePlayerName(0) ? gamePlayerName(1) : gamePlayerName(0));
+  void _unbind() {
+    _link?.onLive = null;
+    _link?.removeListener(_onLink);
   }
+
+  /// The link's own news: the partner accepting, or the server's result
+  /// (a resignation from either phone lands here).
+  void _onLink() {
+    final link = _link;
+    if (!mounted || link == null) return;
+    if (link.status == 'finished' && !_over) {
+      _serveTimer?.cancel();
+      _winner = link.iWon ? _mySeat : 1 - _mySeat;
+    }
+    if (link.over) unawaited(_loadTally());
+    setState(() {});
+  }
+
+  /// The running score from the server, so both phones and every rematch
+  /// show the same wins.
+  Future<void> _loadTally() async {
+    if (!api.configured || !Couple.paired) return;
+    try {
+      final all = await api.gamesSummary();
+      if (!mounted) return;
+      setState(
+        () => _tally = all.where((t) => t.kind == 'table_tennis').firstOrNull,
+      );
+    } on ApiException {
+      // The banner leaves the record out until it loads.
+    }
+  }
+
+  // --- two phones: the host runs the board, the guest draws it ---
 
   Map<String, dynamic> _wire() => {
     'points': [_points[0], _points[1]],
     'winner': _winner,
   };
 
-  Map<String, dynamic> _snapshot() => {
-    't': 'snap',
-    'bx': _ball.dx,
-    'by': _ball.dy,
-    'vx': _ballVel.dx,
-    'vy': _ballVel.dy,
-    'p0': _paddles[0],
-    'p1': _paddles[1],
-    'pts': [_points[0], _points[1]],
-    'wait': _waiting,
-    'flip': _serveFlip,
-    'winner': _winner,
-    'recent': _recent.length > 8
-        ? _recent.sublist(_recent.length - 8)
-        : List<String>.of(_recent),
-  };
+  static double _r(double v) => (v * 10000).roundToDouble() / 10000;
+
+  Map<String, dynamic> _snapshot() {
+    final w = _boardSize.width == 0 ? 1.0 : _boardSize.width;
+    final h = _boardSize.height == 0 ? 1.0 : _boardSize.height;
+    final sendRecent = _recent.length != _recentSent;
+    _recentSent = _recent.length;
+    return {
+      't': 'snap',
+      'bx': _r(_ball.dx),
+      'by': _r(_ball.dy),
+      // Normalised, since the two tables are not the same size in pixels.
+      'nvx': _r(_ballVel.dx / w),
+      'nvy': _r(_ballVel.dy / h),
+      'p0': _r(_paddles[0]),
+      'pts': [_points[0], _points[1]],
+      'wait': _waiting,
+      'winner': _winner,
+      'hits': [_hits[0], _hits[1]],
+      'walls': _walls,
+      if (sendRecent)
+        'recent': _recent.length > 8
+            ? _recent.sublist(_recent.length - 8)
+            : List<String>.of(_recent),
+    };
+  }
 
   void _onLive(Map<String, dynamic> live) {
     if (!mounted) return;
@@ -152,34 +207,35 @@ class _TableTennisState extends State<TableTennisPage>
       _takePaddle(live);
     } else if (type == 'resign') {
       _takeResign();
-    } else if (type == 'again') {
-      _takeAgain();
-    } else if (!_host) {
-      setState(() => _takeSnapshot(live));
+    } else if (_guest) {
+      _takeSnapshot(live);
     }
   }
 
+  static double? _finite(Object? v) =>
+      v is num && v.toDouble().isFinite ? v.toDouble() : null;
+
   /// The guest's paddle, applied to the sim that decides the points.
   void _takePaddle(Map<String, dynamic> live) {
-    final x = (live['x'] as num?)?.toDouble();
+    final x = _finite(live['x']);
     if (!_host || x == null || _boardSize == Size.zero) return;
-    final v = (live['v'] as num?)?.toDouble() ?? 0;
+    // Read as data: on the table, and no faster than a hand.
+    final v = (_finite(live['v']) ?? 0).clamp(-4000.0, 4000.0);
     setState(() {
-      _movePaddle(1, x * _boardSize.width, 0);
+      _movePaddle(1, x.clamp(0.0, 1.0) * _boardSize.width, 0);
       _paddleVel[1] = v;
     });
   }
 
-  /// A resignation the guest sent over the relay: only this phone ends the
-  /// match, and only this phone calls finish.
+  /// A resignation the guest sent over the relay: it has told the server
+  /// itself, so this phone only stops the table.
   void _takeResign() {
     if (!_host || _over) return;
+    _serveTimer?.cancel();
     setState(() {
       _winner = 0;
-      _recent.add('${_name(1)} resigned.');
+      _recent.add('${gamePlayerName(1)} resigned.');
     });
-    final link = _link;
-    if (link != null) unawaited(link.finish('me', _wire()));
   }
 
   /// The host's board, drawn here without being run here. Paddle 1 is this
@@ -187,33 +243,71 @@ class _TableTennisState extends State<TableTennisPage>
   /// the source for it.
   void _takeSnapshot(Map<String, dynamic> live) {
     final pts = live['pts'];
-    final recent = live['recent'];
+    final hits = live['hits'];
+    final walls = live['walls'];
+    final before = [_points[0], _points[1]];
+    final beforeHits = [_hits[0], _hits[1]];
+    final beforeWalls = _walls;
+    final wasWaiting = _waiting;
     setState(() {
-      _ball = Offset(
-        (live['bx'] as num?)?.toDouble() ?? _ball.dx,
-        (live['by'] as num?)?.toDouble() ?? _ball.dy,
-      );
-      _ballVel = Offset(
-        (live['vx'] as num?)?.toDouble() ?? _ballVel.dx,
-        (live['vy'] as num?)?.toDouble() ?? _ballVel.dy,
-      );
-      _paddles[0] = (live['p0'] as num?)?.toDouble() ?? _paddles[0];
-      if (pts is List && pts.length == 2) {
-        _points[0] = (pts[0] as num).toInt();
-        _points[1] = (pts[1] as num).toInt();
+      final bx = _finite(live['bx']);
+      final by = _finite(live['by']);
+      if (bx != null && by != null) {
+        _ball = Offset(bx.clamp(-0.2, 1.2), by.clamp(-0.2, 1.2));
       }
-      _waiting = live['wait'] as bool? ?? _waiting;
-      _serveFlip = live['flip'] as bool? ?? _serveFlip;
-      _winner = (live['winner'] as num?)?.toInt();
+      _ballVelN = Offset(
+        (_finite(live['nvx']) ?? 0).clamp(-5.0, 5.0),
+        (_finite(live['nvy']) ?? 0).clamp(-5.0, 5.0),
+      );
+      final p0 = _finite(live['p0']);
+      if (p0 != null) _paddles[0] = p0.clamp(0.0, 1.0);
+      if (pts is List && pts.length == 2 && pts[0] is num && pts[1] is num) {
+        _points[0] = (pts[0] as num).toInt().clamp(0, 99);
+        _points[1] = (pts[1] as num).toInt().clamp(0, 99);
+      }
+      if (hits is List &&
+          hits.length == 2 &&
+          hits[0] is num &&
+          hits[1] is num) {
+        _hits[0] = (hits[0] as num).toInt();
+        _hits[1] = (hits[1] as num).toInt();
+      }
+      if (walls is num) _walls = walls.toInt();
+      _waiting = live['wait'] == true;
+      final w = live['winner'];
+      _winner ??= w is num && (w == 0 || w == 1) ? w.toInt() : null;
+      final recent = live['recent'];
       if (recent is List) {
         _recent
           ..clear()
           ..addAll([
-            for (final line in recent)
+            for (final line in recent.take(8))
               if (line is String) line,
           ]);
       }
     });
+    // The same rally sounds on this phone; only this phone's own paddle
+    // carries a buzz.
+    if (_hits[1] > beforeHits[1]) Feel.play(Sfx.paddle);
+    if (_hits[0] > beforeHits[0]) Feel.play(Sfx.paddle, haptic: false);
+    if (_walls > beforeWalls) Feel.play(Sfx.tick, haptic: false);
+    if (wasWaiting && !_waiting) {
+      Feel.play(Sfx.whoosh, haptic: _server == _mySeat, buzzAs: Buzz.tick);
+    }
+    if (!_over) {
+      if (_points[1] > before[1]) _cuePoint(1);
+      if (_points[0] > before[0]) _cuePoint(0);
+    }
+  }
+
+  /// A point to [scorer]: a bright sound for this phone's point, a miss
+  /// for the partner's.
+  void _cuePoint(int scorer) {
+    if (scorer == _mySeat) {
+      Feel.play(Sfx.coin);
+    } else {
+      Feel.play(Sfx.miss, buzzAs: Buzz.click);
+    }
   }
 
   /// The guest's paddle, at most ten messages a second.
@@ -223,7 +317,11 @@ class _TableTennisState extends State<TableTennisPage>
       _paddleSend = null;
       final link = _link;
       if (!mounted || link == null || link.isHost) return;
-      link.sendLive({'t': 'paddle', 'x': _paddles[1], 'v': _paddleVel[1]});
+      link.sendLive({
+        't': 'paddle',
+        'x': _r(_paddles[1]),
+        'v': _paddleVel[1].roundToDouble(),
+      });
     });
   }
 
@@ -236,47 +334,69 @@ class _TableTennisState extends State<TableTennisPage>
 
   void _serve() {
     if (!_host) return; // the guest's board comes from snapshots
-    if (!mounted || _over || _boardSize == Size.zero) {
-      // Board not laid out yet on the first serve: try again shortly.
-      if (mounted && !_over) {
-        _serveTimer = Timer(const Duration(milliseconds: 300), _serve);
-      }
+    if (!mounted || _over) return;
+    if (!_live || _boardSize == Size.zero) {
+      // Nobody serves to an empty table: wait for the partner and layout.
+      _serveTimer = Timer(const Duration(milliseconds: 300), _serve);
       return;
     }
     final server = _server;
     setState(() {
       _waiting = false;
-      _ball = Offset(
-        _paddles[server],
-        server == 0
-            ? 1 - (_paddleInset + 26) / _boardSize.height
-            : (_paddleInset + 26) / _boardSize.height,
-      );
+      _ball = _restingBall(server);
       // Angle alternates with the score so serves do not repeat.
       final angle = ((_points[0] + _points[1]) % 3 - 1) * 90.0;
       _ballVel = Offset(angle, server == 0 ? -430 : 430);
     });
+    Feel.play(Sfx.whoosh, haptic: server == _mySeat, buzzAs: Buzz.tick);
   }
 
+  Offset _restingBall(int server) => Offset(
+    _paddles[server],
+    server == 0
+        ? 1 - (_paddleInset + 26) / _boardSize.height
+        : (_paddleInset + 26) / _boardSize.height,
+  );
+
   void _tick(Duration elapsed) {
-    if (!_host) return; // the guest never advances the ball
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     _lastTick = elapsed;
     if (dt <= 0 || dt > 0.05 || _boardSize == Size.zero) return;
+    // The partner's paddle slides toward its last known place.
+    final partner = 1 - _mySeat;
+    final gap = _paddles[partner] - _drawnPartnerPaddle;
+    final easing = gap.abs() > 0.0005;
+    if (easing) _drawnPartnerPaddle += gap * math.min(1, dt * 14);
+    if (_guest) {
+      // Glide the ball along its last velocity between snapshots, never
+      // past a paddle line: the host decides what happens there.
+      if (_live && !_waiting && _ballVelN != Offset.zero) {
+        final top = _paddleInset / _boardSize.height;
+        final bottom = 1 - top;
+        var next = _ball + _ballVelN * dt;
+        final rx = _ballRadius / _boardSize.width;
+        if (next.dx < rx || next.dx > 1 - rx) {
+          _ballVelN = Offset(-_ballVelN.dx, _ballVelN.dy);
+          next = Offset(next.dx.clamp(rx, 1 - rx), next.dy);
+        }
+        if (_ball.dy >= top && _ball.dy <= bottom) {
+          next = Offset(next.dx, next.dy.clamp(top, bottom));
+        }
+        setState(() => _ball = next);
+      } else if (easing) {
+        setState(() {});
+      }
+      return;
+    }
     if (ModalRoute.of(context)?.isCurrent != true) return;
     if (_over) return;
     if (_waiting) {
       // Ball rests on the server's paddle while they line up.
-      final server = _server;
-      final resting = Offset(
-        _paddles[server],
-        server == 0
-            ? 1 - (_paddleInset + 26) / _boardSize.height
-            : (_paddleInset + 26) / _boardSize.height,
-      );
-      if (resting != _ball) setState(() => _ball = resting);
+      final resting = _restingBall(_server);
+      if (resting != _ball || easing) setState(() => _ball = resting);
       return;
     }
+    if (!_live) return;
     setState(() => _step(dt));
   }
 
@@ -293,9 +413,13 @@ class _TableTennisState extends State<TableTennisPage>
     if (pos.dx * w < _ballRadius) {
       pos = Offset(_ballRadius / w, pos.dy);
       vel = Offset(-vel.dx, vel.dy);
+      _walls++;
+      Feel.play(Sfx.tick, haptic: false);
     } else if (pos.dx * w > w - _ballRadius) {
       pos = Offset(1 - _ballRadius / w, pos.dy);
       vel = Offset(-vel.dx, vel.dy);
+      _walls++;
+      Feel.play(Sfx.tick, haptic: false);
     }
     // Paddles.
     for (final player in [0, 1]) {
@@ -319,6 +443,8 @@ class _TableTennisState extends State<TableTennisPage>
         pos.dx,
         (paddleY + (player == 0 ? -_ballRadius - 1 : _ballRadius + 1)) / h,
       );
+      _hits[player]++;
+      Feel.play(Sfx.paddle, haptic: player == _mySeat);
     }
     _ball = pos;
     _ballVel = vel;
@@ -331,20 +457,26 @@ class _TableTennisState extends State<TableTennisPage>
 
   void _point(int scorer) {
     _points[scorer]++;
-    _serveFlip = false;
     _recent.add(
-      '${_name(scorer)} takes the point. ${_points[0]} to ${_points[1]}.',
+      '${gamePlayerName(_rel(scorer))} takes the point. '
+      '${_points[0]} to ${_points[1]}.',
     );
     final other = 1 - scorer;
     if (_points[scorer] >= 11 && _points[scorer] - _points[other] >= 2) {
       _winner = scorer;
-      _recent.add('${_name(scorer)} wins the game.');
+      _ballVel = Offset.zero;
       // Only the host ends a match; the guest draws the result it sends.
       final link = _link;
       if (link != null && link.isHost) {
-        unawaited(link.finish(_winner == 0 ? 'me' : 'partner', _wire()));
+        link.sendLive(_snapshot());
+        unawaited(
+          link
+              .finish(_winner == 0 ? 'me' : 'partner', _wire())
+              .then((_) => _loadTally()),
+        );
       }
     } else {
+      _cuePoint(scorer);
       _queueServe();
     }
   }
@@ -363,15 +495,16 @@ class _TableTennisState extends State<TableTennisPage>
     if (!_host) _sendPaddle();
   }
 
+  /// A finger's x on this phone, in the host's pixels: the guest's table
+  /// is turned around, so left and right swap with it.
+  double _simX(Offset local) => _guest ? _boardSize.width - local.dx : local.dx;
+
   void _pointerDown(PointerDownEvent event) {
-    if (_over || _boardSize == Size.zero) return;
-    // Two phones: each end belongs to one phone, so the half of the screen
-    // only picks the paddle when both share it.
-    final player = _link == null
-        ? (event.localPosition.dy > _boardSize.height / 2 ? 0 : 1)
-        : (_link!.isHost ? 0 : 1);
+    if (!_live || _boardSize == Size.zero) return;
+    // Each end belongs to one phone: a drag anywhere moves this one's.
+    final player = _mySeat;
     _pointerPaddle[event.pointer] = player;
-    setState(() => _movePaddle(player, event.localPosition.dx, 0));
+    setState(() => _movePaddle(player, _simX(event.localPosition), 0));
   }
 
   void _pointerMove(PointerMoveEvent event) {
@@ -380,7 +513,7 @@ class _TableTennisState extends State<TableTennisPage>
     setState(
       // Pointer move cadence is roughly a frame; exact spin timing
       // does not need more precision than that.
-      () => _movePaddle(player, event.localPosition.dx, 0.016),
+      () => _movePaddle(player, _simX(event.localPosition), 0.016),
     );
   }
 
@@ -391,35 +524,11 @@ class _TableTennisState extends State<TableTennisPage>
     if (!_host) _sendPaddle();
   }
 
-  void _fresh() {
-    _points[0] = 0;
-    _points[1] = 0;
-    _winner = null;
-    _serveFlip = false;
-  }
-
-  void _playAgain() {
-    setState(() {
-      _fresh();
-      _recent.add('New game. First to 11.');
-      _queueServe();
-    });
-  }
-
-  /// The guest asked for another match: only the host resets, and the
-  /// snapshot carries it back.
-  void _takeAgain() {
-    if (!_host || !_over) return;
-    _playAgain();
-  }
-
-  /// Hosts a fresh match from two phones (the menu's Play from two
-  /// phones). The invite is what makes the partner's card appear.
+  /// Hosts a fresh match and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
-    _playAgain();
     try {
-      final created = await GameLink.host('table_tennis', _snapshot());
+      final created = await GameLink.host('table_tennis', _wire());
       if (!mounted) {
         created.close();
         return;
@@ -428,96 +537,105 @@ class _TableTennisState extends State<TableTennisPage>
         _link = created;
         _bind();
       });
-      _link?.sendLive(_snapshot());
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() => _hostFailed = true);
+        showToast(context, e.message);
+      }
+    }
+  }
+
+  /// A rematch is a fresh invite from whichever phone asks, so the partner
+  /// accepts it from Games; this board leaves rather than sit on a dead one.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null || link.active || link.invited) return;
+    try {
+      await link.rematch({
+        'points': [0, 0],
+        'winner': null,
+      });
+      if (mounted) Navigator.of(context).maybePop();
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     }
   }
 
+  String get _bannerText {
+    final link = _link;
+    if (link == null) {
+      if (!api.configured || !Couple.paired) {
+        return 'Pair with your partner to play.';
+      }
+      return _hostFailed
+          ? 'The invite did not go through. Go back and try again.'
+          : 'Inviting ${gamePlayerName(1)}…';
+    }
+    final w = _winner;
+    if (w != null) {
+      final record = _tally == null
+          ? ''
+          : ' Wins ${_tally!.myWins} to ${_tally!.partnerWins}.';
+      return '${gamePlayerName(_rel(w))} wins ${_points[w]} to '
+          '${_points[1 - w]}.$record';
+    }
+    if (_waiting) {
+      return _server == _mySeat
+          ? 'Your serve. Line up your paddle.'
+          : '${gamePlayerName(1)} serves. Get ready.';
+    }
+    return 'Rally on. Do not let it past your end.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    final linked = _link != null;
     return GameShell(
       title: 'Table Tennis',
-      subtitle: linked
-          ? 'Versus, live on two phones. One paddle each, own end.'
-          : 'Versus, live on this screen. Fast hands, faster mouths.',
-      howToPlay: linked
-          ? 'Two phones, one table. Drag anywhere on your screen to move '
-                'your own paddle; your partner plays the other end from '
-                'their phone. Where the ball lands on the paddle sets its '
-                'angle, and a moving paddle adds spin. Serve swaps every '
-                'two points. First to 11, clear by two.'
-          : 'Both of you play at once, one paddle at each end. Drag on '
-                'your half to move your paddle. Where the ball lands on the '
-                'paddle sets its angle, and a moving paddle adds spin. Serve '
-                'swaps every two points. First to 11, clear by two.',
+      subtitle: 'Versus, live. Fast hands, faster mouths.',
+      howToPlay:
+          'One table, one paddle each, and you both play from the bottom '
+          'of your own screen. Drag anywhere to move your paddle. Where the '
+          'ball lands on the paddle sets its angle, and a moving paddle '
+          'adds spin. Serve swaps every two points. First to 11, clear by '
+          'two.',
       recentTurns: _recent,
       scores: [
-        (_name(0), '${_points[0]}'),
-        (_name(1), '${_points[1]}'),
-        ('Serve', _name(_server)),
+        (gamePlayerName(0), '${_points[_mySeat]}'),
+        (gamePlayerName(1), '${_points[1 - _mySeat]}'),
+        ('Serve', gamePlayerName(_rel(_server))),
       ],
-      bannerPlayer: _winner ?? _server,
-      bannerText: _winner != null
-          ? '${_name(_winner!)} wins ${_points[_winner!]} to '
-                '${_points[1 - _winner!]}.'
-          : _waiting
-          ? '${_name(_server)} serves. Drag your paddle, '
-                '${_name(1 - _server)}, get ready.'
-          : 'Rally on. Do not let it past your end.',
+      bannerPlayer: _rel(_winner ?? _server),
+      bannerText: _bannerText,
       gameOver: _over,
       link: _link,
-      absoluteSeats: true,
-      onPlayAgain: () {
-        final link = _link;
-        if (link != null) {
-          // A guest asks, the host resets and the snapshot carries it back.
-          if (link.isHost) {
-            _playAgain();
-          } else {
-            link.sendLive({'t': 'again'});
-          }
-          return;
-        }
-        _playAgain();
-      },
-      onLink: _startLinked,
-      onPassTurn: () {
-        if (linked) return 'On two phones the serve swaps by the score.';
-        if (_over) return 'The game is finished. Play again to keep going.';
-        if (!_waiting) return 'Mid-rally. Pass the serve between points.';
-        setState(() => _serveFlip = !_serveFlip);
-        return 'Serve handed to ${_name(_server)}.';
-      },
+      onPlayAgain: () => unawaited(_rematch()),
+      onLink: api.configured && Couple.paired ? _startLinked : null,
+      // The menu no longer offers a pass; the shell still asks for one.
+      onPassTurn: () => '',
       onResign: () {
-        if (linked) {
-          if (_over || !_link!.active) return 'The match is already finished.';
-          if (_host) {
-            setState(() {
-              _winner = 1;
-              _recent.add('${_name(0)} resigned.');
-            });
-            unawaited(_link!.finish('partner', _wire()));
-            return 'Match resigned. ${_name(1)} takes this one.';
-          }
-          // The guest cannot end a match; the host does it on this word.
-          _link!.sendLive({'t': 'resign'});
-          setState(() => _recent.add('${_name(1)} resigned.'));
-          return 'Match resigned. ${_name(0)} takes this one.';
+        final link = _link;
+        if (_over || link == null || !link.active) {
+          return 'Nothing to resign.';
         }
-        if (_over) return 'The game is already finished.';
         _serveTimer?.cancel();
         setState(() {
-          _winner = 1;
-          _recent.add('${_name(0)} resigned.');
+          _winner = 1 - _mySeat;
+          _recent.add('${gamePlayerName(0)} resigned.');
         });
-        return 'Match resigned. ${_name(1)} takes this one.';
+        // The server records it from either phone; the host also hears it
+        // on the relay so its table stops at once.
+        if (_guest) link.sendLive(const {'t': 'resign'});
+        unawaited(link.resign().then((_) => _loadTally()));
+        return 'Match resigned. ${gamePlayerName(1)} takes this one.';
       },
       board: LayoutBuilder(
         builder: (context, constraints) {
           _boardSize = Size(constraints.maxWidth, constraints.maxHeight);
+          // This phone's view: its own paddle at the bottom, the table
+          // turned around on the guest.
+          double viewX(double x) => _guest ? 1 - x : x;
+          final ball = _guest ? Offset(1 - _ball.dx, 1 - _ball.dy) : _ball;
           return Listener(
             onPointerDown: _pointerDown,
             onPointerMove: _pointerMove,
@@ -536,8 +654,9 @@ class _TableTennisState extends State<TableTennisPage>
                     Positioned.fill(
                       child: CustomPaint(
                         painter: _TablePainter(
-                          paddles: _paddles,
-                          ball: _ball,
+                          mine: viewX(_paddles[_mySeat]),
+                          theirs: viewX(_drawnPartnerPaddle),
+                          ball: ball,
                           ballRadius: _ballRadius,
                           paddleWidth: _paddleWidth,
                           paddleInset: _paddleInset,
@@ -552,12 +671,12 @@ class _TableTennisState extends State<TableTennisPage>
                     Positioned(
                       top: 12,
                       left: 14,
-                      child: gameEndLabel(_name(1)),
+                      child: gameEndLabel(gamePlayerName(1)),
                     ),
                     Positioned(
                       bottom: 12,
                       left: 14,
-                      child: gameEndLabel(_name(0)),
+                      child: gameEndLabel(gamePlayerName(0)),
                     ),
                     Positioned(top: 12, right: 14, child: gameEndLabel('LIVE')),
                   ],
@@ -572,7 +691,9 @@ class _TableTennisState extends State<TableTennisPage>
 }
 
 class _TablePainter extends CustomPainter {
-  final List<double> paddles;
+  /// Paddle centres in this phone's view: its own at the bottom.
+  final double mine;
+  final double theirs;
   final Offset ball;
   final double ballRadius;
   final double paddleWidth;
@@ -584,7 +705,8 @@ class _TablePainter extends CustomPainter {
   final Color ballColor;
 
   const _TablePainter({
-    required this.paddles,
+    required this.mine,
+    required this.theirs,
     required this.ball,
     required this.ballRadius,
     required this.paddleWidth,
@@ -616,18 +738,21 @@ class _TablePainter extends CustomPainter {
         netPaint,
       );
     }
-    // Paddles.
-    for (final player in [0, 1]) {
-      final centre = Offset(
-        paddles[player] * size.width,
-        player == 0 ? size.height - paddleInset : paddleInset,
-      );
+    // Paddles: this phone's in cobalt at the bottom, the partner's on top.
+    for (final (x, y, colour) in [
+      (mine, size.height - paddleInset, colorA),
+      (theirs, paddleInset, colorB),
+    ]) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromCenter(center: centre, width: paddleWidth, height: 13),
+          Rect.fromCenter(
+            center: Offset(x * size.width, y),
+            width: paddleWidth,
+            height: 13,
+          ),
           const Radius.circular(7),
         ),
-        Paint()..color = player == 0 ? colorA : colorB,
+        Paint()..color = colour,
       );
     }
     // Ball.

@@ -5,7 +5,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('pass and play still builds and paints the board', (
+  testWidgets('the board builds and paints before the invite is out', (
     tester,
   ) async {
     // A phone-sized surface: the shell is laid out for one.
@@ -25,7 +25,7 @@ void main() {
 
     expect(find.text('Sling Puck'), findsOneWidget);
     expect(
-      find.text('Versus, live on this screen. First to clear their side.'),
+      find.text('Versus, live. First to clear your side wins the round.'),
       findsOneWidget,
     );
     expect(find.text('On your side'), findsOneWidget);

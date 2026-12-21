@@ -5,10 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Table Tennis gained an optional two-phone seat; with no link at all the
-/// shared-screen game must still build, paint and keep its old names.
+/// Before the invite is out the table must still build and paint, name both
+/// ends, and hold the serve instead of playing against nobody.
 void main() {
-  testWidgets('pass and play still builds and paints the table', (
+  testWidgets('the table builds and paints before the invite is out', (
     tester,
   ) async {
     Couple.selfName = 'Bird';
@@ -32,17 +32,15 @@ void main() {
 
     expect(find.text('Table Tennis'), findsOneWidget);
     expect(
-      find.text('Versus, live on this screen. Fast hands, faster mouths.'),
+      find.text('Versus, live. Fast hands, faster mouths.'),
       findsOneWidget,
     );
-    // Bottom end is this phone, top end the partner, as before.
+    // Bottom end is this phone, top end the partner.
     expect(find.text('Bird'), findsWidgets);
     expect(find.text('Cat'), findsWidgets);
     expect(find.text('Serve'), findsOneWidget);
-    expect(
-      find.text('Bird serves. Drag your paddle, Cat, get ready.'),
-      findsOneWidget,
-    );
+    // No partner on the line yet: the table waits instead of serving.
+    expect(find.text('Pair with your partner to play.'), findsOneWidget);
     // The board's own chip: the table is on screen, not just the chrome.
     expect(find.text('LIVE'), findsOneWidget);
 

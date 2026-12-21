@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -17,7 +18,8 @@ import 'game_shell.dart';
 class FindMatchPage extends StatefulWidget {
   const FindMatchPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Set when the board opens on an invite or a game already under way;
+  /// a fresh board hosts its own as it opens.
   final GameLink? link;
 
   @override
@@ -51,12 +53,14 @@ class _FindMatchState extends State<FindMatchPage> {
   int? _winner;
   bool _locked = false;
   Timer? _flipBack;
-  final List<String> _recent = [];
   GameLink? _link;
+  GameTally? _tally;
+  bool _hostFailed = false;
 
   int _pairs(int player) =>
       _matchedBy.values.where((p) => p == player).length ~/ 2;
   bool get _over => _winner != null || _matchedBy.length == _deck.length;
+  bool get _canPlay => _link?.myTurn == true && !_over && !_locked;
 
   @override
   void initState() {
@@ -64,13 +68,14 @@ class _FindMatchState extends State<FindMatchPage> {
     _deal();
     _link = widget.link;
     _bind();
+    unawaited(_loadTally());
   }
 
   @override
   void didUpdateWidget(FindMatchPage old) {
     super.didUpdateWidget(old);
     if (old.link != widget.link) {
-      _link?.removeListener(_onLink);
+      _unbind();
       _link = widget.link;
       _bind();
     }
@@ -78,7 +83,7 @@ class _FindMatchState extends State<FindMatchPage> {
 
   @override
   void dispose() {
-    _link?.removeListener(_onLink);
+    _unbind();
     _link?.close();
     _flipBack?.cancel();
     super.dispose();
@@ -89,11 +94,92 @@ class _FindMatchState extends State<FindMatchPage> {
     if (link == null) return;
     _load();
     link.addListener(_onLink);
+    link.onLive = _onPartnerLive;
+  }
+
+  void _unbind() {
+    _link?.removeListener(_onLink);
+    _link?.onLive = null;
   }
 
   void _onLink() {
     if (!mounted) return;
+    final wasOver = _over;
     setState(_load);
+    if (_over && !wasOver) unawaited(_loadTally());
+  }
+
+  /// The running score from the server, so both phones and every rematch
+  /// show the same wins.
+  Future<void> _loadTally() async {
+    if (!api.configured || !Couple.paired) return;
+    try {
+      final all = await api.gamesSummary();
+      if (!mounted) return;
+      setState(() => _tally = all.where((t) => t.kind == _kind).firstOrNull);
+    } on ApiException {
+      // The card shows zero until the next finish reads it again.
+    }
+  }
+
+  // --- live: every flip shows on the watching phone as it happens ---
+
+  /// Cards from the wire that are on this deck, or null for bad data.
+  Set<int>? _cardsFrom(Object? raw) {
+    if (raw is! List || raw.length > _deck.length) return null;
+    final cards = <int>{};
+    for (final v in raw) {
+      if (v is! num || v < 0 || v >= _deck.length) return null;
+      cards.add(v.toInt());
+    }
+    return cards;
+  }
+
+  /// The partner's turn so far: the cards they hold face up and the pairs
+  /// they have claimed. Their turn only reaches the server on a miss, so
+  /// this is how the watching phone keeps up with a run of pairs.
+  void _onPartnerLive(Map<String, dynamic> live) {
+    final link = _link;
+    if (!mounted || link == null || link.myTurn || _over) return;
+    final up = _cardsFrom(live['up']);
+    final claimed = _cardsFrom(live['claimed']);
+    if (up == null || claimed == null || up.length > 2) return;
+    // A claim must be a real pair of unclaimed cards.
+    final pairsOk =
+        claimed.every(
+          (c) => !_matchedBy.containsKey(c) || _matchedBy[c] == 1,
+        ) &&
+        claimed.every(
+          (c) => claimed.where((d) => _deck[d] == _deck[c]).length == 2,
+        );
+    if (!pairsOk) return;
+    final newUp = up.difference(_faceUp).isNotEmpty;
+    final newPair = claimed.any((c) => !_matchedBy.containsKey(c));
+    setState(() {
+      _missed = {};
+      _faceUp = up;
+      for (final c in claimed) {
+        _matchedBy[c] = 1;
+      }
+    });
+    if (newPair) {
+      Feel.play(Sfx.coin, haptic: false);
+    } else if (newUp) {
+      Feel.play(Sfx.flip, haptic: false);
+    }
+  }
+
+  /// The cards this turn has claimed so far; card indices are the same on
+  /// both phones, only the players flip.
+  final Set<int> _claimedThisTurn = {};
+
+  void _streamTurn() {
+    final link = _link;
+    if (link == null || !link.myTurn) return;
+    link.sendLive({
+      'up': _faceUp.toList()..sort(),
+      'claimed': _claimedThisTurn.toList()..sort(),
+    });
   }
 
   // --- linked game: the server's state, the host's 0 ---
@@ -105,7 +191,9 @@ class _FindMatchState extends State<FindMatchPage> {
       'deck': _deck,
       'faceUp': _faceUp.toList()..sort(),
       'missed': _missed.toList()..sort(),
-      'matched': [for (final e in _matchedBy.entries) ...[e.key, f(e.value)]],
+      'matched': [
+        for (final e in _matchedBy.entries) ...[e.key, f(e.value)],
+      ],
       'turn': f(_turn),
       'starter': f(_starter),
       'winner': _winner == null || _winner! < 0 ? _winner : f(_winner!),
@@ -133,23 +221,26 @@ class _FindMatchState extends State<FindMatchPage> {
       for (final v in (s[key] as List? ?? const []))
         if (v is num) v.toInt(),
     };
-    _faceUp = cards('faceUp');
-    _missed = cards('missed');
+    _faceUp = cards('faceUp').where((c) => c < _deck.length).toSet();
+    _missed = cards('missed').where((c) => c < _deck.length).toSet();
     final matched = (s['matched'] as List?) ?? const [];
     final claimed = <int, int>{};
     for (var i = 0; i + 1 < matched.length; i += 2) {
       final card = matched[i];
       final by = matched[i + 1];
-      if (card is num && by is num) claimed[card.toInt()] = f(by.toInt());
+      if (card is num && (by == 0 || by == 1)) {
+        claimed[card.toInt()] = f((by as num).toInt());
+      }
     }
     if (claimed.keys.every((c) => c >= 0 && c < _deck.length)) {
       _matchedBy = claimed;
     }
-    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
-    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
+    _turn = f(((s['turn'] as num?)?.toInt() ?? 0).clamp(0, 1));
+    _starter = f(((s['starter'] as num?)?.toInt() ?? 0).clamp(0, 1));
     final w = (s['winner'] as num?)?.toInt();
-    _winner = w == null ? null : (w < 0 ? -1 : f(w));
+    _winner = w == null ? null : (w < 0 ? -1 : f(w.clamp(0, 1)));
     _locked = false;
+    _claimedThisTurn.clear();
     // A resignation ends the game with no winner in the state.
     if (link.status == 'finished' && _winner == null) {
       _winner = link.isDraw ? -1 : (link.iWon ? 0 : 1);
@@ -161,6 +252,7 @@ class _FindMatchState extends State<FindMatchPage> {
     _deal();
     _turn = 0;
     _starter = 0;
+    _claimedThisTurn.clear();
   }
 
   void _deal() {
@@ -176,21 +268,11 @@ class _FindMatchState extends State<FindMatchPage> {
 
   void _reset() {
     final link = _link;
-    if (link == null) {
-      _flipBack?.cancel();
-      setState(() {
-        _deal();
-        _starter = 1 - _starter;
-        _turn = _starter;
-        _recent.add('New deck. ${gamePlayerName(_starter)} flips first.');
-      });
-      return;
-    }
-    if (link.active || link.invited) return;
+    if (link == null || link.active || link.invited) return;
     unawaited(_rematch());
   }
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
+  /// A rematch is a fresh invite, so the partner accepts it
   /// from Games; this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
@@ -204,7 +286,7 @@ class _FindMatchState extends State<FindMatchPage> {
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _fresh();
@@ -219,6 +301,7 @@ class _FindMatchState extends State<FindMatchPage> {
         _bind();
       });
     } on ApiException catch (e) {
+      if (mounted) setState(() => _hostFailed = true);
       _say(e.message);
     }
   }
@@ -229,68 +312,98 @@ class _FindMatchState extends State<FindMatchPage> {
 
   void _flip(int index) {
     final link = _link;
-    if (_over ||
-        _locked ||
+    if (link == null ||
+        !_canPlay ||
         _faceUp.contains(index) ||
         _matchedBy.containsKey(index)) {
       return;
     }
-    if (link != null && !link.myTurn) return;
     setState(() {
       _missed = {};
       _faceUp.add(index);
     });
-    if (_faceUp.length < 2) return;
+    if (_faceUp.length < 2) {
+      Feel.play(Sfx.flip, buzzAs: Buzz.tick);
+      _streamTurn();
+      return;
+    }
     final picks = _faceUp.toList();
     if (_deck[picks[0]] == _deck[picks[1]]) {
-      var text = '';
       setState(() {
         _matchedBy[picks[0]] = _turn;
         _matchedBy[picks[1]] = _turn;
+        _claimedThisTurn.addAll(picks);
         _faceUp = {};
-        text = '${gamePlayerName(_turn)} found a pair and flips again.';
-        _recent.add(text);
         if (_matchedBy.length == _deck.length) {
           _winner = _pairs(0) == _pairs(1)
               ? -1
               : (_pairs(0) > _pairs(1) ? 0 : 1);
-          _recent.add(
-            _winner == -1
-                ? 'Even pairs. A draw.'
-                : '${gamePlayerName(_winner!)} takes the deck.',
-          );
         }
       });
-      if (link == null) return;
-      // A match keeps the flip, so the wire waits for the miss that ends
-      // the turn; that state carries every pair found along the way.
+      Feel.play(Sfx.coin, buzzAs: Buzz.double);
+      // A match keeps the flip, so the turn waits for the miss that ends
+      // it; that state carries every pair found along the way, and the
+      // stream shows each one to the partner meanwhile.
       if (_winner != null) {
         unawaited(
-          link.finish(
-            _winner! < 0 ? 'draw' : _winner == 0 ? 'me' : 'partner',
-            _wire(),
-          ),
+          link
+              .finish(
+                _winner! < 0
+                    ? 'draw'
+                    : _winner == 0
+                    ? 'me'
+                    : 'partner',
+                _wire(),
+              )
+              .then((_) => _loadTally()),
         );
+      } else {
+        _streamTurn();
       }
     } else {
+      Feel.play(Sfx.flip, buzzAs: Buzz.tick);
+      _streamTurn();
       _locked = true;
-      _flipBack = Timer(const Duration(milliseconds: 750), () {
+      _flipBack = Timer(const Duration(milliseconds: 900), () {
         if (!mounted) return;
-        var text = '';
+        final pairs = _claimedThisTurn.length ~/ 2;
         setState(() {
-          // Linked: the tried cards stay up for the partner until their
-          // next flip. Pass-and-play turns them back as always.
-          if (_link != null) _missed = picks.toSet();
+          // The tried cards stay faintly up for the partner until their
+          // next flip, so a miss can be remembered.
+          _missed = picks.toSet();
           _faceUp = {};
           _locked = false;
-          text = '${gamePlayerName(_turn)} missed.';
-          _recent.add(text);
           _turn = 1 - _turn;
         });
+        Feel.play(Sfx.miss, haptic: false);
+        final text = pairs == 0
+            ? '${gamePlayerName(1 - _turn)} missed.'
+            : '${gamePlayerName(1 - _turn)} found $pairs '
+                  '${pairs == 1 ? 'pair' : 'pairs'}, then missed.';
         final open = _link;
         if (open != null) unawaited(open.move(text, _wire()));
       });
     }
+  }
+
+  String get _bannerText {
+    final link = _link;
+    if (link == null) {
+      if (!api.configured || !Couple.paired) {
+        return 'Pair with your partner to play.';
+      }
+      return _hostFailed
+          ? 'The invite did not go through. Go back and try again.'
+          : 'Inviting ${gamePlayerName(1)}…';
+    }
+    if (_winner == -1) return 'Even pairs. A draw.';
+    if (_winner != null) return '${gamePlayerName(_winner!)} takes the deck.';
+    if (_turn == 0) {
+      return _claimedThisTurn.isEmpty
+          ? 'Your flip, ${gamePlayerName(0)}.'
+          : 'A pair. Flip again, ${gamePlayerName(0)}.';
+    }
+    return '${gamePlayerName(1)} is flipping.';
   }
 
   // Pair faces cycle the couple's colours, as on the board design.
@@ -314,52 +427,26 @@ class _FindMatchState extends State<FindMatchPage> {
           'Flip two cards. Match a pair to claim it and flip again. '
           'Miss, and the cards turn back for the other player. '
           'Most pairs when the deck runs out wins.',
-      recentTurns: _link?.recent ?? _recent,
+      recentTurns: _link?.recent ?? const [],
       scores: [
         ('${gamePlayerName(0)} pairs', '${_pairs(0)}'),
         ('${gamePlayerName(1)} pairs', '${_pairs(1)}'),
-        ('Left', '${_icons.length - _pairs(0) - _pairs(1)}'),
+        ('Wins', '${_tally?.myWins ?? 0}–${_tally?.partnerWins ?? 0}'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
-      bannerText: _winner == -1
-          ? 'Even pairs. A draw.'
-          : _winner != null
-          ? '${gamePlayerName(_winner!)} takes the deck.'
-          : _turn == 0
-          ? 'Your flip, ${gamePlayerName(0)}.'
-          : '${gamePlayerName(1)} flips next.',
+      bannerText: _bannerText,
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
-      onPassTurn: () {
-        if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
-        }
-        if (_over) return 'The deck is finished. Play again to keep going.';
-        _flipBack?.cancel();
-        setState(() {
-          _faceUp = {};
-          _locked = false;
-          _recent.add('${gamePlayerName(_turn)} passed.');
-          _turn = 1 - _turn;
-        });
-        return 'Turn passed to ${gamePlayerName(_turn)}.';
-      },
+      // The menu no longer offers a pass; the shell still asks for one.
+      onPassTurn: () => '',
       onResign: () {
         final link = _link;
-        if (link != null) {
-          if (!link.active) return 'Nothing to resign.';
-          unawaited(link.resign());
-          return 'Match resigned. ${gamePlayerName(1)} takes this one.';
-        }
-        if (_over) return 'The deck is already finished.';
+        if (link == null || !link.active) return 'Nothing to resign.';
         _flipBack?.cancel();
-        setState(() {
-          _winner = 1 - _turn;
-          _recent.add('${gamePlayerName(_turn)} resigned.');
-        });
-        return 'Match resigned. ${gamePlayerName(_winner!)} takes this one.';
+        unawaited(link.resign().then((_) => _loadTally()));
+        return 'Match resigned. ${gamePlayerName(1)} takes this one.';
       },
       board: gamePanel(
         context,
@@ -400,27 +487,64 @@ class _FindMatchState extends State<FindMatchPage> {
     double h,
   ) {
     final owner = _matchedBy[index];
-    final up =
-        owner != null || _faceUp.contains(index) || _missed.contains(index);
+    final missed = _missed.contains(index);
+    final up = owner != null || _faceUp.contains(index) || missed;
     final (bg, fg) = _faceColors(context, _deck[index]);
+    final radius = BorderRadius.circular(math.min(18, w * 0.28));
+    final face = up
+        ? Container(
+            key: const ValueKey('face'),
+            width: w,
+            height: h,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: radius,
+              border: owner != null
+                  ? Border.all(color: gamePlayerColor(context, owner), width: 3)
+                  : bg == colors.background
+                  ? Border.all(color: colors.border)
+                  : null,
+            ),
+            alignment: Alignment.center,
+            child: Icon(_icons[_deck[index]], size: w * 0.42, color: fg),
+          )
+        : Container(
+            key: const ValueKey('back'),
+            width: w,
+            height: h,
+            decoration: BoxDecoration(
+              color: colors.foreground,
+              borderRadius: radius,
+            ),
+            alignment: Alignment.center,
+            // A quiet inset frame, the same on every back.
+            child: Container(
+              width: w * 0.62,
+              height: h * 0.62,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(math.min(12, w * 0.18)),
+                border: Border.all(
+                  color: colors.background.withValues(alpha: 0.22),
+                  width: 1.5,
+                ),
+              ),
+            ),
+          );
     return GestureDetector(
       onTap: () => _flip(index),
-      child: Container(
-        width: w,
-        height: h,
-        decoration: BoxDecoration(
-          color: up ? bg : colors.foreground,
-          borderRadius: BorderRadius.circular(math.min(18, w * 0.28)),
-          border: owner != null
-              ? Border.all(color: gamePlayerColor(context, owner), width: 3)
-              : up && bg == colors.background
-              ? Border.all(color: colors.border)
-              : null,
+      // A miss stays up faintly as a reminder, so it never reads as a
+      // card still in play.
+      child: AnimatedOpacity(
+        opacity: missed && owner == null ? 0.45 : 1,
+        duration: const Duration(milliseconds: 200),
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          transitionBuilder: (child, anim) => ScaleTransition(
+            scale: Tween(begin: 0.85, end: 1.0).animate(anim),
+            child: FadeTransition(opacity: anim, child: child),
+          ),
+          child: face,
         ),
-        alignment: Alignment.center,
-        child: up
-            ? Icon(_icons[_deck[index]], size: w * 0.42, color: fg)
-            : Container(width: 6, height: 6, color: colors.background),
       ),
     );
   }

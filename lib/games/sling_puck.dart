@@ -1,4 +1,5 @@
-/// Sling Puck, live local.
+/// Sling Puck, live on both phones: the host runs the board, the guest
+/// draws it from snapshots and sends its fingers.
 library;
 
 import 'dart:async';
@@ -9,22 +10,34 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../feel.dart';
+import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
 import 'game_shell.dart';
 
 class _Puck {
-  Offset pos; // normalised 0..1 across the board
+  Offset pos; // normalised 0..1 across the board, host's view
   Offset vel; // normalised units per second
-  final int owner;
+  final int owner; // 0 the host, 1 the guest
   _Puck(this.pos, this.owner) : vel = Offset.zero;
+}
+
+/// A held puck: where the finger first touched and where it is now, both
+/// normalised in the host's view so either phone can draw the aim.
+class _Grab {
+  final _Puck puck;
+  final Offset start;
+  Offset current;
+  _Grab(this.puck, this.start) : current = start;
 }
 
 class SlingPuckPage extends StatefulWidget {
   const SlingPuckPage({super.key, this.link});
 
-  /// Two phones on one shared board; null is pass-and-play on this phone.
+  /// Set when the board opens on an invite or a game already under way;
+  /// a fresh board hosts its own as it opens.
   final GameLink? link;
 
   @override
@@ -42,27 +55,45 @@ class _SlingPuckState extends State<SlingPuckPage>
   Duration _lastTick = Duration.zero;
   Size _boardSize = Size.zero;
   List<_Puck> _pucks = [];
-  // pointer id -> (puck, grab point px, current point px)
-  final Map<int, (_Puck, Offset, Offset)> _grabs = {};
+  // Pointer id -> grab. A guest's remote fingers sit on the host under
+  // negative ids so they never collide with the host's own.
+  final Map<int, _Grab> _grabs = {};
+
+  /// The host's own held pucks, as the guest last saw them.
+  List<_Grab> _remoteGrabs = [];
   final List<int> _rounds = [0, 0];
   final List<String> _recent = [];
-  int? _winner;
+  int? _winner; // absolute: 0 the host, 1 the guest
   int? _roundWinner;
   Timer? _roundTimer;
   GameLink? _link;
+  GameTally? _tally;
+  bool _hostFailed = false;
   Timer? _hostBeat; // the host's snapshot broadcast
   var _lastMoveSent = 0; // guest drag throttle, epoch ms
+
+  /// Puck-on-puck knocks on the host, counted so the guest hears them too.
+  int _hits = 0;
+  DateTime _hitSoundAt = DateTime(0);
+  int _beatsQuiet = 0;
+  int _recentSent = -1;
 
   bool get _over => _winner != null;
 
   /// This phone plays the guest's end and so runs no physics.
   bool get _guest => _link != null && !_link!.isHost;
 
+  /// This phone's seat in the sim: 0 the host at the bottom, 1 the guest.
+  int get _mySeat => _guest ? 1 : 0;
+
+  /// An absolute seat as this phone names it: 0 is always "you".
+  int _rel(int seat) => seat == _mySeat ? 0 : 1;
+
+  /// Both ends are in and the match is on.
+  bool get _live => _link?.active == true && !_over;
+
   int get _bottomCount => _pucks.where((p) => p.pos.dy > 0.5).length;
   int get _topCount => _pucks.where((p) => p.pos.dy <= 0.5).length;
-
-  /// The end this phone plays: the bottom for the host, the top for the
-  /// guest, so the count behind "On your side" is the right one.
   int get _myCount => _guest ? _topCount : _bottomCount;
 
   @override
@@ -72,13 +103,14 @@ class _SlingPuckState extends State<SlingPuckPage>
     _link = widget.link;
     _bind();
     _ticker = createTicker(_tick)..start();
+    unawaited(_loadTally());
   }
 
   @override
   void didUpdateWidget(SlingPuckPage old) {
     super.didUpdateWidget(old);
     if (old.link == widget.link) return;
-    _link?.onLive = null;
+    _unbind();
     _link = widget.link;
     _bind();
   }
@@ -87,7 +119,7 @@ class _SlingPuckState extends State<SlingPuckPage>
   void dispose() {
     _roundTimer?.cancel();
     _hostBeat?.cancel();
-    _link?.onLive = null;
+    _unbind();
     _link?.close();
     _ticker.dispose();
     super.dispose();
@@ -95,38 +127,102 @@ class _SlingPuckState extends State<SlingPuckPage>
 
   void _bind() {
     final link = _link;
-    link?.onLive = _onLive;
     _hostBeat?.cancel();
     _hostBeat = null;
+    if (link == null) return;
+    link.onLive = _onLive;
+    link.addListener(_onLink);
     // Only the host moves the sim, so only the host broadcasts it.
-    if (link != null && link.isHost) {
-      _hostBeat = Timer.periodic(_beat, (_) => _link?.sendLive(_snapshot()));
+    if (link.isHost) _hostBeat = Timer.periodic(_beat, (_) => _sendBeat());
+  }
+
+  void _unbind() {
+    _link?.onLive = null;
+    _link?.removeListener(_onLink);
+  }
+
+  /// The link's own news: the partner accepting, or the server's result
+  /// (a resignation from either phone lands here).
+  void _onLink() {
+    final link = _link;
+    if (!mounted || link == null) return;
+    if (link.status == 'finished' && !_over) {
+      _roundTimer?.cancel();
+      _grabs.clear();
+      _winner = link.isDraw
+          ? null
+          : link.iWon
+          ? _mySeat
+          : 1 - _mySeat;
+    }
+    if (link.over) unawaited(_loadTally());
+    setState(() {});
+  }
+
+  /// The running score from the server, so both phones and every rematch
+  /// show the same wins.
+  Future<void> _loadTally() async {
+    if (!api.configured || !Couple.paired) return;
+    try {
+      final all = await api.gamesSummary();
+      if (!mounted) return;
+      setState(
+        () => _tally = all.where((t) => t.kind == 'sling_puck').firstOrNull,
+      );
+    } on ApiException {
+      // The banner leaves the record out until it loads.
     }
   }
 
-  /// Player 0 is the host at the bottom, player 1 the guest at the top:
-  /// each phone leads with its own name, pass-and-play with the self name.
-  String _name(int player) {
-    final bottom = (_link == null || _link!.isHost)
-        ? gamePlayerName(0)
-        : gamePlayerName(1);
-    return player == 0
-        ? bottom
-        : (bottom == gamePlayerName(0) ? gamePlayerName(1) : gamePlayerName(0));
+  // --- the wire ---
+
+  /// Ten a second while anything moves, once a second at rest, so the
+  /// guest stays current without the relay carrying idle frames.
+  void _sendBeat() {
+    final link = _link;
+    if (!mounted || link == null || !link.active) return;
+    final moving = _pucks.any((p) => p.vel.distance > 0.001);
+    if (!moving && _grabs.isEmpty && _beatsQuiet < 9) {
+      _beatsQuiet++;
+      return;
+    }
+    _beatsQuiet = 0;
+    link.sendLive(_snapshot());
   }
 
-  Map<String, dynamic> _snapshot() => {
-    't': 'state',
-    'pucks': [
-      for (final p in _pucks) [p.pos.dx, p.pos.dy, p.vel.dx, p.vel.dy, p.owner],
-    ],
-    'rounds': [_rounds[0], _rounds[1]],
-    'roundWinner': _roundWinner,
-    'winner': _winner,
-    'recent': _recent.length <= 12
-        ? _recent
-        : _recent.sublist(_recent.length - 12),
-  };
+  static double _r(double v) => (v * 10000).roundToDouble() / 10000;
+
+  Map<String, dynamic> _snapshot() {
+    final sendRecent = _recent.length != _recentSent;
+    _recentSent = _recent.length;
+    return {
+      't': 'state',
+      'pucks': [
+        for (final p in _pucks)
+          [_r(p.pos.dx), _r(p.pos.dy), _r(p.vel.dx), _r(p.vel.dy)],
+      ],
+      // The host's own aims; the guest draws its own from its fingers.
+      'grabs': [
+        for (final e in _grabs.entries)
+          if (e.key >= 0)
+            [
+              _pucks.indexOf(e.value.puck),
+              _r(e.value.start.dx),
+              _r(e.value.start.dy),
+              _r(e.value.current.dx),
+              _r(e.value.current.dy),
+            ],
+      ],
+      'rounds': [_rounds[0], _rounds[1]],
+      'roundWinner': _roundWinner,
+      'winner': _winner,
+      'hits': _hits,
+      if (sendRecent)
+        'recent': _recent.length <= 12
+            ? _recent
+            : _recent.sublist(_recent.length - 12),
+    };
+  }
 
   Map<String, dynamic> _wireState() => {
     'rounds': [_rounds[0], _rounds[1]],
@@ -142,106 +238,137 @@ class _SlingPuckState extends State<SlingPuckPage>
     }
   }
 
-  /// A normalised point from the guest, in this board's pixels.
-  Offset _point(dynamic raw) {
-    if (raw is! List || raw.length < 2) return Offset.zero;
-    return Offset(
-      (raw[0] as num).toDouble() * _boardSize.width,
-      (raw[1] as num).toDouble() * _boardSize.height,
-    );
+  /// A normalised point from the wire, clamped to the board, or null.
+  static Offset? _point(Object? raw) {
+    if (raw is! List || raw.length < 2) return null;
+    final (x, y) = (raw[0], raw[1]);
+    if (x is! num || y is! num) return null;
+    final p = Offset(x.toDouble(), y.toDouble());
+    if (!p.dx.isFinite || !p.dy.isFinite) return null;
+    return Offset(p.dx.clamp(0.0, 1.0), p.dy.clamp(0.0, 1.0));
+  }
+
+  /// A velocity from the wire, normalised units a second, capped at a
+  /// speed no real sling reaches; anything that is not a number is still.
+  static Offset _speed(Object? x, Object? y) {
+    if (x is! num || y is! num) return Offset.zero;
+    final v = Offset(x.toDouble(), y.toDouble());
+    if (!v.dx.isFinite || !v.dy.isFinite) return Offset.zero;
+    return v.distance > 8 ? v / v.distance * 8 : v;
   }
 
   /// The guest's input, applied to this board. The host owns the sim, so
   /// the guest only ever says what its finger did.
   void _hostInput(Map<String, dynamic> live) {
     if (_boardSize == Size.zero) return;
-    final id = (live['id'] as num?)?.toInt() ?? -1;
+    final rawId = live['id'];
+    final id = rawId is num ? rawId.toInt().clamp(0, 1 << 20) : 0;
+    final key = -1 - id;
     final type = live['t'];
     if (type == 'down') {
-      if (_over || _roundWinner != null) return;
+      if (!_live || _roundWinner != null) return;
       final point = _point(live['pt']);
-      // The guest plays the end labeled with its name: the top half.
-      if (point.dy > _boardSize.height / 2) return;
+      // The guest plays the top half of the host's board.
+      if (point == null || point.dy > 0.5) return;
       final puck = _nearestGrab(point);
       if (puck == null) return;
       setState(() {
         puck.vel = Offset.zero;
-        _grabs[-1 - id] = (puck, point, point);
+        _grabs[key] = _Grab(puck, point);
       });
     } else if (type == 'move') {
-      final grab = _grabs[-1 - id];
-      if (grab == null) return;
+      final grab = _grabs[key];
       final point = _point(live['pt']);
-      setState(() => _grabs[-1 - id] = (grab.$1, grab.$2, point));
+      if (grab == null || point == null) return;
+      setState(() => grab.current = point);
     } else if (type == 'up') {
-      final grab = _grabs.remove(-1 - id);
+      final grab = _grabs.remove(key);
       if (grab == null) return;
       final v = live['v'];
+      // Read as data: no launch faster than a real pull could make.
       setState(() {
-        if (v is List && v.length >= 2) {
-          grab.$1.vel = Offset(
-            (v[0] as num).toDouble(),
-            (v[1] as num).toDouble(),
-          );
-        }
+        if (v is List && v.length >= 2) grab.puck.vel = _speed(v[0], v[1]);
       });
     } else if (type == 'resign') {
+      // The guest resigned on the server; this phone stops the sim. The
+      // link's own update confirms the result a moment later.
       if (_over) return;
       _roundTimer?.cancel();
       setState(() {
         _winner = 0;
-        _recent.add('${_name(1)} resigned.');
+        _grabs.clear();
+        _recent.add('${gamePlayerName(1)} resigned.');
       });
-      unawaited(_link!.finish('me', _wireState()));
-    } else if (type == 'again') {
-      _resetMatch();
     }
   }
 
-  /// The host's snapshot: this phone renders it and runs no physics.
+  /// The host's snapshot: this phone renders it and runs no physics, only
+  /// a glide between snapshots so ten a second still looks smooth.
   void _applyState(Map<String, dynamic> live) {
     final raw = live['pucks'];
     if (raw is! List || raw.length != _pucks.length) return;
+    final oldRound = _roundWinner;
+    final oldHits = _hits;
     setState(() {
       for (var i = 0; i < _pucks.length; i++) {
         final p = raw[i];
-        if (p is! List || p.length < 5) continue;
-        // Owner is implied by the rack order both phones share.
-        _pucks[i].pos = Offset(
-          (p[0] as num).toDouble(),
-          (p[1] as num).toDouble(),
-        );
-        _pucks[i].vel = Offset(
-          (p[2] as num).toDouble(),
-          (p[3] as num).toDouble(),
-        );
+        if (p is! List || p.length < 4) continue;
+        final pos = _point(p);
+        if (pos == null) continue;
+        _pucks[i].pos = pos;
+        _pucks[i].vel = _speed(p[2], p[3]);
       }
+      final grabs = live['grabs'];
+      _remoteGrabs = [
+        if (grabs is List)
+          for (final g in grabs.take(10))
+            if (g is List &&
+                g.length >= 5 &&
+                g[0] is num &&
+                (g[0] as num) >= 0 &&
+                (g[0] as num) < _pucks.length)
+              if ((_point([g[1], g[2]]), _point([g[3], g[4]])) case (
+                final Offset start,
+                final Offset current,
+              ))
+                _Grab(_pucks[(g[0] as num).toInt()], start)..current = current,
+      ];
       final rounds = live['rounds'];
-      if (rounds is List && rounds.length == 2) {
-        _rounds[0] = (rounds[0] as num).toInt();
-        _rounds[1] = (rounds[1] as num).toInt();
+      if (rounds is List &&
+          rounds.length == 2 &&
+          rounds[0] is num &&
+          rounds[1] is num) {
+        _rounds[0] = (rounds[0] as num).toInt().clamp(0, _roundsToWin);
+        _rounds[1] = (rounds[1] as num).toInt().clamp(0, _roundsToWin);
       }
-      _roundWinner = (live['roundWinner'] as num?)?.toInt();
-      _winner = (live['winner'] as num?)?.toInt();
+      int? seat(Object? v) => v is num && (v == 0 || v == 1) ? v.toInt() : null;
+      _roundWinner = seat(live['roundWinner']);
+      _winner ??= seat(live['winner']);
+      final hits = live['hits'];
+      if (hits is num) _hits = hits.toInt();
       final recent = live['recent'];
       if (recent is List) {
         _recent
           ..clear()
-          ..addAll(recent.whereType<String>());
+          ..addAll(recent.whereType<String>().take(12));
       }
     });
+    if (_hits > oldHits) Feel.play(Sfx.hit, haptic: false);
+    if (_roundWinner != null && oldRound == null) _cueRound(_roundWinner!);
   }
 
-  void _resetMatch() => setState(() {
-    _rounds[0] = 0;
-    _rounds[1] = 0;
-    _winner = null;
-    _rack();
-    _recent.add('New match. First to $_roundsToWin rounds.');
-  });
+  void _cueRound(int winner) {
+    if (_over) return; // the shell plays the match result
+    if (winner == _mySeat) {
+      Feel.play(Sfx.clear);
+    } else {
+      Feel.play(Sfx.miss, buzzAs: Buzz.click);
+    }
+  }
 
   void _rack() {
     _grabs.clear();
+    _remoteGrabs = [];
     _roundWinner = null;
     _pucks = [
       for (var i = 0; i < 5; i++) _Puck(Offset(0.18 + i * 0.16, 0.82), 0),
@@ -250,23 +377,37 @@ class _SlingPuckState extends State<SlingPuckPage>
   }
 
   void _tick(Duration elapsed) {
-    // The host owns the sim; a guest renders the snapshots it is sent.
-    if (_guest) return;
     final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
     _lastTick = elapsed;
     if (dt <= 0 || dt > 0.05 || _boardSize == Size.zero) return;
-    if (ModalRoute.of(context)?.isCurrent != true) return;
-    if (_over || _roundWinner != null) return;
+    if (!_live || _roundWinner != null) return;
     final moving = _pucks.any((p) => p.vel.distance > 0.001);
+    if (_guest) {
+      // Glide each puck along its last known velocity until the next
+      // snapshot puts it right; walls only, collisions are the host's.
+      if (moving) setState(() => _glide(dt));
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     if (!moving && _grabs.isEmpty) return;
     setState(() => _step(dt));
     _checkRound();
   }
 
+  void _glide(double dt) {
+    final held = {for (final g in _grabs.values) g.puck};
+    for (final puck in _pucks) {
+      if (held.contains(puck)) continue;
+      final pos = puck.pos + puck.vel * dt;
+      puck.vel = puck.vel * math.pow(0.35, dt).toDouble();
+      puck.pos = Offset(pos.dx.clamp(0.0, 1.0), pos.dy.clamp(0.0, 1.0));
+    }
+  }
+
   void _step(double dt) {
     final w = _boardSize.width;
     final h = _boardSize.height;
-    final grabbed = {for (final grab in _grabs.values) grab.$1};
+    final grabbed = {for (final grab in _grabs.values) grab.puck};
     for (final puck in _pucks) {
       if (grabbed.contains(puck)) continue;
       final prev = puck.pos;
@@ -309,6 +450,7 @@ class _SlingPuckState extends State<SlingPuckPage>
     }
     // Puck against puck: equal mass, swap the velocity along the line
     // between centres. Good enough for wooden discs.
+    var knocked = false;
     for (var i = 0; i < _pucks.length; i++) {
       for (var j = i + 1; j < _pucks.length; j++) {
         final a = _pucks[i];
@@ -332,6 +474,8 @@ class _SlingPuckState extends State<SlingPuckPage>
         final along =
             (bVelPx - aVelPx).dx * normal.dx + (bVelPx - aVelPx).dy * normal.dy;
         if (along < 0) {
+          // A real knock, not two pucks resting against each other.
+          if (along < -120) knocked = true;
           final impulse = normal * along;
           if (!grabbed.contains(a)) {
             final v = aVelPx + impulse;
@@ -343,6 +487,12 @@ class _SlingPuckState extends State<SlingPuckPage>
           }
         }
       }
+    }
+    final now = DateTime.now();
+    if (knocked && now.difference(_hitSoundAt).inMilliseconds > 90) {
+      _hitSoundAt = now;
+      _hits++;
+      Feel.play(Sfx.hit, haptic: false);
     }
   }
 
@@ -359,17 +509,24 @@ class _SlingPuckState extends State<SlingPuckPage>
     if (winner == null) return;
     setState(() {
       _roundWinner = winner;
+      _grabs.clear();
       _rounds[winner]++;
       _recent.add(
-        '${_name(winner)} cleared their side. '
+        '${gamePlayerName(_rel(winner))} cleared their side. '
         'Rounds ${_rounds[0]} to ${_rounds[1]}.',
       );
       if (_rounds[winner] >= _roundsToWin) _winner = winner;
     });
+    _cueRound(winner);
     // Only the host ends a match, and it tells the server: it is player 0.
     final link = _link;
     if (_over && link != null && link.isHost) {
-      unawaited(link.finish(_winner == 0 ? 'me' : 'partner', _wireState()));
+      link.sendLive(_snapshot());
+      unawaited(
+        link
+            .finish(_winner == 0 ? 'me' : 'partner', _wireState())
+            .then((_) => _loadTally()),
+      );
     }
     if (!_over) {
       _roundTimer = Timer(const Duration(milliseconds: 1400), () {
@@ -378,23 +535,32 @@ class _SlingPuckState extends State<SlingPuckPage>
     }
   }
 
-  /// The puck under a point on the touched half, ignoring ones already
+  // --- fingers: this phone's view and the host's sim coordinates ---
+
+  /// A point on this phone's board, in the host's normalised view. The
+  /// guest's board is turned around so its own end is at the bottom.
+  Offset _toSim(Offset local) {
+    final n = Offset(local.dx / _boardSize.width, local.dy / _boardSize.height);
+    return _guest ? Offset(1 - n.dx, 1 - n.dy) : n;
+  }
+
+  /// A sim point in this phone's pixels.
+  Offset _toView(Offset sim) {
+    final v = _guest ? Offset(1 - sim.dx, 1 - sim.dy) : sim;
+    return Offset(v.dx * _boardSize.width, v.dy * _boardSize.height);
+  }
+
+  /// The puck under a sim point on the touched half, ignoring ones already
   /// held. Both the finger path and the guest's remote grabs use it.
-  _Puck? _nearestGrab(Offset point) {
+  _Puck? _nearestGrab(Offset sim) {
     _Puck? nearest;
     var best = 52.0;
+    final at = _toView(sim);
     for (final puck in _pucks) {
-      if (_grabs.values.any((grab) => grab.$1 == puck)) continue;
+      if (_grabs.values.any((grab) => grab.puck == puck)) continue;
       // You sling from your own end: only pucks on your half.
-      final puckPx = Offset(
-        puck.pos.dx * _boardSize.width,
-        puck.pos.dy * _boardSize.height,
-      );
-      final sameHalf =
-          (point.dy > _boardSize.height / 2) ==
-          (puckPx.dy > _boardSize.height / 2);
-      if (!sameHalf) continue;
-      final dist = (puckPx - point).distance;
+      if ((sim.dy > 0.5) != (puck.pos.dy > 0.5)) continue;
+      final dist = (_toView(puck.pos) - at).distance;
       if (dist < best) {
         best = dist;
         nearest = puck;
@@ -404,64 +570,64 @@ class _SlingPuckState extends State<SlingPuckPage>
   }
 
   void _pointerDown(PointerDownEvent event) {
-    if (_over || _roundWinner != null || _boardSize == Size.zero) return;
-    final point = event.localPosition;
-    // Two phones: each one slings from the end labeled with its name.
-    if (_guest && point.dy > _boardSize.height / 2) return;
-    final nearest = _nearestGrab(point);
+    if (!_live || _roundWinner != null || _boardSize == Size.zero) return;
+    final sim = _toSim(event.localPosition);
+    // Each phone slings from its own end: the bottom of its screen.
+    if (_guest ? sim.dy > 0.5 : sim.dy < 0.5) return;
+    final nearest = _nearestGrab(sim);
     if (nearest == null) return;
     setState(() {
       nearest.vel = Offset.zero;
-      _grabs[event.pointer] = (nearest, point, point);
+      _grabs[event.pointer] = _Grab(nearest, sim);
     });
+    Feel.buzz(Buzz.tick);
     _toHost({
       't': 'down',
       'id': event.pointer,
-      'pt': [point.dx / _boardSize.width, point.dy / _boardSize.height],
+      'pt': [_r(sim.dx), _r(sim.dy)],
     });
   }
 
   void _pointerMove(PointerMoveEvent event) {
     final grab = _grabs[event.pointer];
     if (grab == null) return;
-    setState(
-      () => _grabs[event.pointer] = (grab.$1, grab.$2, event.localPosition),
-    );
+    final sim = _toSim(event.localPosition);
+    setState(() => grab.current = sim);
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastMoveSent < 100) return; // 10Hz, the wire ceiling
     _lastMoveSent = now;
-    final p = event.localPosition;
     _toHost({
       't': 'move',
       'id': event.pointer,
-      'pt': [p.dx / _boardSize.width, p.dy / _boardSize.height],
+      'pt': [_r(sim.dx), _r(sim.dy)],
     });
   }
 
   void _pointerUp(PointerEvent event) {
     final grab = _grabs.remove(event.pointer);
     if (grab == null) return;
-    final (puck, start, current) = grab;
-    // Pull back, release: launch opposite the pull.
-    var launchPx = (start - current) * 6.5;
+    // Pull back, release: launch opposite the pull, in this phone's
+    // pixels so a pull feels the same on any screen.
+    final w = _boardSize.width;
+    final h = _boardSize.height;
+    final pull = grab.start - grab.current;
+    var launchPx = Offset(pull.dx * w, pull.dy * h) * 6.5;
     if (launchPx.distance > 1500) {
       launchPx = launchPx / launchPx.distance * 1500;
     }
     final launch = launchPx.distance > 60
-        ? Offset(
-            launchPx.dx / _boardSize.width,
-            launchPx.dy / _boardSize.height,
-          )
+        ? Offset(launchPx.dx / w, launchPx.dy / h)
         : Offset.zero;
     setState(() {
-      if (launch != Offset.zero) puck.vel = launch;
+      if (launch != Offset.zero) grab.puck.vel = launch;
     });
+    if (launch != Offset.zero) Feel.play(Sfx.whoosh, buzzAs: Buzz.click);
     // The host applies the launch to its own sim, so only a guest reports.
     if (_guest) {
       _toHost({
         't': 'up',
         'id': event.pointer,
-        'v': [launch.dx, launch.dy],
+        'v': [_r(launch.dx), _r(launch.dy)],
       });
     }
   }
@@ -474,13 +640,11 @@ class _SlingPuckState extends State<SlingPuckPage>
     link.sendLive(live);
   }
 
-  /// Hosts a fresh match from two phones (the menu's Play from two
-  /// phones). The invite is what makes the partner's card appear.
+  /// Hosts a fresh match and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
-    _resetMatch();
     try {
-      final created = await GameLink.host('sling_puck', _snapshot());
+      final created = await GameLink.host('sling_puck', _wireState());
       if (!mounted) {
         created.close();
         return;
@@ -489,83 +653,107 @@ class _SlingPuckState extends State<SlingPuckPage>
         _link = created;
         _bind();
       });
-      _link?.sendLive(_snapshot());
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() => _hostFailed = true);
+        showToast(context, e.message);
+      }
+    }
+  }
+
+  /// A rematch is a fresh invite from whichever phone asks, so the partner
+  /// accepts it from Games; this board leaves rather than sit on a dead one.
+  Future<void> _rematch() async {
+    final link = _link;
+    if (link == null || link.active || link.invited) return;
+    try {
+      await link.rematch({
+        'rounds': [0, 0],
+        'winner': null,
+      });
+      if (mounted) Navigator.of(context).maybePop();
     } on ApiException catch (e) {
       if (mounted) showToast(context, e.message);
     }
   }
 
+  String get _bannerText {
+    final link = _link;
+    if (link == null) {
+      if (!api.configured || !Couple.paired) {
+        return 'Pair with your partner to play.';
+      }
+      return _hostFailed
+          ? 'The invite did not go through. Go back and try again.'
+          : 'Inviting ${gamePlayerName(1)}…';
+    }
+    final w = _winner;
+    if (w != null) {
+      final record = _tally == null
+          ? ''
+          : ' Wins ${_tally!.myWins} to ${_tally!.partnerWins}.';
+      return '${gamePlayerName(_rel(w))} takes the match '
+          '${_rounds[w]} rounds to ${_rounds[1 - w]}.$record';
+    }
+    if (_roundWinner != null) {
+      return '${gamePlayerName(_rel(_roundWinner!))} cleared their side. '
+          'Re-racking.';
+    }
+    return 'Pull a puck back and let go to sling it through the gap.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    final linked = _link != null;
+    final myRounds = _rounds[_mySeat];
+    final theirRounds = _rounds[1 - _mySeat];
     return GameShell(
       title: 'Sling Puck',
-      subtitle: linked
-          ? 'Two phones, one shared board. First to clear their side.'
-          : 'Versus, live on this screen. First to clear their side.',
+      subtitle: 'Versus, live. First to clear your side wins the round.',
       howToPlay:
-          '${linked ? 'You are on one of two phones, one at each end. ' : ''}'
-          'Both of you play at once, one at each end. Grab a puck on '
-          'your half, pull back and release to sling it through the gap '
-          'in the divider. First to get every puck off their side takes '
-          'the round, first to $_roundsToWin rounds takes the match.',
+          'You both play at once, each from the bottom of your own screen. '
+          'Grab a puck on your half, pull back and let go to sling it '
+          'through the gap in the divider. First to get every puck off '
+          'their side takes the round, first to $_roundsToWin rounds takes '
+          'the match.',
       recentTurns: _recent,
       scores: [
-        ('${_name(0)} rounds', '${_rounds[0]}'),
-        ('${_name(1)} rounds', '${_rounds[1]}'),
+        ('${gamePlayerName(0)} rounds', '$myRounds'),
+        ('${gamePlayerName(1)} rounds', '$theirRounds'),
         ('On your side', '$_myCount'),
       ],
-      bannerPlayer: _winner ?? _roundWinner ?? 0,
-      bannerText: _winner != null
-          ? '${_name(_winner!)} takes the match '
-                '${_rounds[_winner!]} rounds to ${_rounds[1 - _winner!]}.'
-          : _roundWinner != null
-          ? '${_name(_roundWinner!)} cleared their side. Re-racking.'
-          : 'Pull back and release to sling. '
-                '${_name(1)} plays from the top.',
+      bannerPlayer: _rel(_winner ?? _roundWinner ?? _mySeat),
+      bannerText: _bannerText,
       gameOver: _over,
       link: _link,
-      absoluteSeats: true,
-      onPlayAgain: () {
-        // A guest asks, the host resets and the snapshot carries it back.
-        if (_guest) {
-          _toHost(const {'t': 'again'});
-          return;
-        }
-        _resetMatch();
-      },
-      onLink: _startLinked,
-      onPassTurn: () {
-        if (_over) return 'The match is finished. Play again to keep going.';
-        // Live game, no turns: passing re-racks a stuck round instead.
-        _roundTimer?.cancel();
-        setState(_rack);
-        return 'No turns here, it is live. Round re-racked.';
-      },
+      onPlayAgain: () => unawaited(_rematch()),
+      onLink: api.configured && Couple.paired ? _startLinked : null,
+      // The menu no longer offers a pass; the shell still asks for one.
+      onPassTurn: () => '',
       onResign: () {
-        if (_over) return 'The match is already finished.';
-        _roundTimer?.cancel();
-        // Pass-and-play: the partner (player 1) takes it. Linked, the
-        // host records the result itself; a guest asks the host to.
-        final winner = _link == null || _link!.isHost ? 1 : 0;
-        setState(() {
-          _winner = winner;
-          _recent.add('${_name(1 - winner)} resigned.');
-        });
         final link = _link;
-        if (link != null) {
-          if (link.isHost) {
-            unawaited(link.finish('partner', _wireState()));
-          } else {
-            link.sendLive(const {'t': 'resign'});
-          }
+        if (_over || link == null || !link.active) {
+          return 'Nothing to resign.';
         }
-        return 'Match resigned. ${_name(winner)} takes this one.';
+        _roundTimer?.cancel();
+        setState(() {
+          _winner = 1 - _mySeat;
+          _grabs.clear();
+          _recent.add('${gamePlayerName(0)} resigned.');
+        });
+        // The server records it from either phone; the host also hears it
+        // on the relay so its sim stops at once.
+        if (_guest) link.sendLive(const {'t': 'resign'});
+        unawaited(link.resign().then((_) => _loadTally()));
+        return 'Match resigned. ${gamePlayerName(1)} takes this one.';
       },
       board: LayoutBuilder(
         builder: (context, constraints) {
           _boardSize = Size(constraints.maxWidth, constraints.maxHeight);
+          final mineColour = Nest.partnerA(context);
+          final theirColour = Nest.partnerB(context);
+          Color colourOf(_Puck p) =>
+              p.owner == _mySeat ? mineColour : theirColour;
           return Listener(
             onPointerDown: _pointerDown,
             onPointerMove: _pointerMove,
@@ -584,12 +772,21 @@ class _SlingPuckState extends State<SlingPuckPage>
                     Positioned.fill(
                       child: CustomPaint(
                         painter: _SlingPainter(
-                          pucks: _pucks,
-                          grabs: _grabs.values.toList(),
+                          pucks: [
+                            for (final p in _pucks)
+                              (_toView(p.pos), colourOf(p)),
+                          ],
+                          aims: [
+                            for (final g in [..._grabs.values, ..._remoteGrabs])
+                              (
+                                _toView(g.puck.pos),
+                                _toView(g.puck.pos) +
+                                    (_toView(g.start) - _toView(g.current)),
+                                colourOf(g.puck),
+                              ),
+                          ],
                           radius: _puckRadius,
                           gapHalf: _gapHalf,
-                          colorA: Nest.partnerA(context),
-                          colorB: Nest.partnerB(context),
                           ink: colors.foreground,
                           faint: colors.border,
                         ),
@@ -598,12 +795,12 @@ class _SlingPuckState extends State<SlingPuckPage>
                     Positioned(
                       top: 12,
                       left: 14,
-                      child: gameEndLabel(_name(1)),
+                      child: gameEndLabel(gamePlayerName(1)),
                     ),
                     Positioned(
                       bottom: 12,
                       left: 14,
-                      child: gameEndLabel(_name(0)),
+                      child: gameEndLabel(gamePlayerName(0)),
                     ),
                     Positioned(top: 12, right: 14, child: gameEndLabel('LIVE')),
                   ],
@@ -618,22 +815,21 @@ class _SlingPuckState extends State<SlingPuckPage>
 }
 
 class _SlingPainter extends CustomPainter {
-  final List<_Puck> pucks;
-  final List<(_Puck, Offset, Offset)> grabs;
+  /// Puck centres in this phone's pixels, each with its player's colour.
+  final List<(Offset, Color)> pucks;
+
+  /// Aim lines: from the puck to where the pull points, and the colour.
+  final List<(Offset, Offset, Color)> aims;
   final double radius;
   final double gapHalf;
-  final Color colorA;
-  final Color colorB;
   final Color ink;
   final Color faint;
 
   const _SlingPainter({
     required this.pucks,
-    required this.grabs,
+    required this.aims,
     required this.radius,
     required this.gapHalf,
-    required this.colorA,
-    required this.colorB,
     required this.ink,
     required this.faint,
   });
@@ -664,32 +860,19 @@ class _SlingPainter extends CustomPainter {
       ),
       bar,
     );
-    // Aim lines for held pucks.
-    for (final (puck, start, current) in grabs) {
-      final centre = Offset(
-        puck.pos.dx * size.width,
-        puck.pos.dy * size.height,
-      );
-      final aim = centre + (start - current);
+    // Aim lines for held pucks, on both phones.
+    for (final (centre, aim, colour) in aims) {
       canvas.drawLine(
         centre,
         aim,
         Paint()
           ..strokeWidth = 3
           ..strokeCap = StrokeCap.round
-          ..color = (puck.owner == 0 ? colorA : colorB).withValues(alpha: 0.55),
+          ..color = colour.withValues(alpha: 0.55),
       );
     }
-    for (final puck in pucks) {
-      final centre = Offset(
-        puck.pos.dx * size.width,
-        puck.pos.dy * size.height,
-      );
-      canvas.drawCircle(
-        centre,
-        radius,
-        Paint()..color = puck.owner == 0 ? colorA : colorB,
-      );
+    for (final (centre, colour) in pucks) {
+      canvas.drawCircle(centre, radius, Paint()..color = colour);
       canvas.drawCircle(
         centre,
         radius * 0.55,

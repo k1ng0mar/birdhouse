@@ -1,16 +1,14 @@
-/// Number Connect, competitive merge race, local version.
+/// Number Connect, a versus merge on one shared board.
 library;
 
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
-import '../format.dart';
+import '../feel.dart';
 import '../session.dart';
-import '../theme.dart';
 import '../widgets.dart';
 import 'game_link.dart';
 import 'game_shell.dart';
@@ -18,7 +16,8 @@ import 'game_shell.dart';
 class NumberConnectPage extends StatefulWidget {
   const NumberConnectPage({super.key, this.link});
 
-  /// Non-null when the board is played from two phones.
+  /// Set when the board opens on an invite or a game already under way;
+  /// a fresh board hosts its own as it opens.
   final GameLink? link;
 
   @override
@@ -29,20 +28,32 @@ class _NumberConnectState extends State<NumberConnectPage> {
   static const _cols = 5;
   static const _rows = 6;
   static const _kind = 'number_connect';
-  static const _roundSeconds = 90;
+
+  /// Merges each. The game used to count merges against a clock, but with
+  /// turns alternating the counts could only ever differ by one, so the
+  /// starter won or it was a draw. Scoring the merged value makes the
+  /// choice of merge the game: take the big one, and leave the partner
+  /// nothing worth having.
+  static const _mergesEach = 10;
   final _random = math.Random();
   List<int> _cells = [];
   int? _selected;
-  final List<int> _merges = [0, 0];
+  final List<int> _points = [0, 0];
+  int _made = 0; // merges made by both, toward 2 * _mergesEach
   int _turn = 0;
   int _starter = 0;
-  int _secondsLeft = _roundSeconds;
-  bool _started = false;
   bool _over = false;
   int? _winner; // -1 draw
-  Timer? _timer;
-  final List<String> _recent = [];
+  int? _last; // the cell the latest merge landed on
   GameLink? _link;
+  GameTally? _tally;
+  bool _hostFailed = false;
+
+  /// The tile the partner has picked up, from their live stream.
+  int? _partnerSelected;
+
+  bool get _canPlay => _link?.myTurn == true && !_over;
+  int get _mergesLeft => math.max(0, 2 * _mergesEach - _made);
 
   int _randomTile() {
     // Weighted low so equal neighbours stay findable.
@@ -79,13 +90,14 @@ class _NumberConnectState extends State<NumberConnectPage> {
     _deal();
     _link = widget.link;
     _bind();
+    unawaited(_loadTally());
   }
 
   @override
   void didUpdateWidget(NumberConnectPage old) {
     super.didUpdateWidget(old);
     if (old.link != widget.link) {
-      _link?.removeListener(_onLink);
+      _unbind();
       _link = widget.link;
       _bind();
     }
@@ -93,9 +105,8 @@ class _NumberConnectState extends State<NumberConnectPage> {
 
   @override
   void dispose() {
-    _link?.removeListener(_onLink);
+    _unbind();
     _link?.close();
-    _timer?.cancel();
     super.dispose();
   }
 
@@ -104,11 +115,54 @@ class _NumberConnectState extends State<NumberConnectPage> {
     if (link == null) return;
     _load();
     link.addListener(_onLink);
+    link.onLive = _onPartnerLive;
+  }
+
+  void _unbind() {
+    _link?.removeListener(_onLink);
+    _link?.onLive = null;
   }
 
   void _onLink() {
     if (!mounted) return;
+    final made = _made;
+    final wasOver = _over;
     setState(_load);
+    // The partner's merge lands here; the shell's chime carries the buzz.
+    if (_made > made) Feel.play(Sfx.pop, haptic: false);
+    if (_over && !wasOver) unawaited(_loadTally());
+  }
+
+  /// The running score from the server, so both phones and every rematch
+  /// show the same wins.
+  Future<void> _loadTally() async {
+    if (!api.configured || !Couple.paired) return;
+    try {
+      final all = await api.gamesSummary();
+      if (!mounted) return;
+      setState(() => _tally = all.where((t) => t.kind == _kind).firstOrNull);
+    } on ApiException {
+      // The banner leaves the record out until it loads.
+    }
+  }
+
+  // --- live: the tile the mover has picked up ---
+
+  void _onPartnerLive(Map<String, dynamic> live) {
+    final link = _link;
+    if (!mounted || link == null || link.myTurn || _over) return;
+    final raw = live['sel'];
+    final sel = raw is num && raw >= 0 && raw < _cols * _rows
+        ? raw.toInt()
+        : null;
+    if (sel != _partnerSelected) setState(() => _partnerSelected = sel);
+  }
+
+  /// One message per tap, so no throttle is needed.
+  void _streamSelected() {
+    final link = _link;
+    if (link == null || !link.myTurn) return;
+    link.sendLive({'sel': _selected});
   }
 
   // --- linked game: the server's state, the host's 0 ---
@@ -118,13 +172,13 @@ class _NumberConnectState extends State<NumberConnectPage> {
     int f(int p) => flip ? 1 - p : p;
     return {
       'cells': [..._cells],
-      'merges': [f(_merges[0]), f(_merges[1])],
+      'points': [_points[f(0)], _points[f(1)]],
+      'made': _made,
       'turn': f(_turn),
       'starter': f(_starter),
-      'seconds': _secondsLeft,
-      'started': _started,
       'over': _over,
       'winner': _winner == null || _winner! < 0 ? _winner : f(_winner!),
+      'last': _last,
     };
   }
 
@@ -136,118 +190,58 @@ class _NumberConnectState extends State<NumberConnectPage> {
     int f(int p) => flip ? 1 - p : p;
     final s = link.state;
     final raw = (s['cells'] as List?) ?? const [];
-    final cells = <int>[];
-    for (final v in raw) {
-      if (v is num) cells.add(v.toInt());
-    }
+    final cells = <int>[
+      for (final v in raw)
+        if (v is num && v >= 2 && v <= 1 << 20) v.toInt(),
+    ];
     if (cells.length == _cols * _rows) _cells = cells;
     _selected = null;
-    final m = (s['merges'] as List?) ?? const [];
-    _merges[0] = f(m.isNotEmpty ? (m[0] as num?)?.toInt() ?? 0 : 0);
-    _merges[1] = f(m.length > 1 ? (m[1] as num?)?.toInt() ?? 0 : 0);
-    _turn = f((s['turn'] as num?)?.toInt() ?? 0);
-    _starter = f((s['starter'] as num?)?.toInt() ?? 0);
-    _secondsLeft = (s['seconds'] as num?)?.toInt() ?? _roundSeconds;
-    _started = s['started'] as bool? ?? false;
-    _over = s['over'] as bool? ?? false;
+    _partnerSelected = null;
+    final p = (s['points'] as List?) ?? const [];
+    int at(int i) => i < p.length && p[i] is num
+        ? (p[i] as num).toInt().clamp(0, 1 << 30)
+        : 0;
+    _points[0] = at(f(0));
+    _points[1] = at(f(1));
+    _made = ((s['made'] as num?)?.toInt() ?? 0).clamp(0, 2 * _mergesEach);
+    _turn = f(((s['turn'] as num?)?.toInt() ?? 0).clamp(0, 1));
+    _starter = f(((s['starter'] as num?)?.toInt() ?? 0).clamp(0, 1));
+    _over = s['over'] == true;
     final w = (s['winner'] as num?)?.toInt();
-    _winner = w == null ? null : (w < 0 ? -1 : f(w));
-    if (_over) {
-      _timer?.cancel();
-      _timer = null;
-    } else if (_started) {
-      _startClock();
-    }
-    // A resignation ends the race with no winner in the state.
+    _winner = w == null ? null : (w < 0 ? -1 : f(w.clamp(0, 1)));
+    final last = s['last'];
+    _last = last is num && last >= 0 && last < _cols * _rows
+        ? last.toInt()
+        : null;
+    // A resignation ends the game with no winner in the state.
     if (link.status == 'finished' && _winner == null) {
       _winner = link.isDraw ? -1 : (link.iWon ? 0 : 1);
       _over = true;
-      _timer?.cancel();
-      _timer = null;
     }
   }
 
   void _fresh() {
-    _timer?.cancel();
-    _timer = null;
     _deal();
     _selected = null;
-    _merges[0] = 0;
-    _merges[1] = 0;
+    _partnerSelected = null;
+    _points[0] = 0;
+    _points[1] = 0;
+    _made = 0;
     _turn = 0;
     _starter = 0;
-    _secondsLeft = _roundSeconds;
-    _started = false;
     _over = false;
     _winner = null;
-  }
-
-  void _startClock() {
-    if (_over || _timer != null) return;
-    _started = true;
-    // shortcut: one shared local clock. The live race runs the same
-    // seed on both phones with the clock on the backend.
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || _over) return;
-      // Hold the clock while the menu or a sheet is over the board.
-      if (ModalRoute.of(context)?.isCurrent != true) return;
-      setState(() {
-        _secondsLeft--;
-        if (_secondsLeft <= 0) {
-          _secondsLeft = 0;
-          _finish();
-        }
-      });
-      if (_over && _link != null) {
-        unawaited(
-          _link!.finish(
-            _winner! < 0 ? 'draw' : _winner == 0 ? 'me' : 'partner',
-            _wire(),
-          ),
-        );
-      }
-    });
-  }
-
-  void _finish() {
-    _over = true;
-    _timer?.cancel();
-    _timer = null;
-    _winner = _merges[0] == _merges[1] ? -1 : (_merges[0] > _merges[1] ? 0 : 1);
-    _recent.add(
-      _winner == -1
-          ? 'Time. Even merges, a draw.'
-          : 'Time. ${gamePlayerName(_winner!)} wins '
-                '${_merges[_winner!]} to ${_merges[1 - _winner!]}.',
-    );
+    _last = null;
   }
 
   void _reset() {
     final link = _link;
-    if (link == null) {
-      _timer?.cancel();
-      _timer = null;
-      setState(() {
-        _deal();
-        _selected = null;
-        _merges[0] = 0;
-        _merges[1] = 0;
-        _starter = 1 - _starter;
-        _turn = _starter;
-        _secondsLeft = _roundSeconds;
-        _started = false;
-        _over = false;
-        _winner = null;
-        _recent.add('New board. ${gamePlayerName(_starter)} merges first.');
-      });
-      return;
-    }
-    if (link.active || link.invited) return;
+    if (link == null || link.active || link.invited) return;
     unawaited(_rematch());
   }
 
-  /// A rematch is a fresh invite from two phones, so the partner accepts it
-  /// from Games; this board leaves rather than sit on a dead board.
+  /// A rematch is a fresh invite, so the partner accepts it from Games;
+  /// this board leaves rather than sit on a dead board.
   Future<void> _rematch() async {
     final link = _link;
     if (link == null) return;
@@ -260,7 +254,7 @@ class _NumberConnectState extends State<NumberConnectPage> {
     }
   }
 
-  /// Hosts a fresh board with the partner (the menu's Play from two phones).
+  /// Hosts a fresh board and invites the partner as the board opens.
   Future<void> _startLinked() async {
     if (_link != null) return;
     _fresh();
@@ -275,6 +269,7 @@ class _NumberConnectState extends State<NumberConnectPage> {
         _bind();
       });
     } on ApiException catch (e) {
+      if (mounted) setState(() => _hostFailed = true);
       _say(e.message);
     }
   }
@@ -291,171 +286,185 @@ class _NumberConnectState extends State<NumberConnectPage> {
 
   void _tap(int index) {
     final link = _link;
-    if (_over) return;
-    if (link != null && !link.myTurn) return;
-    _startClock();
+    if (link == null || !_canPlay) return;
     final selected = _selected;
     if (selected == null || selected == index) {
       setState(() => _selected = selected == index ? null : index);
+      Feel.play(Sfx.select);
+      _streamSelected();
       return;
     }
-    if (_adjacent(selected, index) && _cells[selected] == _cells[index]) {
-      var text = '';
-      setState(() {
-        final merged = _cells[index] * 2;
-        _cells[index] = merged;
-        // The emptied square refills small, keeping the race moving.
-        _cells[selected] = _random.nextBool() ? 2 : 4;
-        _selected = null;
-        _merges[_turn]++;
-        text = '${gamePlayerName(_turn)} merged into $merged.';
-        _recent.add(text);
-        if (!_hasMove(_cells)) {
-          _deal();
-          _recent.add('Board had no merges left. Fresh board dealt.');
-        }
-        _turn = 1 - _turn;
-      });
-      if (link != null) unawaited(link.move(text, _wire()));
-    } else {
+    if (!_adjacent(selected, index) || _cells[selected] != _cells[index]) {
+      // A different tile picks that one up instead; a wrong pair says so.
       setState(() => _selected = index);
+      Feel.play(_adjacent(selected, index) ? Sfx.error : Sfx.select);
+      _streamSelected();
+      return;
+    }
+    var text = '';
+    final merged = _cells[index] * 2;
+    setState(() {
+      _cells[index] = merged;
+      // The emptied square refills small, keeping the board moving.
+      _cells[selected] = _random.nextBool() ? 2 : 4;
+      _selected = null;
+      _last = index;
+      _points[_turn] += merged;
+      _made++;
+      text = '${gamePlayerName(_turn)} merged into $merged.';
+      if (!_hasMove(_cells)) _deal();
+      if (_made >= 2 * _mergesEach) {
+        _over = true;
+        _winner = _points[0] == _points[1]
+            ? -1
+            : (_points[0] > _points[1] ? 0 : 1);
+      } else {
+        _turn = 1 - _turn;
+      }
+    });
+    Feel.play(merged >= 128 ? Sfx.chime : Sfx.pop);
+    if (_over) {
+      unawaited(
+        link
+            .finish(
+              _winner! < 0
+                  ? 'draw'
+                  : _winner == 0
+                  ? 'me'
+                  : 'partner',
+              _wire(),
+            )
+            .then((_) => _loadTally()),
+      );
+    } else {
+      unawaited(link.move(text, _wire()));
     }
   }
 
-  String get _clock => formatClock(_secondsLeft);
+  String get _bannerText {
+    final link = _link;
+    if (link == null) {
+      if (!api.configured || !Couple.paired) {
+        return 'Pair with your partner to play.';
+      }
+      return _hostFailed
+          ? 'The invite did not go through. Go back and try again.'
+          : 'Inviting ${gamePlayerName(1)}…';
+    }
+    if (_over) {
+      final record = _tally == null
+          ? ''
+          : ' Wins ${_tally!.myWins} to ${_tally!.partnerWins}.';
+      return _winner == -1
+          ? 'Level on points. A draw.$record'
+          : '${gamePlayerName(_winner!)} takes it ${_points[_winner!]} to '
+                '${_points[1 - _winner!]}.$record';
+    }
+    if (_turn == 1) return '${gamePlayerName(1)} is choosing a merge.';
+    return _selected == null
+        ? 'Your merge, ${gamePlayerName(0)}. Tap a tile, then an equal '
+              'neighbour.'
+        : 'Now tap an equal tile next to it, diagonals too.';
+  }
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.theme.colors;
     return GameShell(
       title: 'Number Connect',
-      subtitle: 'Versus race. Most merges in 90 seconds wins.',
+      subtitle: 'Versus. Ten merges each, biggest total wins.',
       howToPlay:
           'Tap a tile, then tap an equal tile next to it, diagonals '
-          'count, to merge them into their double. The empty square '
-          'refills. You alternate merges on one board against a '
-          '90-second clock that starts on the first tap.',
-      recentTurns: _link?.recent ?? _recent,
+          'count, to merge them into their double. The merged value is '
+          'your score for the turn, and the empty square refills small. '
+          'You take turns on one board, $_mergesEach merges each, and the '
+          'higher total wins. A big merge you leave behind is one your '
+          'partner can take.',
+      recentTurns: _link?.recent ?? const [],
       scores: [
-        ('${gamePlayerName(0)} merges', '${_merges[0]}'),
-        ('${gamePlayerName(1)} merges', '${_merges[1]}'),
+        (gamePlayerName(0), '${_points[0]}'),
+        (gamePlayerName(1), '${_points[1]}'),
+        ('Merges left', '$_mergesLeft'),
       ],
       bannerPlayer: (_winner != null && _winner! >= 0) ? _winner! : _turn,
-      bannerText: _over
-          ? _winner == -1
-                ? 'Time. Even merges, a draw.'
-                : 'Time. ${gamePlayerName(_winner!)} takes it '
-                      '${_merges[_winner!]} to ${_merges[1 - _winner!]}.'
-          : !_started
-          ? '${gamePlayerName(_turn)} merges first. Clock starts on the first tap.'
-          : '${gamePlayerName(_turn)} merges next.',
+      bannerText: _bannerText,
       gameOver: _over,
       link: _link,
       onLink: api.configured && Couple.paired ? _startLinked : null,
       onPlayAgain: _reset,
-      onPassTurn: () {
-        if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
-        }
-        if (_over) return 'The race is finished. Play again to run it back.';
-        setState(() {
-          _selected = null;
-          _recent.add('${gamePlayerName(_turn)} passed.');
-          _turn = 1 - _turn;
-        });
-        return 'Turn passed to ${gamePlayerName(_turn)}.';
-      },
+      // The menu no longer offers a pass; the shell still asks for one.
+      onPassTurn: () => '',
       onResign: () {
         final link = _link;
-        if (link != null) {
-          if (!link.active) return 'Nothing to resign.';
-          unawaited(link.resign());
-          return 'Race resigned. ${gamePlayerName(1)} takes this one.';
-        }
-        if (_over) return 'The race is already finished.';
-        setState(() {
-          _timer?.cancel();
-          _over = true;
-          _winner = 1 - _turn;
-          _recent.add('${gamePlayerName(_turn)} resigned the race.');
-        });
-        return 'Race resigned. ${gamePlayerName(_winner!)} takes this one.';
+        if (link == null || !link.active) return 'Nothing to resign.';
+        unawaited(link.resign().then((_) => _loadTally()));
+        return 'Game resigned. ${gamePlayerName(1)} takes this one.';
       },
-      board: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'ONE BOARD, TAKE TURNS',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Nest.ui(
-                    12,
-                    16,
-                    FontWeight.w700,
-                    color: colors.mutedForeground,
-                  ).copyWith(letterSpacing: 1.1),
-                ),
-              ),
-              Text(
-                _clock,
-                style: Nest.display(
-                  22,
-                  26,
-                  FontWeight.w800,
-                  color: _secondsLeft <= 10 && _started && !_over
-                      ? Nest.red
-                      : colors.foreground,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: Center(
-              child: AspectRatio(
-                aspectRatio: _cols / _rows,
-                child: gamePanel(
-                  context,
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      const gap = 7.0;
-                      final cell = math.min(
-                        (constraints.maxWidth - gap * (_cols - 1)) / _cols,
-                        (constraints.maxHeight - gap * (_rows - 1)) / _rows,
-                      );
-                      return Center(
-                        child: SizedBox(
-                          width: cell * _cols + gap * (_cols - 1),
-                          height: cell * _rows + gap * (_rows - 1),
-                          child: Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: [
-                              for (var i = 0; i < _cells.length; i++)
-                                GestureDetector(
-                                  onTap: () => _tap(i),
-                                  child: gameNumberTile(
-                                    context,
-                                    _cells[i],
-                                    cell,
-                                    selected: _selected == i,
-                                  ),
-                                ),
-                            ],
+      board: Center(
+        child: AspectRatio(
+          aspectRatio: _cols / _rows,
+          child: gamePanel(
+            context,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = 7.0;
+                final cell = math.min(
+                  (constraints.maxWidth - gap * (_cols - 1)) / _cols,
+                  (constraints.maxHeight - gap * (_rows - 1)) / _rows,
+                );
+                return Center(
+                  child: SizedBox(
+                    width: cell * _cols + gap * (_cols - 1),
+                    height: cell * _rows + gap * (_rows - 1),
+                    child: Wrap(
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        for (var i = 0; i < _cells.length; i++)
+                          GestureDetector(
+                            onTap: () => _tap(i),
+                            child: _tile(context, i, cell),
                           ),
-                        ),
-                      );
-                    },
+                      ],
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
-        ],
+        ),
       ),
+    );
+  }
+
+  Widget _tile(BuildContext context, int i, double cell) {
+    final partnerPick = _partnerSelected == i;
+    Widget tile = gameNumberTile(
+      context,
+      _cells[i],
+      cell,
+      selected: _selected == i,
+    );
+    if (partnerPick) {
+      // The partner's pick is ringed in their colour on this phone.
+      tile = DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(cell * 0.18),
+          border: Border.all(color: gamePlayerColor(context, 1), width: 3),
+        ),
+        child: tile,
+      );
+    }
+    if (i != _last) return tile;
+    // The latest merge pops on both phones.
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('merge-$i-$_made'),
+      tween: Tween(begin: 0.7, end: 1),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutBack,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: tile,
     );
   }
 }
