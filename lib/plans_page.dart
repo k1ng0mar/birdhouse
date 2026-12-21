@@ -37,6 +37,7 @@ class _PlansPageState extends State<PlansPage> {
   final Set<String> _decided = {};
   Future<void> _voteQueue = Future.value();
   bool _generating = false;
+  String? _focusIdea;
   String? _error;
   bool _busy = false;
 
@@ -127,6 +128,33 @@ class _PlansPageState extends State<PlansPage> {
     final draft = await showAppSheet<Object>(
       context,
       builder: (_) => const _PlanSheet(),
+    );
+    if (draft is! _PlanDraft || !mounted) return;
+    await _guard(() async {
+      await api.createPlan(
+        title: draft.title,
+        notes: draft.notes,
+        location: draft.location,
+        startsAt: draft.startsAt,
+      );
+      await Session.publishWidgets();
+    }, success: Sfx.confirm);
+  }
+
+  /// Turns a matched idea into a plan: the idea is the title, tomorrow
+  /// evening the starting point, and both phones get it through the
+  /// usual plan push.
+  Future<void> _planIdea(DateIdea idea) async {
+    final title = idea.title.length <= 200
+        ? idea.title
+        : '${idea.title.substring(0, 197)}...';
+    final notes = [
+      'From a date idea you both liked.',
+      if (idea.duration != null) idea.duration!,
+    ].join(' ');
+    final draft = await showAppSheet<Object>(
+      context,
+      builder: (_) => _PlanSheet(initialTitle: title, initialNotes: notes),
     );
     if (draft is! _PlanDraft || !mounted) return;
     await _guard(() async {
@@ -322,6 +350,34 @@ class _PlansPageState extends State<PlansPage> {
     await api.createBucketItem(title: title);
   }, success: Sfx.confirm);
 
+  /// One idea for this week, leaning on what the house liked.
+  Future<void> _weeklyIdea() async {
+    if (_generating) return;
+    setState(() => _generating = true);
+    Feel.play(Sfx.tap);
+    try {
+      final deck = await api.ideasWeekly();
+      if (!mounted) return;
+      setState(() {
+        _deck = deck;
+        _focusIdea = deck.weeklyId;
+      });
+      Feel.play(Sfx.chime);
+    } on ApiException catch (e) {
+      if (mounted) {
+        Feel.play(Sfx.error);
+        showToast(
+          context,
+          e.code == 'too_many'
+              ? 'This week\'s idea is already in the deck.'
+              : 'Could not write an idea just now. Try again in a minute.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
+  }
+
   /// New ideas written for this house by the server's AI.
   Future<void> _moreIdeas() async {
     if (_generating) return;
@@ -371,6 +427,11 @@ class _PlansPageState extends State<PlansPage> {
       for (final idea in ideas)
         if (!idea.iVoted && !_decided.contains(idea.id)) idea,
     ];
+    final focus = _focusIdea;
+    if (focus != null) {
+      final at = pending.indexWhere((i) => i.id == focus);
+      if (at > 0) pending.insert(0, pending.removeAt(at));
+    }
     final matched = [
       for (final idea in ideas)
         if (canVote && idea.matched) idea,
@@ -573,6 +634,7 @@ class _PlansPageState extends State<PlansPage> {
             generating: _generating,
             onDecide: _vote,
             onMore: _moreIdeas,
+            onWeekly: _weeklyIdea,
             onStartOver: canVote ? null : () => setState(_decided.clear),
           ),
           if (canVote) ...[
@@ -596,6 +658,7 @@ class _PlansPageState extends State<PlansPage> {
                   colors: colors,
                   onList: bucket.any((b) => b.title == idea.title),
                   onAdd: _busy ? null : () => _addIdeaToBucket(idea.title),
+                  onPlan: _busy ? null : () => _planIdea(idea),
                 ),
                 const SizedBox(height: 10),
               ],
@@ -650,6 +713,7 @@ class _IdeaDeck extends StatefulWidget {
   final bool generating;
   final void Function(String idea, bool liked) onDecide;
   final VoidCallback onMore;
+  final VoidCallback onWeekly;
 
   /// Browsing without a server: puts every card back.
   final VoidCallback? onStartOver;
@@ -662,6 +726,7 @@ class _IdeaDeck extends StatefulWidget {
     required this.generating,
     required this.onDecide,
     required this.onMore,
+    required this.onWeekly,
     this.onStartOver,
   });
 
@@ -830,6 +895,23 @@ class _IdeaDeckState extends State<_IdeaDeck>
             ),
           ],
         ),
+        if (widget.canGenerate) ...[
+          const SizedBox(height: 12),
+          Center(
+            child: GestureDetector(
+              onTap: widget.generating ? null : widget.onWeekly,
+              child: Text(
+                'An idea for this week, from our likes',
+                style: Nest.ui(
+                  14,
+                  18,
+                  FontWeight.w600,
+                  color: colors.mutedForeground,
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1278,12 +1360,14 @@ class _MatchRow extends StatelessWidget {
   final FColors colors;
   final bool onList;
   final VoidCallback? onAdd;
+  final VoidCallback? onPlan;
 
   const _MatchRow({
     required this.idea,
     required this.colors,
     required this.onList,
     this.onAdd,
+    this.onPlan,
   });
 
   @override
@@ -1322,6 +1406,8 @@ class _MatchRow extends StatelessWidget {
             )
           else
             AppButton('Add to bucket list', primary: false, onTap: onAdd),
+          const SizedBox(height: 10),
+          AppButton('Plan this date', primary: false, onTap: onPlan),
         ],
       ),
     );
@@ -1446,7 +1532,9 @@ class _PlanDraft {
 
 class _PlanSheet extends StatefulWidget {
   final Plan? plan;
-  const _PlanSheet({this.plan});
+  final String? initialTitle;
+  final String? initialNotes;
+  const _PlanSheet({this.plan, this.initialTitle, this.initialNotes});
 
   @override
   State<_PlanSheet> createState() => _PlanSheetState();
@@ -1454,10 +1542,10 @@ class _PlanSheet extends StatefulWidget {
 
 class _PlanSheetState extends State<_PlanSheet> {
   late final TextEditingController _title = TextEditingController(
-    text: widget.plan?.title ?? '',
+    text: widget.plan?.title ?? widget.initialTitle ?? '',
   );
   late final TextEditingController _notes = TextEditingController(
-    text: widget.plan?.notes ?? '',
+    text: widget.plan?.notes ?? widget.initialNotes ?? '',
   );
   late final TextEditingController _location = TextEditingController(
     text: widget.plan?.location ?? '',

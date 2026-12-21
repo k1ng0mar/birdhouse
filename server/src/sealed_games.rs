@@ -681,6 +681,12 @@ pub async fn turn(
         .ok_or_else(|| ApiError::conflict("setup_incomplete"))?;
         match body.mv.get("type").and_then(Value::as_str) {
             Some("ask") => {
+                // One question per turn, enforced here and not only in
+                // the app: the turn's own ask is recorded in public state
+                // and a pass or guess clears it.
+                if public.get("asked_slot").and_then(Value::as_u64) == Some(actor_slot as u64) {
+                    return Err(ApiError::conflict("already_asked_turn"));
+                }
                 let trait_name = body
                     .mv
                     .get("trait")
@@ -735,6 +741,7 @@ pub async fn turn(
                     .unwrap_or_default();
                 actions.push(json!({"type":"ask","player":actor_slot,"trait":trait_name,"value":value,"answer":answer}));
                 public["actions"] = json!(actions);
+                public["asked_slot"] = json!(actor_slot);
                 keep_turn = true;
             }
             Some("eliminate") => {
@@ -774,6 +781,7 @@ pub async fn turn(
             }
             Some("pass") => {
                 movement = json!({"type":"pass","player":actor_slot,"text":"Passed the turn."});
+                public["asked_slot"] = Value::Null;
             }
             Some("guess") => {
                 let character_id = body
@@ -804,6 +812,7 @@ pub async fn turn(
                     .unwrap_or_default();
                 actions.push(json!({"type":"guess","player":actor_slot,"character_id":character_id,"correct":correct}));
                 public["actions"] = json!(actions);
+                public["asked_slot"] = Value::Null;
             }
             _ => return Err(ApiError::bad_request("invalid_move")),
         }

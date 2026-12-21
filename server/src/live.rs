@@ -62,6 +62,7 @@ pub fn topic_for(path: &str) -> Option<(&'static str, Option<String>)> {
         "location" => "location",
         "spark" => "spark",
         "quizzes" => "quiz",
+        "charades" => "charades",
         "streak" => "streak",
         "advent" => "advent",
         "economy" | "shop" | "promises" | "pip" => "economy",

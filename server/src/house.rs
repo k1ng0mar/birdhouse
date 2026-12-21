@@ -1612,6 +1612,54 @@ pub async fn games_finish(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct GameStateBody {
+    pub state: Value,
+    /// Version the writer saw; mismatch means someone already wrote.
+    pub expected_version: i32,
+}
+
+/// Saves a board's in-progress state without touching whose turn it is.
+/// Co-op boards use it for things that are not moves: Charades' round
+/// clock and deck, Word Connect's bonus words, Shikaku's lift and undo.
+/// Turn order stays with /turn; sealed and server-managed games keep
+/// their own endpoints.
+pub async fn games_state(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(raw_id): Path<String>,
+    Json(body): Json<GameStateBody>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let id = parse_id(&raw_id)?;
+    let row = load_game(&state, couple_id, id).await?;
+    if crate::sealed_games::is_kind(&row.1) || crate::maze::is_kind(&row.1) {
+        return Err(ApiError::conflict("server_managed_game"));
+    }
+    if row.2 != "active" {
+        return Err(invalid_state());
+    }
+    if body.expected_version != row.6 {
+        return Err(ApiError::conflict("version_conflict"));
+    }
+    check_json_size(&body.state, MAX_STATE_BYTES, "state_too_large")?;
+    let updated: Option<GameRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "UPDATE games SET state=$2, version=version+1, updated_at=now()
+         WHERE id=$1 AND version=$3 RETURNING {GAME_COLS}"
+    )))
+    .bind(id)
+    .bind(&body.state)
+    .bind(body.expected_version)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(updated) = updated else {
+        return Err(ApiError::conflict("version_conflict"));
+    };
+    room_game(&state, couple_id, auth.user_id, id, "state");
+    Ok(Json(game_json(&updated, auth.user_id)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GameTurnBody {
     #[serde(rename = "move")]
     pub mv: Value,
@@ -1994,6 +2042,7 @@ pub async fn wipe_house(state: &AppState, couple_id: Uuid) -> ApiResult<()> {
         "DELETE FROM locations WHERE couple_id=$1",
         "DELETE FROM date_idea_votes WHERE couple_id=$1",
         "DELETE FROM date_ideas WHERE couple_id=$1",
+        "DELETE FROM charades_words WHERE couple_id=$1",
         "DELETE FROM advent_doors WHERE couple_id=$1",
         "DELETE FROM love_notes WHERE couple_id=$1",
         "DELETE FROM plans WHERE couple_id=$1",

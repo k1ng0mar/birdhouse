@@ -95,7 +95,8 @@ class BlockBloomPage extends StatefulWidget {
   State<BlockBloomPage> createState() => _BlockBloomState();
 }
 
-class _BlockBloomState extends State<BlockBloomPage> {
+class _BlockBloomState extends State<BlockBloomPage>
+    with SingleTickerProviderStateMixin {
   static const _n = 8;
   static const _gap = 3.0;
   static const _kind = 'block_bloom';
@@ -111,6 +112,20 @@ class _BlockBloomState extends State<BlockBloomPage> {
   final _random = math.Random();
   final _gridKey = GlobalKey();
   final _live = _LiveThrottle();
+  late final AnimationController _clearAnim =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 420),
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _clearing = {});
+        }
+      });
+  // Cells that just cleared, with the colour they were. The new board is
+  // already underneath; this is the flash and shrink that leaves it.
+  Map<int, Color> _clearing = {};
+  List<List<int>> _lastCleared = const [];
+  int _lastClearVersion = -1;
   // -1 empty, 0 this phone's player, 1 the partner, 2 an older board's
   // neutral block.
   List<int> _cells = List.filled(_n * _n, -1);
@@ -157,6 +172,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
     _live.cancel();
     _link?.removeListener(_onLink);
     _link?.close();
+    _clearAnim.dispose();
     super.dispose();
   }
 
@@ -220,6 +236,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
       'turn': f(_turn),
       'last': _last,
       'over': _over,
+      'cleared': _lastCleared,
     };
   }
 
@@ -254,6 +271,24 @@ class _BlockBloomState extends State<BlockBloomPage> {
     final last = s['last'];
     _last = last is String && last.length <= 120 ? last : null;
     _over = s['over'] as bool? ?? false;
+    // The last move's cleared cells, so the watching phone sees the same
+    // flash rather than a line silently disappearing.
+    final cleared = s['cleared'];
+    final version = _link?.version ?? -1;
+    if (cleared is List && version != _lastClearVersion) {
+      _lastClearVersion = version;
+      final cells = <int, Color>{};
+      for (final c in cleared.take(64)) {
+        if (c is! List || c.length < 2 || c[0] is! num || c[1] is! num) {
+          continue;
+        }
+        final i = (c[0] as num).toInt();
+        final player = (c[1] as num).toInt();
+        if (i < 0 || i >= _n * _n || player < 0 || player > 1) continue;
+        cells[i] = _cellColor(context, player);
+      }
+      if (cells.isNotEmpty) _startClear(cells);
+    }
     if (_score > _best) _best = _score;
     _hint = null;
     _ghost = null;
@@ -306,7 +341,14 @@ class _BlockBloomState extends State<BlockBloomPage> {
     _ghost = null;
     _over = false;
     _resigned = false;
+    _lastCleared = const [];
+    _clearing = {};
     _refill();
+  }
+
+  void _startClear(Map<int, Color> cells) {
+    _clearing = cells;
+    _clearAnim.forward(from: 0);
   }
 
   /// A rematch is a fresh invite, so the partner accepts it from Games;
@@ -435,6 +477,8 @@ class _BlockBloomState extends State<BlockBloomPage> {
     _live.cancel();
     var text = '';
     var lines = 0;
+    final clearedCells = <int, Color>{};
+    final clearedPlayers = <int, int>{};
     setState(() {
       _ghost = null;
       final squares = {
@@ -452,17 +496,30 @@ class _BlockBloomState extends State<BlockBloomPage> {
         _streak++;
         for (final r in fullRows) {
           for (var c = 0; c < _n; c++) {
-            _cells[r * _n + c] = -1;
+            final i = r * _n + c;
+            if (_cells[i] >= 0) {
+              clearedCells[i] = _cellColor(context, _cells[i]);
+              clearedPlayers[i] = _cells[i];
+            }
+            _cells[i] = -1;
           }
         }
         for (final c in fullCols) {
           for (var r = 0; r < _n; r++) {
-            _cells[r * _n + c] = -1;
+            final i = r * _n + c;
+            if (_cells[i] >= 0 && !clearedCells.containsKey(i)) {
+              clearedCells[i] = _cellColor(context, _cells[i]);
+              clearedPlayers[i] = _cells[i];
+            }
+            _cells[i] = -1;
           }
         }
       } else {
         _streak = 0;
       }
+      _lastCleared = [
+        for (final i in clearedCells.keys) [i, clearedPlayers[i] ?? _turn],
+      ];
       final gained =
           piece.cells.length * 10 + lines * 80 * math.max<int>(1, _streak);
       _score += gained;
@@ -482,6 +539,7 @@ class _BlockBloomState extends State<BlockBloomPage> {
       }
     });
     Feel.play(lines > 0 ? Sfx.clear : Sfx.place);
+    if (clearedCells.isNotEmpty) _startClear(clearedCells);
     if (_link == null) return;
     final wire = _wire();
     if (_over) {
@@ -704,25 +762,50 @@ class _BlockBloomState extends State<BlockBloomPage> {
         for (var i = 0; i < _n * _n; i++)
           GestureDetector(
             onTap: () => _place(_selected, i ~/ _n, i % _n),
-            child: Container(
-              width: _cell,
-              height: _cell,
-              decoration: BoxDecoration(
-                color: _cells[i] >= 0
-                    ? _cellColor(
-                        context,
-                        _cells[i],
-                      ).withValues(alpha: clearing.contains(i) ? 0.55 : 1)
-                    : squares.contains(i) && fits
-                    ? placer.withValues(alpha: 0.45)
-                    : colors.background,
-                borderRadius: BorderRadius.circular(7),
-                border: squares.contains(i) && !fits
-                    ? Border.all(color: Nest.red, width: 2)
-                    : _cells[i] < 0
-                    ? Border.all(color: colors.border)
-                    : null,
-              ),
+            child: Stack(
+              children: [
+                Container(
+                  width: _cell,
+                  height: _cell,
+                  decoration: BoxDecoration(
+                    color: _cells[i] >= 0
+                        ? _cellColor(
+                            context,
+                            _cells[i],
+                          ).withValues(alpha: clearing.contains(i) ? 0.55 : 1)
+                        : squares.contains(i) && fits
+                        ? placer.withValues(alpha: 0.45)
+                        : colors.background,
+                    borderRadius: BorderRadius.circular(7),
+                    border: squares.contains(i) && !fits
+                        ? Border.all(color: Nest.red, width: 2)
+                        : _cells[i] < 0
+                        ? Border.all(color: colors.border)
+                        : null,
+                  ),
+                ),
+                if (_clearing.containsKey(i))
+                  AnimatedBuilder(
+                    animation: _clearAnim,
+                    builder: (context, _) {
+                      final t = Curves.easeOut.transform(_clearAnim.value);
+                      return Opacity(
+                        opacity: 1 - t,
+                        child: Transform.scale(
+                          scale: 1 + 0.35 * t,
+                          child: Container(
+                            width: _cell,
+                            height: _cell,
+                            decoration: BoxDecoration(
+                              color: _clearing[i],
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+              ],
             ),
           ),
       ],

@@ -2,6 +2,7 @@
 
 pub mod advent;
 pub mod ai;
+pub mod content;
 pub mod economy;
 pub mod error;
 pub mod handlers;
@@ -202,10 +203,13 @@ pub fn router(state: AppState) -> Router {
             get(handlers::spark_today).post(handlers::spark_answer),
         )
         .route("/v1/quizzes", get(handlers::quiz_list))
+        .route("/v1/quizzes/more", post(content::quiz_more))
         .route(
             "/v1/quizzes/{id}",
             get(handlers::quiz_get).post(handlers::quiz_answer),
         )
+        .route("/v1/charades/words", get(content::charades_words))
+        .route("/v1/charades/more", post(content::charades_more))
         .route("/v1/streak", get(handlers::streak_get))
         .route("/v1/streak/repair", post(handlers::streak_repair))
         .route(
@@ -264,6 +268,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/ideas", get(ideas::list))
         .route("/v1/ideas/vote", post(ideas::vote))
         .route("/v1/ideas/more", post(ideas::more))
+        .route("/v1/ideas/weekly", post(ideas::weekly))
         .route(
             "/v1/location",
             get(house::location_get)
@@ -287,6 +292,7 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/games/{id}/accept", post(house::games_accept))
         .route("/v1/games/{id}/decline", post(house::games_decline))
         .route("/v1/games/{id}/cancel", post(house::games_cancel))
+        .route("/v1/games/{id}/state", post(house::games_state))
         .route("/v1/games/{id}/turn", post(house::games_turn))
         .route("/v1/games/{id}/resign", post(house::games_resign))
         .route("/v1/games/{id}/finish", post(house::games_finish))

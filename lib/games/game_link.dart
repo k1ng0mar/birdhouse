@@ -106,6 +106,7 @@ class GameLink extends ChangeNotifier {
   int _seq = 0; // last turn this phone has logged
   bool _syncing = false;
   bool _closed = false;
+  Future<void> _stateQueue = Future.value();
   StreamSubscription<Map<String, dynamic>>? _ws;
   Timer? _poll;
 
@@ -224,6 +225,33 @@ class GameLink extends ChangeNotifier {
       error = e.message;
       notifyListeners();
       await sync();
+      return false;
+    }
+  }
+
+  /// Saves board state without changing whose turn it is. For co-op
+  /// boards: a Charades round, a Word Connect bonus word, a Shikaku lift.
+  /// Saves are queued, so two quick ones cannot conflict with each
+  /// other, and a conflict re-syncs instead of overwriting a newer board.
+  Future<bool> saveState(Map<String, dynamic> next) {
+    final result = _stateQueue.then((_) => _saveState(next));
+    _stateQueue = result.then((_) {});
+    return result;
+  }
+
+  Future<bool> _saveState(Map<String, dynamic> next) async {
+    if (!active || id.isEmpty) return false;
+    try {
+      final g = await api.gameState(id, next, _version);
+      _adopt(g);
+      return true;
+    } on ApiException catch (e) {
+      if (e.code == 'version_conflict') {
+        await sync();
+        return false;
+      }
+      // Saving side state must not replace a playable board with an
+      // error; the next save or turn catches it up.
       return false;
     }
   }

@@ -416,12 +416,10 @@ class _ShikakuState extends State<ShikakuPage> {
         _feedback = link == null
             ? 'Rectangle lifted. Drag to redraw it.'
             : null;
-        // Linked: the server flips the turn on every move, so the lift
-        // hands the board to the partner.
-        if (link != null) _player = 1 - _player;
+        // Lifting is bookkeeping, not a move: the same player redraws.
         setState(() {});
         Feel.play(Sfx.pop);
-        if (link != null) unawaited(link.move(text, _wire()));
+        if (link != null) unawaited(link.saveState(_wire()));
         return;
       }
       // A tap on an empty square is not a rectangle worth judging.
@@ -470,8 +468,8 @@ class _ShikakuState extends State<ShikakuPage> {
     }
   }
 
-  /// Takes back the last rectangle. Linked, that is a turn like any other
-  /// (the server hands every move to the partner), so the board passes.
+  /// Takes back the last rectangle. Undo is bookkeeping, not a move, so
+  /// the same player keeps the board.
   void _undo() {
     final link = _link;
     if (_placed.isEmpty || _over) return;
@@ -480,21 +478,14 @@ class _ShikakuState extends State<ShikakuPage> {
       return;
     }
     final removed = _placed.removeLast();
-    final String text;
-    if (link == null) {
-      _player = removed.player;
-      text = 'Undone. ${gamePlayerName(_player)} draws again.';
-      _feedback = text;
-    } else {
-      text = '${gamePlayerName(_player)} took back the ${removed.rect.area}.';
-      _player = 1 - _player;
-      _feedback = null;
-    }
+    _player = removed.player;
+    final text = 'Undone. ${gamePlayerName(_player)} draws again.';
     _turns.add(text);
     _last = text;
+    _feedback = link == null ? text : null;
     setState(() {});
     Feel.play(Sfx.back);
-    if (link != null) unawaited(link.move(text, _wire()));
+    if (link != null) unawaited(link.saveState(_wire()));
   }
 
   void _hint() {

@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'feel.dart';
 import 'live.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'ui_kit.dart';
+import 'widgets.dart';
 
 /// Quizzes: answer apart, sealed until both finish, then in sync. Packs,
 /// questions and answers all come from the server (/v1/quizzes,
@@ -26,6 +28,8 @@ enum _Filter { all, yourTurn, answered }
 class _QuizzesPageState extends State<QuizzesPage> {
   _Filter _filter = _Filter.all;
   List<QuizPackSummary>? _packs;
+  bool _canGenerate = false;
+  bool _generating = false;
   String? _error;
   StreamSubscription<LiveChange>? _live;
 
@@ -46,10 +50,11 @@ class _QuizzesPageState extends State<QuizzesPage> {
   Future<void> _load() async {
     if (!api.configured) return;
     try {
-      final packs = await api.quizzes();
+      final result = await api.quizPacks();
       if (mounted) {
         setState(() {
-          _packs = packs;
+          _packs = result.packs;
+          _canGenerate = result.canGenerate;
           _error = null;
         });
       }
@@ -232,12 +237,56 @@ class _QuizzesPageState extends State<QuizzesPage> {
                     _packRow(colors, pack),
                     Divider(height: 1, color: colors.border),
                   ],
+                if (_canGenerate) ...[
+                  const SizedBox(height: 20),
+                  AppButton(
+                    _generating ? 'Writing a pack' : 'Write a new pack',
+                    primary: false,
+                    busy: _generating,
+                    onTap: _writePack,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'A fresh set of five questions, kept on your server.',
+                    textAlign: TextAlign.center,
+                    style: Nest.ui(
+                      13,
+                      18,
+                      FontWeight.w500,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ],
               ],
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _writePack() async {
+    if (_generating) return;
+    setState(() => _generating = true);
+    Feel.play(Sfx.tap);
+    try {
+      await api.quizGenerate();
+      Feel.play(Sfx.chime);
+      await _load();
+      if (mounted) showToast(context, 'A new pack is in the list.');
+    } on ApiException catch (e) {
+      Feel.play(Sfx.error);
+      if (mounted) {
+        showToast(
+          context,
+          e.code == 'too_many'
+              ? 'That is plenty of new packs for today.'
+              : 'Could not write a pack just now. Try again in a minute.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
   }
 
   Widget _packRow(FColors colors, QuizPackSummary pack) {

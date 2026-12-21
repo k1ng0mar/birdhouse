@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../live.dart';
 import '../feel.dart';
 import '../format.dart';
 import '../session.dart';
@@ -47,7 +49,7 @@ class _CharadesState extends State<CharadesPage> {
   // Bounds on a partner's drawing, read as data.
   static const _maxStrokes = 400;
   static const _maxPoints = 2000;
-  static const _prompts = <(String, String)>[
+  static const _seedPrompts = <(String, String)>[
     ('house', 'somewhere you both want to live'),
     ('bicycle', 'two wheels, no engine'),
     ('rain', 'look up and it finds you'),
@@ -75,6 +77,13 @@ class _CharadesState extends State<CharadesPage> {
   ];
 
   GameLink? _link;
+  // The deck: the seed prompts plus any the house has written since.
+  // Both phones read them in the server's order, so a deck index means
+  // the same prompt on each.
+  List<(String, String)> _words = List.of(_seedPrompts);
+  bool _canGenerate = false;
+  bool _writingWords = false;
+  StreamSubscription<LiveChange>? _wordsLive;
   // Points waiting to go out with the next stroke message, so a line keeps
   // every point while the socket stays under its per-minute budget.
   final List<Offset> _pendingStroke = [];
@@ -114,8 +123,8 @@ class _CharadesState extends State<CharadesPage> {
 
   int get _guesser => 1 - _drawer;
   (String, String) get _prompt {
-    if (_deck.isEmpty) _shuffleDeck();
-    return _prompts[_deck[_deckIndex % _deck.length]];
+    if (_deck.isEmpty || _words.isEmpty) _shuffleDeck();
+    return _words[_deck[_deckIndex % _words.length]];
   }
 
   bool get _linked => _link != null;
@@ -148,6 +157,51 @@ class _CharadesState extends State<CharadesPage> {
     _shuffleDeck();
     _lastCue = _cueNow;
     _bind();
+    unawaited(_loadWords());
+    _wordsLive = Live.watch({'charades'}, (_) => _loadWords());
+  }
+
+  Future<void> _loadWords() async {
+    if (!api.configured || !Couple.paired) return;
+    try {
+      final set = await api.charadesWords();
+      if (!mounted || set.words.isEmpty) return;
+      setState(() {
+        _words = [for (final w in set.words) (w.prompt, w.hint)];
+        _canGenerate = set.canGenerate;
+      });
+    } catch (_) {
+      // The seed prompts are already in memory.
+    }
+  }
+
+  Future<void> _writeWords() async {
+    if (_writingWords) return;
+    setState(() => _writingWords = true);
+    Feel.play(Sfx.tap);
+    try {
+      final set = await api.charadesMore();
+      if (!mounted) return;
+      setState(() {
+        _words = [for (final w in set.words) (w.prompt, w.hint)];
+        _canGenerate = set.canGenerate;
+        if (_phase == 0 && _deckIndex == 0) _shuffleDeck();
+      });
+      Feel.play(Sfx.chime);
+      showToast(context, 'New prompts joined the deck.');
+    } on ApiException catch (e) {
+      Feel.play(Sfx.error);
+      if (mounted) {
+        showToast(
+          context,
+          e.code == 'too_many'
+              ? 'That is plenty of new prompts for today.'
+              : 'Could not write prompts just now. Try again in a minute.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _writingWords = false);
+    }
   }
 
   void _bind() {
@@ -157,7 +211,7 @@ class _CharadesState extends State<CharadesPage> {
     link.addListener(_onLink);
     // Both seats start from the board the host invited with, so a guest
     // has the deck at once and a host reopening the game has one too.
-    _adopt(link.state);
+    _adopt(link.state, restore: true);
     _tone = _drawer;
     _lastCue = _cueNow;
     _syncHostClock();
@@ -201,6 +255,7 @@ class _CharadesState extends State<CharadesPage> {
 
   @override
   void dispose() {
+    _wordsLive?.cancel();
     _link?.onLive = null;
     _link?.removeListener(_onLink);
     _hostClock?.cancel();
@@ -210,7 +265,7 @@ class _CharadesState extends State<CharadesPage> {
   }
 
   void _shuffleDeck() {
-    _deck = List.generate(_prompts.length, (i) => i)..shuffle(_random);
+    _deck = List.generate(_words.length, (i) => i)..shuffle(_random);
     _deckIndex = 0;
   }
 
@@ -238,11 +293,29 @@ class _CharadesState extends State<CharadesPage> {
         ? _recent
         : _recent.sublist(_recent.length - _recentSent),
     'strokeEpoch': _strokeEpoch,
+    // The drawing as it stands, capped so the state stays well under the
+    // server's limit. The live strokes keep both canvases in step; this
+    // is what a host who left and came back needs to pick the round up.
+    'savedStrokes': [
+      for (var i = math.max(0, _strokes.length - 18); i < _strokes.length; i++)
+        {
+          'p': [
+            for (final o in _strokes[i].skip(
+              math.max(0, _strokes[i].length - 110),
+            ))
+              [
+                double.parse(o.dx.toStringAsFixed(3)),
+                double.parse(o.dy.toStringAsFixed(3)),
+              ],
+          ],
+          't': i < _strokeTones.length ? _strokeTones[i] : 2,
+        },
+    ],
   };
 
   /// Takes the host's board. Read as data: a field of the wrong type or
   /// out of range keeps what this phone had.
-  void _adopt(Map<String, dynamic> m) {
+  void _adopt(Map<String, dynamic> m, {bool restore = false}) {
     int whole(String key, int was, int most) {
       final v = m[key];
       return v is num ? v.toInt().clamp(0, most) : was;
@@ -256,8 +329,8 @@ class _CharadesState extends State<CharadesPage> {
     final deck = m['deck'];
     if (deck is List &&
         deck.isNotEmpty &&
-        deck.length <= _prompts.length &&
-        deck.every((v) => v is int && v >= 0 && v < _prompts.length)) {
+        deck.length <= _words.length &&
+        deck.every((v) => v is int && v >= 0 && v < _words.length)) {
       _deck = deck.cast<int>().toList();
     }
     _phase = whole('phase', _phase, 2);
@@ -286,12 +359,52 @@ class _CharadesState extends State<CharadesPage> {
       _strokes.clear();
       _strokeTones.clear();
     }
+    // The live stream is the drawing while both phones are here; the
+    // saved strokes are what a returning host needs at startup.
+    if (restore && m['savedStrokes'] is List) {
+      final strokes = <List<Offset>>[];
+      final tones = <int>[];
+      for (final raw in (m['savedStrokes'] as List).take(18)) {
+        if (raw is! Map) continue;
+        final pts = _points(raw['p']);
+        if (pts.isEmpty) continue;
+        strokes.add(pts);
+        final tone = raw['t'];
+        tones.add(tone is int && tone >= 0 && tone <= 2 ? tone : 2);
+      }
+      _strokes
+        ..clear()
+        ..addAll(strokes);
+      _strokeTones
+        ..clear()
+        ..addAll(tones);
+    }
+  }
+
+  String? _lastSaved;
+  bool _saving = false;
+
+  /// Saves the host's board so a host who leaves and comes back gets the
+  /// same round, score and drawing, and a guest who opens the game reads
+  /// the current round from the server instead of an empty board.
+  Future<void> _persist() async {
+    final link = _link;
+    if (link == null || !link.isHost || !link.active || _saving) return;
+    final state = _wire();
+    final fingerprint = jsonEncode(state);
+    if (fingerprint == _lastSaved) return;
+    _lastSaved = fingerprint;
+    _saving = true;
+    final ok = await link.saveState(state);
+    _saving = false;
+    if (!ok) _lastSaved = null; // the next broadcast tries again
   }
 
   /// Host: mirrors the scalar state the partner renders from.
   void _broadcast() {
     _cue();
     if (!_linked || !_link!.isHost || _link!.over) return;
+    unawaited(_persist());
     _link!.sendLive({'k': 'state', ..._wire()});
   }
 
@@ -638,6 +751,9 @@ class _CharadesState extends State<CharadesPage> {
 
   String get _bannerText {
     if (_over) return 'Game left at ${formatNumber(_score)}. Streak $_streak.';
+    if (_linked && !(_link!.isHost) && !Live.partnerOnline.value) {
+      return '${_name(0)} is away. The round picks up when they are back.';
+    }
     return switch (_phase) {
       0 =>
         !_iAmDrawer
@@ -771,6 +887,22 @@ class _CharadesState extends State<CharadesPage> {
               }
             },
           ),
+          if (_canGenerate) ...[
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: _writingWords ? null : _writeWords,
+              child: Text(
+                _writingWords ? 'Writing prompts…' : 'Write new prompts',
+                textAlign: TextAlign.center,
+                style: Nest.ui(
+                  14,
+                  18,
+                  FontWeight.w600,
+                  color: colors.mutedForeground,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
       bordered: true,

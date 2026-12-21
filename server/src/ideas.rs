@@ -183,15 +183,20 @@ duration is a short phrase like \"20 minutes\", \"One evening\" or \"A week\".";
 
 /// Asks the model for [BATCH] new ideas for this house and stores the ones
 /// that pass the checks. The prompt carries idea text only.
-pub async fn more(
-    State(state): State<AppState>,
-    auth: AuthUser,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+async fn generate(
+    state: &AppState,
+    auth: &AuthUser,
+    liked_only: bool,
+) -> ApiResult<(Vec<String>, Value)> {
     let couple_id = auth.require_couple()?;
     let Some(ai) = state.ai.clone() else {
         return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "ai_disabled"));
     };
-    state.rate_limit(&format!("ideas_more:{couple_id}"), MORE_PER_DAY, 86_400)?;
+    if liked_only {
+        state.rate_limit(&format!("ideas_weekly:{couple_id}"), 1, 7 * 86_400)?;
+    } else {
+        state.rate_limit(&format!("ideas_more:{couple_id}"), MORE_PER_DAY, 86_400)?;
+    }
     let rows: Vec<(String, bool, bool)> = sqlx::query_as(
         "SELECT d.title,
                 coalesce(bool_or(v.liked), false),
@@ -217,7 +222,17 @@ pub async fn more(
         .take(12)
         .collect();
     let seen: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-    let mut user = format!("Write {BATCH} new date ideas.\n");
+    let count = if liked_only { 1 } else { BATCH };
+    let mut user = if liked_only {
+        "Write one date idea for this week, based on what they liked.\n".to_string()
+    } else {
+        format!("Write {BATCH} new date ideas.\n")
+    };
+    if liked.is_empty() && liked_only {
+        user.push_str(
+            "\nThey have not liked any yet, so write something easy and warm for this week.\n",
+        );
+    }
     if !liked.is_empty() {
         user.push_str("\nThey liked these, so lean towards their spirit:\n");
         for t in &liked {
@@ -245,8 +260,8 @@ pub async fn more(
     if fresh.is_empty() {
         return Err(ApiError(StatusCode::BAD_GATEWAY, "ai_unavailable"));
     }
-    let mut added = 0;
-    for (title, duration) in fresh.into_iter().take(BATCH) {
+    let mut ids = Vec::new();
+    for (title, duration) in fresh.into_iter().take(count) {
         let id = format!("ai-{}", &Uuid::new_v4().simple().to_string()[..12]);
         sqlx::query(
             "INSERT INTO date_ideas (id, couple_id, title, duration, source)
@@ -258,10 +273,29 @@ pub async fn more(
         .bind(&duration)
         .execute(&state.pool)
         .await?;
-        added += 1;
+        ids.push(id);
     }
-    let mut out = list_json(&state, couple_id, auth.user_id).await?;
-    out["added"] = json!(added);
+    let out = list_json(state, couple_id, auth.user_id).await?;
+    Ok((ids, out))
+}
+
+pub async fn more(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let (ids, mut out) = generate(&state, &auth, false).await?;
+    out["added"] = json!(ids.len());
+    Ok((StatusCode::CREATED, Json(out)))
+}
+
+/// One new idea for this week, leaning on the ideas both partners liked.
+/// One a week; it answers with `weekly_id` so the app can show it first.
+pub async fn weekly(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let (ids, mut out) = generate(&state, &auth, true).await?;
+    out["weekly_id"] = json!(ids.first());
     Ok((StatusCode::CREATED, Json(out)))
 }
 

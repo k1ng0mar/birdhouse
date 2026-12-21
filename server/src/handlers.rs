@@ -934,7 +934,9 @@ pub async fn quiz_list(State(state): State<AppState>, auth: AuthUser) -> ApiResu
             "in_sync_percent": in_sync,
         }));
     }
-    Ok(Json(json!({ "packs": out })))
+    Ok(Json(
+        json!({ "packs": out, "can_generate": state.ai.is_some() }),
+    ))
 }
 
 pub async fn quiz_get(

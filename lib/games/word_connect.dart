@@ -482,6 +482,11 @@ class _WordConnectState extends State<WordConnectPage> {
     });
     Feel.play(sound, buzzAs: sound == Sfx.miss ? Buzz.error : null);
     if (landed == null) {
+      // A bonus word does not end the turn, but it still belongs to the
+      // shared board: save it so a phone that reconnects has it.
+      if (link != null && sound == Sfx.coin) {
+        unawaited(link.saveState(_wire()));
+      }
       _stream();
       return;
     }

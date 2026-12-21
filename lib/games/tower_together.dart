@@ -118,6 +118,12 @@ class _TowerState extends State<TowerTogetherPage>
   /// The dropper's sliding block. The watching phone keeps sliding it on
   /// its own clock between frames, so ten a second look smooth; each
   /// frame corrects where it is and which way it is heading.
+  // The last frame from the dropper. The watcher's own ticker carries
+  // the block from here, so ten frames a second read as one slide.
+  double? _remotePos;
+  int _remoteDir = 1;
+  DateTime _remoteAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _onPartnerSlide(Map<String, dynamic> live) {
     final link = _link;
     if (!mounted || link == null || link.myTurn || _over) return;
@@ -129,8 +135,9 @@ class _TowerState extends State<TowerTogetherPage>
     // or wrong and is ignored.
     if (pos == null || !pos.isFinite || pos.abs() > _range) return;
     if (dir is! int || (dir != 1 && dir != -1) || n != _layers.length) return;
-    _pos = pos;
-    _dir = dir;
+    _remotePos = pos;
+    _remoteDir = dir;
+    _remoteAt = DateTime.now();
   }
 
   void _streamSlide(Duration elapsed) {
@@ -319,13 +326,29 @@ class _TowerState extends State<TowerTogetherPage>
     if (ModalRoute.of(context)?.isCurrent != true) return;
     setState(() {
       if (!_over) {
-        _pos += _dir * _speed * dt;
-        if (_pos > _range) {
-          _pos = _range;
-          _dir = -1;
-        } else if (_pos < -_range) {
-          _pos = -_range;
-          _dir = 1;
+        final link = _link;
+        if (link != null && !link.myTurn && _remotePos != null) {
+          // Predict where the dropper's block should be now, then ease
+          // towards it. Easing instead of assigning hides the gaps
+          // between the ten frames a second the socket carries.
+          final since =
+              DateTime.now().difference(_remoteAt).inMicroseconds / 1e6;
+          final travel = _speed * since.clamp(0, 0.5);
+          final span = _range * 2;
+          var folded = (_remotePos! + _remoteDir * travel + _range) % span;
+          if (folded < 0) folded += span;
+          final target = -_range + (folded <= _range ? folded : span - folded);
+          final blend = (dt * 12).clamp(0.0, 1.0);
+          _pos += (target - _pos) * blend;
+        } else {
+          _pos += _dir * _speed * dt;
+          if (_pos > _range) {
+            _pos = _range;
+            _dir = -1;
+          } else if (_pos < -_range) {
+            _pos = -_range;
+            _dir = 1;
+          }
         }
       }
       if (_ring < 1) _ring = math.min(1, _ring + dt * 1.8);

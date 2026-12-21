@@ -73,6 +73,7 @@ class ApiException implements Exception {
     'invalid_guess' => 'Pick a character from the board.',
     'already_fired' => 'You already fired at that square.',
     'already_asked' => 'You already asked that one. Pick a different question.',
+    'already_asked_turn' => 'One question a turn. Pass or make a guess.',
     'setup_incomplete' => 'Both players must lock in before play starts.',
     'missing_secret' => 'Finish setup before inviting your partner.',
     'secret_too_large' => 'That private setup is too large.',
@@ -286,6 +287,7 @@ class IdeaDeck {
   final bool matched;
   final bool bucketAdded;
   final int added;
+  final String? weeklyId;
 
   const IdeaDeck(
     this.ideas, {
@@ -293,6 +295,7 @@ class IdeaDeck {
     this.matched = false,
     this.bucketAdded = false,
     this.added = 0,
+    this.weeklyId,
   });
 
   factory IdeaDeck.fromJson(Map<String, dynamic> j) => IdeaDeck(
@@ -303,6 +306,39 @@ class IdeaDeck {
     canGenerate: j['can_generate'] as bool? ?? false,
     matched: j['matched'] as bool? ?? false,
     bucketAdded: j['bucket_added'] as bool? ?? false,
+    added: (j['added'] as num?)?.toInt() ?? 0,
+    weeklyId: j['weekly_id'] as String?,
+  );
+}
+
+/// A charades prompt, from the server's shared deck or one written for
+/// this house.
+class CharadesWord {
+  final String id;
+  final String prompt;
+  final String hint;
+  const CharadesWord(this.id, this.prompt, this.hint);
+
+  factory CharadesWord.fromJson(Map<String, dynamic> j) => CharadesWord(
+    j['id'] as String? ?? '',
+    j['prompt'] as String? ?? '',
+    j['hint'] as String? ?? '',
+  );
+}
+
+class CharadesWords {
+  final List<CharadesWord> words;
+  final bool canGenerate;
+  final int added;
+  const CharadesWords(this.words, {this.canGenerate = false, this.added = 0});
+
+  factory CharadesWords.fromJson(Map<String, dynamic> j) => CharadesWords(
+    [
+      for (final w in (j['words'] as List? ?? const []))
+        if (w is Map<String, dynamic>)
+          CharadesWord.fromJson(w),
+    ],
+    canGenerate: j['can_generate'] as bool? ?? false,
     added: (j['added'] as num?)?.toInt() ?? 0,
   );
 }
@@ -1463,6 +1499,21 @@ class BirdhouseApi {
   Future<IdeaDeck> ideasMore() async =>
       IdeaDeck.fromJson(await _call('POST', '/v1/ideas/more'));
 
+  /// One idea for this week, leaning on what the house liked.
+  Future<IdeaDeck> ideasWeekly() async =>
+      IdeaDeck.fromJson(await _call('POST', '/v1/ideas/weekly'));
+
+  /// A new five-question quiz pack written for this house.
+  Future<void> quizGenerate() async {
+    await _call('POST', '/v1/quizzes/more');
+  }
+
+  Future<CharadesWords> charadesWords() async =>
+      CharadesWords.fromJson(await _call('GET', '/v1/charades/words'));
+
+  Future<CharadesWords> charadesMore() async =>
+      CharadesWords.fromJson(await _call('POST', '/v1/charades/more'));
+
   // --- house: memories and media ---
 
   Future<List<MemoryItem>> memories() async {
@@ -1591,12 +1642,18 @@ class BirdhouseApi {
 
   // --- quizzes and streak ---
 
-  Future<List<QuizPackSummary>> quizzes() async {
+  Future<List<QuizPackSummary>> quizzes() async => (await quizPacks()).packs;
+
+  /// Quiz packs plus whether this server can write more.
+  Future<({List<QuizPackSummary> packs, bool canGenerate})> quizPacks() async {
     final j = await _call('GET', '/v1/quizzes');
-    return [
-      for (final p in (j['packs'] as List? ?? const []))
-        QuizPackSummary.fromJson(p as Map<String, dynamic>),
-    ];
+    return (
+      packs: [
+        for (final p in (j['packs'] as List? ?? const []))
+          QuizPackSummary.fromJson(p as Map<String, dynamic>),
+      ],
+      canGenerate: j['can_generate'] as bool? ?? false,
+    );
   }
 
   Future<Quiz> quiz(String id) async =>
@@ -1825,6 +1882,20 @@ class BirdhouseApi {
   /// [expectedVersion] is the version this phone saw, so two phones cannot
   /// both move; a mismatch answers version_conflict. The response carries
   /// the turn's seq.
+  /// Saves in-progress board state without changing the turn (Charades
+  /// rounds, Word Connect bonus words, Shikaku lift and undo).
+  Future<GameInfo> gameState(
+    String id,
+    Map<String, dynamic> state,
+    int expectedVersion,
+  ) async => GameInfo.fromJson(
+    await _call(
+      'POST',
+      '/v1/games/$id/state',
+      body: {'state': state, 'expected_version': expectedVersion},
+    ),
+  );
+
   Future<({GameInfo game, int seq})> gameTurn(
     String id,
     Map<String, dynamic> move,
