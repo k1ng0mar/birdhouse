@@ -20,6 +20,7 @@ import 'push.dart';
 import 'seasonal.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -527,31 +528,12 @@ class _Unreachable extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 28),
-              FilledButton(
-                onPressed: onRetry,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(54),
-                  backgroundColor: colors.foreground,
-                  foregroundColor: colors.background,
-                  shape: const StadiumBorder(),
-                ),
-                child: Text(
-                  'Try again',
-                  style: Nest.ui(16, 20, FontWeight.w600),
-                ),
-              ),
+              AppButton('Try again', onTap: onRetry),
               const SizedBox(height: 10),
-              TextButton(
-                onPressed: onSignIn,
-                child: Text(
-                  'Sign in with another account',
-                  style: Nest.ui(
-                    15,
-                    19,
-                    FontWeight.w500,
-                    color: colors.mutedForeground,
-                  ),
-                ),
+              AppButton(
+                'Sign in with another account',
+                primary: false,
+                onTap: onSignIn,
               ),
             ],
           ),

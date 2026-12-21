@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'api_client.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 
 /// Saved drawings: both partners' drawing sends, newest first, from
 /// /v1/drawings. Tap one for full size; your own can be deleted.
@@ -52,22 +53,12 @@ class _DrawingsPageState extends State<DrawingsPage> {
 
   Future<void> _delete(Drawing d) async {
     if (_busy) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete this drawing?'),
-        content: const Text('It goes for both of you.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final ok = await confirmSheet(
+      context,
+      title: 'Delete this drawing?',
+      body: 'It goes for both of you.',
+      confirm: 'Delete',
+      destructive: true,
     );
     if (ok != true || !mounted) return;
     setState(() => _busy = true);

@@ -9,6 +9,7 @@ import 'api_client.dart';
 import 'drawings_page.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// Draw: one shared canvas, both partners. Tools, colours and pen sizes;
@@ -210,29 +211,12 @@ class _DrawPageState extends State<DrawPage> {
         return;
       }
     }
-    final controller = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add text'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 60,
-          decoration: const InputDecoration(hintText: 'Say it on the canvas'),
-          onSubmitted: (v) => Navigator.of(context).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Place'),
-          ),
-        ],
-      ),
+    final text = await promptSheet(
+      context,
+      title: 'Add text',
+      hint: 'Say it on the canvas',
+      action: 'Place',
+      maxLength: 60,
     );
     if (text == null || text.trim().isEmpty || !mounted) return;
     final item = _TextItem(at, text.trim(), _color);
@@ -459,15 +443,7 @@ class _DrawPageState extends State<DrawPage> {
             ),
           ),
         ),
-        Text(
-          '  ·  ',
-          style: Nest.ui(
-            15,
-            20,
-            FontWeight.w600,
-            color: colors.mutedForeground,
-          ),
-        ),
+        const SizedBox(width: 18),
         GestureDetector(
           onTap: _items.isEmpty ? null : _undo,
           child: Text(
@@ -482,15 +458,7 @@ class _DrawPageState extends State<DrawPage> {
             ),
           ),
         ),
-        Text(
-          '  ·  ',
-          style: Nest.ui(
-            15,
-            20,
-            FontWeight.w600,
-            color: colors.mutedForeground,
-          ),
-        ),
+        const SizedBox(width: 18),
         GestureDetector(
           onTap: _undone.isEmpty ? null : _redo,
           child: Text(
@@ -719,25 +687,30 @@ class _DrawPageState extends State<DrawPage> {
   }
 
   Widget _sendButton(FColors colors) {
-    return FilledButton(
-      onPressed: _sending ? null : _sendDrawing,
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(56),
-        backgroundColor: colors.foreground,
-        foregroundColor: colors.background,
-        disabledBackgroundColor: colors.muted,
-        shape: const StadiumBorder(),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.send, size: 18),
-          const SizedBox(width: 10),
-          Text(
-            _sending ? 'Sending…' : 'Send to ${Couple.partnerName}\'s widget',
-            style: Nest.ui(16, 20, FontWeight.w600),
-          ),
-        ],
+    return GestureDetector(
+      onTap: _sending ? null : _sendDrawing,
+      child: Container(
+        height: 56,
+        decoration: BoxDecoration(
+          color: _sending ? colors.muted : colors.foreground,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.send, size: 18, color: colors.background),
+            const SizedBox(width: 10),
+            Text(
+              _sending ? 'Sending…' : 'Send to ${Couple.partnerName}\'s widget',
+              style: Nest.ui(
+                16,
+                20,
+                FontWeight.w600,
+                color: colors.background,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

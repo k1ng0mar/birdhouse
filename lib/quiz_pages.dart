@@ -7,6 +7,7 @@ import 'api_client.dart';
 import 'live.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 
 /// Quizzes: answer apart, sealed until both finish, then in sync. Packs,
 /// questions and answers all come from the server (/v1/quizzes,
@@ -531,15 +532,17 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
         children: [
           if (_index > 0)
             Expanded(
-              child: OutlinedButton(
-                onPressed: () => setState(() => _index -= 1),
-                child: const Text('Back'),
+              child: AppButton(
+                'Back',
+                primary: false,
+                onTap: () => setState(() => _index -= 1),
               ),
             ),
           if (_index > 0) const SizedBox(width: 10),
           Expanded(
-            child: FilledButton(
-              onPressed: picked == null
+            child: AppButton(
+              _busy ? 'Sealing…' : (last ? 'Seal my answers' : 'Next'),
+              onTap: picked == null
                   ? null
                   : () {
                       if (last) {
@@ -548,13 +551,6 @@ class _QuizPlayPageState extends State<QuizPlayPage> {
                         setState(() => _index += 1);
                       }
                     },
-              style: FilledButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                shape: const StadiumBorder(),
-              ),
-              child: Text(
-                _busy ? 'Sealing…' : (last ? 'Seal my answers' : 'Next'),
-              ),
             ),
           ),
         ],

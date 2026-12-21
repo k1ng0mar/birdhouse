@@ -15,6 +15,7 @@ import 'quiz_pages.dart';
 import 'seasonal.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// Home: wordmark and avatars, days and streak
@@ -540,7 +541,7 @@ class _DaysCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'days together · since ${Couple.togetherSince}',
+                  'days together, since ${Couple.togetherSince}',
                   style: Nest.ui(
                     14,
                     19,
@@ -592,32 +593,14 @@ class _SparkCard extends StatelessWidget {
   });
 
   Future<void> _ask(BuildContext context) async {
-    final controller = TextEditingController();
-    final answer = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Daily Spark'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 500,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'Your answer, sealed until you both answer',
-            counterText: '',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Seal it'),
-          ),
-        ],
-      ),
+    final answer = await promptSheet(
+      context,
+      title: 'Daily Spark',
+      body: 'Your answer stays sealed until you have both answered.',
+      hint: 'Write your answer',
+      action: 'Seal it',
+      maxLength: 500,
+      maxLines: 3,
     );
     if (answer == null || answer.isEmpty) return;
     await onAnswer(answer);
@@ -652,15 +635,15 @@ class _SparkCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'DAILY SPARK',
+            'Today',
             style: Nest.ui(
               12,
               16,
               FontWeight.w700,
               color: Nest.n0,
-            ).copyWith(letterSpacing: 1.2),
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Text(
             prompt,
             style: Nest.display(24, 30, FontWeight.w700, color: Nest.n0),
@@ -676,20 +659,21 @@ class _SparkCard extends StatelessWidget {
           Row(
             children: [
               if (myAnswer == null)
-                FilledButton(
-                  onPressed: configured ? () => _ask(context) : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Nest.n0,
-                    foregroundColor: Nest.n900,
-                    shape: const StadiumBorder(),
+                GestureDetector(
+                  onTap: configured ? () => _ask(context) : null,
+                  child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 22,
                       vertical: 12,
                     ),
-                  ),
-                  child: Text(
-                    'Answer',
-                    style: Nest.ui(15, 19, FontWeight.w600),
+                    decoration: const BoxDecoration(
+                      color: Nest.n0,
+                      borderRadius: BorderRadius.all(Radius.circular(999)),
+                    ),
+                    child: Text(
+                      'Answer',
+                      style: Nest.ui(15, 19, FontWeight.w600, color: Nest.n900),
+                    ),
                   ),
                 ),
               if (myAnswer == null) const SizedBox(width: 12),

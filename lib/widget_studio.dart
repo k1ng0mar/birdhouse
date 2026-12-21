@@ -12,6 +12,7 @@ import 'session.dart';
 import 'economy.dart';
 import 'shop_page.dart';
 import 'theme.dart';
+import 'feel.dart';
 import 'widget_bridge.dart';
 
 /// Widget Studio: every widget with a live preview from the couple's own
@@ -385,36 +386,23 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                       const SizedBox(height: 12),
                       Row(
                         children: [
-                          TextButton.icon(
-                            onPressed: () => _pickPhoto(kind),
-                            icon: const Icon(Icons.photo_outlined, size: 18),
-                            label: Text(
-                              (_photo[kind] ?? '').isEmpty
-                                  ? 'Photo background'
-                                  : 'Change photo',
-                            ),
+                          _StudioButton(
+                            icon: Icons.photo_outlined,
+                            label: (_photo[kind] ?? '').isEmpty
+                                ? 'Photo background'
+                                : 'Change photo',
+                            onTap: () => _pickPhoto(kind),
                           ),
                           if ((_photo[kind] ?? '').isNotEmpty)
-                            TextButton(
-                              onPressed: () => _clearPhoto(kind),
-                              child: const Text('Remove'),
+                            _StudioButton(
+                              label: 'Remove',
+                              onTap: () => _clearPhoto(kind),
                             ),
                           const Spacer(),
-                          FilledButton(
-                            onPressed: () => _add(kind),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colors.foreground,
-                              foregroundColor: colors.background,
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 10,
-                              ),
-                            ),
-                            child: Text(
-                              'Add',
-                              style: Nest.ui(14, 18, FontWeight.w700),
-                            ),
+                          _StudioButton(
+                            label: 'Add',
+                            filled: true,
+                            onTap: () => _add(kind),
                           ),
                         ],
                       ),
@@ -422,6 +410,62 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                   ),
                 ),
               ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A small button in Widget Studio, drawn in the house style instead of
+/// a Material text or filled button.
+class _StudioButton extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final bool filled;
+  final VoidCallback onTap;
+  const _StudioButton({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.filled = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    return GestureDetector(
+      onTap: () {
+        Feel.play(Sfx.tap);
+        onTap();
+      },
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[Icon(icon, size: 18, color: colors.foreground), const SizedBox(width: 6)],
+            Container(
+              padding: filled
+                  ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)
+                  : EdgeInsets.zero,
+              decoration: filled
+                  ? BoxDecoration(
+                      color: colors.foreground,
+                      borderRadius: BorderRadius.circular(999),
+                    )
+                  : null,
+              child: Text(
+                label,
+                style: Nest.ui(
+                  14,
+                  18,
+                  FontWeight.w700,
+                  color: filled ? colors.background : colors.foreground,
+                ),
+              ),
+            ),
           ],
         ),
       ),
