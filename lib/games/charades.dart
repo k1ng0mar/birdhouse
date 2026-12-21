@@ -170,6 +170,13 @@ class _CharadesState extends State<CharadesPage> {
         _words = [for (final w in set.words) (w.prompt, w.hint)];
         _canGenerate = set.canGenerate;
       });
+      // A deck the host made with newer prompts only means the same
+      // thing once this phone has those prompts too.
+      final link = _link;
+      if (link != null && !link.isHost) {
+        await link.sync();
+        if (mounted) _adopt(link.state, restore: true);
+      }
     } catch (_) {
       // The seed prompts are already in memory.
     }
