@@ -1,8 +1,8 @@
 /// The chrome every board shares: back link, menu, title, score cards, turn
 /// banner, the How to play / Recent turns sheet, and the small building
 /// blocks (buttons, panels, number tiles, player names and colours).
-/// No nav bar inside a game (a pushed route). Boards are
-/// pass-and-play on one phone unless they hold a [GameLink] (two phones).
+/// No nav bar inside a game (a pushed route). Every board is played
+/// together through a [GameLink]; a fresh board invites as it opens.
 library;
 
 import 'dart:async';
@@ -11,6 +11,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../feel.dart';
+import '../ui_kit.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -45,8 +46,8 @@ class GameShell extends StatefulWidget {
   final String Function() onResign;
   final Widget board;
 
-  /// Non-null when the board is played from two phones; null is the
-  /// pass-and-play the other boards still are.
+  /// The shared game; null only for the moment before the invite is made,
+  /// or with no server or partner.
   final GameLink? link;
 
   /// True when the board keeps player 0 as the host on both phones, so the
@@ -54,7 +55,7 @@ class GameShell extends StatefulWidget {
   /// that flip their state so 0 is always this phone leave it false.
   final bool absoluteSeats;
 
-  /// Hosts a fresh board from two phones (the menu's Play from two phones).
+  /// Hosts a fresh board with the partner; the shell calls it on open.
   final Future<void> Function()? onLink;
 
   const GameShell({
@@ -300,7 +301,7 @@ class _GameShellState extends State<GameShell> {
 
 /// The standard game menu every board opens from its dots button:
 /// How to play, Sound on or off (the app-wide switch), Recent turns, Pass turn, Resign match in
-/// red. "Play from two phones" and "Cancel invite" join for a board that
+/// red. "Invite your partner" and "Cancel invite" join for a board that
 /// can link. Returns the chosen action, or null when it is dismissed.
 Future<String?> showGameMenu(
   BuildContext context, {
@@ -348,8 +349,8 @@ Future<String?> showGameMenu(
             if (link)
               _menuRow(
                 context,
-                Icons.devices_outlined,
-                'Play from two phones',
+                Icons.person_add_alt_1_outlined,
+                'Invite your partner',
                 'link',
               ),
             if (cancel)
@@ -782,25 +783,14 @@ Future<bool> confirmGameAction(
   String title,
   String body, {
   String confirmLabel = 'Resign',
-}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title, style: Nest.display(22, 26, FontWeight.w700)),
-        content: Text(body, style: Nest.ui(15, 21, FontWeight.w500)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep playing'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(confirmLabel),
-          ),
-        ],
-      ),
-    ) ??
-    false;
+}) => confirmSheet(
+  context,
+  title: title,
+  body: body,
+  confirm: confirmLabel,
+  cancel: 'Keep playing',
+  destructive: true,
+);
 
 /// The move log in the shared sheet, newest first: the panel every board's
 /// Recent turns menu item opens.
