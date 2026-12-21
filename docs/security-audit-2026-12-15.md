@@ -1,7 +1,7 @@
 # Birdhouse security audit, 2026-12-15
 
 Cloud-weighted audit. Scope: the Flutter repo as it stands, plus the planned
-architecture (Rust backend on Umar's US VPS, Postgres on the same box,
+architecture (Rust backend on one VPS, Postgres on the same box,
 Cloudflare R2 media with presigned uploads, Firebase push wake-up only,
 invite-code pairing, anonymous account upgrading later, WebSocket live games,
 Android Glance widgets, while-using location sharing).
@@ -65,7 +65,7 @@ storage is the baseline.
 ### H3. One VPS holds database, backups, and secrets (design, high)
 
 Postgres, the Rust service, R2 credentials, the FCM service-account key, and
-(presumably) backups all on one the available RAM box that also runs other light services.
+(presumably) backups all on one box.
 One compromise, one bad deploy, or one disk failure takes everything,
 including the ability to recover. Other services on the box widen the attack
 surface: a vulnerability in anything else running there is a path to the

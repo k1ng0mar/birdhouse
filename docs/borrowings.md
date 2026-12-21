@@ -43,4 +43,4 @@ After the core loop, first three: waiting states, in-sync results,
 the bird.
 
 ## Offline Games additions (Umar, 2026-12-15)
-Live games are in scope. Backend on Umar's US VPS, no network shyness. Add: Number Connect as competitive merge race, Hangman with partner-set word, Table Tennis live, Darts 301, Word Connect co-op crossword, Dots and Boxes back on a bigger board. Block Bloom follows the Color Blocks drag-and-clear mechanic.
+Live games are in scope. Backend on one VPS, no network shyness. Add: Number Connect as competitive merge race, Hangman with partner-set word, Table Tennis live, Darts 301, Word Connect co-op crossword, Dots and Boxes back on a bigger board. Block Bloom follows the Color Blocks drag-and-clear mechanic.

@@ -757,8 +757,8 @@ impl Round {
         if self.power_ms > 0 {
             self.power_ms = (self.power_ms - dt).max(0);
         }
-        for i in 0..2 {
-            self.stun[i] = (self.stun[i] - dt).max(0);
+        for stun in &mut self.stun {
+            *stun = (*stun - dt).max(0);
         }
 
         // The contested cherry, at 30s and 75s into the round. One at a time: a

@@ -1965,12 +1965,11 @@ async fn ideas_state_json(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiRes
     Ok(json!({ "votes": votes }))
 }
 
-pub async fn ideas_state(
-    State(state): State<AppState>,
-    auth: AuthUser,
-) -> ApiResult<Json<Value>> {
+pub async fn ideas_state(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
     let couple_id = auth.require_couple()?;
-    Ok(Json(ideas_state_json(&state, couple_id, auth.user_id).await?))
+    Ok(Json(
+        ideas_state_json(&state, couple_id, auth.user_id).await?,
+    ))
 }
 
 /// Set my vote on one idea (overwrites the previous value) and answer
@@ -1998,7 +1997,9 @@ pub async fn ideas_vote(
     .bind(body.liked)
     .execute(&state.pool)
     .await?;
-    Ok(Json(ideas_state_json(&state, couple_id, auth.user_id).await?))
+    Ok(Json(
+        ideas_state_json(&state, couple_id, auth.user_id).await?,
+    ))
 }
 
 // ---------- unlink ----------

@@ -56,3 +56,7 @@ app.*.map.json
 key.properties
 **/key.properties
 google-services.json
+
+# Agent tooling (machine-specific, not project material)
+.gemini/
+.impeccable/

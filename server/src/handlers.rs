@@ -693,12 +693,11 @@ pub async fn pairing_join(
     // your own house before you can type your partner's code.
     let has_partner = match auth.house_id {
         Some(house) => {
-            let members: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM couple_members WHERE couple_id=$1",
-            )
-            .bind(house)
-            .fetch_one(&state.pool)
-            .await?;
+            let members: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM couple_members WHERE couple_id=$1")
+                    .bind(house)
+                    .fetch_one(&state.pool)
+                    .await?;
             members >= 2
         }
         None => false,

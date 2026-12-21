@@ -11,6 +11,30 @@ no analytics, no trackers, no session replay. There is no email address and
 no phone number: a username, a password and a one time invite code are the
 whole identity.
 
+Personal project, open sourced for reference. Not a product and not
+accepting contributions.
+
+## Quickstart
+
+Prerequisites: Flutter 3.50.2, Rust 1.85 or newer, Postgres 17. The server
+directory ships a Compose file that starts the database and the API
+together, so Postgres does not need installing by hand.
+
+```bash
+cd server && docker compose up -d     # API on 127.0.0.1:8082
+cd .. && flutter pub get
+flutter run --dart-define=BIRDHOUSE_SERVER=https://your-host
+```
+
+The address has to be HTTPS: the app disables cleartext by design, so plain
+`http://` is refused on every build. For local work put Caddy in front of
+the Compose stack along the lines of `server/deploy/Caddyfile.example`, or
+point the define at a server you already run.
+
+Without the define the app runs against no server at all. Every screen
+shows its empty state and the account step says no server configured. It is
+only useful once you point it at one.
+
 ## What is in it
 
 Five tabs, one navigation bar. Home carries today: days together, streak,
@@ -49,17 +73,7 @@ Unlink ends the house for both of you and deletes everything shared in it.
 Delete account is refused while you still have a house, so one partner can
 never erase the other's.
 
-## Run it
-
-The app takes its backend address at build time.
-
-```bash
-flutter pub get
-flutter run --dart-define=BIRDHOUSE_SERVER=https://api.your-host
-```
-
-Without that define the app shows empty states and a "no server configured"
-screen. It is only useful once you point it at a server.
+## First run
 
 Sign in or create an account, write down the recovery code it shows once,
 then pair. Share your invite code or enter your partner's. Invite codes are
@@ -109,12 +123,7 @@ cancelling the linked plan returns the promise to accepted.
 ## Build the server
 
 The backend is Rust with axum, sqlx and Postgres. It runs in Docker
-Compose behind Caddy.
-
-```bash
-cd server
-docker compose up -d
-```
+Compose behind Caddy: `cd server && docker compose up -d`.
 
 `server/.env.example` lists the variables; copy it to `.env` (mode 0600,
 never committed) and fill it in. Migrations run on boot.
@@ -162,21 +171,33 @@ the file across) and pair once.
 | `docs/product-spec.md` | The feature spec and the pinned design language |
 | `DESIGN.md` | The design tokens as built |
 | `docs/security-audit-2026-12-15.md` | The audit the code is written against |
+| `LICENSE` | MIT, with a note on the bundled fonts |
+| `SECURITY.md` | Threat model and how to report something |
+| `CHANGELOG.md` | What ships, by version |
 
 Fonts are Cabinet Grotesk for display and Switzer for UI, both under the
 Fontshare free licence; the licence files ship in `assets/licenses/`.
 
-## Tests
+Only `android/` is supported. The `ios/`, `macos/`, `windows/`, `linux/` and
+`web/` directories are untouched Flutter template, left in place so the
+tooling recognises the project. Nothing builds or tests them.
 
-There is no CI test step. The owner's position: tests written by the person
-who wrote the code confirm bias rather than prove anything, so he verifies
-against the real app and the real service. What exists in the tree:
+## Tests and CI
 
+There is no broad test suite, and none is planned: tests written by the
+person who wrote the code confirm bias rather than prove anything, so the
+real check is running the app against the real service.
+
+What does exist is small, specific, and runs on every push:
+
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
+  `cargo build --release --locked`
+- `flutter analyze` and `flutter test` on Flutter 3.50.2
 - ten focused Flutter tests in `test/`, added alongside specific features
   (the two-phone game links, the seasonal gates, shikaku, and a few UI
-  regressions). They pin behaviour; they are not a suite and not a gate.
-- the Love Coins economy integration test, which runs against a real
-  Postgres:
+  regressions). They pin behaviour rather than prove correctness.
+- the Love Coins economy integration test, which creates its own throwaway
+  database and runs the real migrations:
 
 ```bash
 cd server
