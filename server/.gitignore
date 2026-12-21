@@ -4,3 +4,5 @@
 !.env.example
 /secrets/
 *.json.key
+/dev/.tokens
+/dev/server.log
