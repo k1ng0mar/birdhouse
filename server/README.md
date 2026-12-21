@@ -244,7 +244,7 @@ media endpoints answer 503. Startup logs say which are enabled.
 
 Needs Postgres. `DATABASE_URL=postgres://... cargo run` applies
 migrations on boot and binds `BIND_ADDR` (default `127.0.0.1:8080`).
-No test suite, by the owner's decision, with one exception:
+No test suite, with one exception:
 `tests/economy.rs` runs against a real Postgres (command in the root
 README). Otherwise verify by running the real service and walking the
 deploy checklist.

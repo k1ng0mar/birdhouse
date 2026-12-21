@@ -30,7 +30,7 @@ import 'table_tennis.dart';
 import 'tower_together.dart';
 import 'word_connect.dart';
 
-/// Games, approved design 2026-12-15: the arcade tile grid with Quizzes
+/// Games: the arcade tile grid with Quizzes
 /// first opening its own section. The All / Your turn / Answered tabs live
 /// in Quizzes only, never here.
 /// Tiles open local boards or server-backed games. Invites and active games

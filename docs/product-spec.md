@@ -2,7 +2,7 @@
 
 A private app for two people, for personal use. Every feature is unlocked for both.
 
-It is modelled on what Lovio publicly describes (store listings, website, release notes, December 2026). Lovio doesn't publish a screen map or detailed rules, so anything marked **✱** is a proposed design choice rather than confirmed Lovio behaviour.
+Anything marked **✱** is a proposed design choice rather than a settled rule.
 
 ## 1. Core ideas
 
@@ -17,7 +17,7 @@ It is modelled on what Lovio publicly describes (store listings, website, releas
 |---|---|
 | Home | Days together, streak, Daily Spark, partner status, note, next plan, game strip |
 | Draw | Canvas, love notes, saved drawings |
-| Games | Quiz packs (played as "Talk" in the Lovio model) and the arcade boards |
+| Games | Quiz packs and the arcade boards |
 | Plans | Date ideas, plans, bucket list, memories |
 | Profile | Partner, widgets, settings, account |
 
@@ -115,7 +115,7 @@ Packs range from light and flirty to deep, plus holiday packs.
 
 ## 8. Arcade
 
-Eight games for two, playable live or by taking turns. Lovio publishes the names and modes, not the rules, so every rule below is **✱**.
+Eight games for two, playable live or by taking turns. Every rule below is **✱**.
 
 | Game | Mode | Proposed rules ✱ |
 |---|---|---|
@@ -217,7 +217,7 @@ Each game also needs ✱: invite screen, game board, result screen, rematch, run
 - **Needs a backend:** accounts, pairing, sync, live drawing and games, photo storage, push notifications.
 - **Widgets:** iOS and Android limit refresh timing, so updates can lag. Show the last content and refresh when the app opens.
 - **Privacy:** only the two paired accounts can read their data. Location is opt-in and only the latest position is kept.
-- **Date ideas:** Lovio uses an AI service plus web search. A hand-written list is enough to begin with.
+- **Date ideas:** a hand-written list is enough to begin with.
 - **Content:** write your own questions, packs and artwork.
 
 ## 16. Suggested build order ✱

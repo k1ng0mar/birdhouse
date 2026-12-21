@@ -4,7 +4,7 @@
 
 ## World
 
-**Pinned by the user** (2026-12-14, beats any roll): *"Black and white interface. Colour comes from the couple: their photos, doodles and two personal accents. No cream."* Authority: `docs/product-spec.md` §17 and `docs/design/pinned-design-language.png`.
+**The rule:** *"Black and white interface. Colour comes from the couple: their photos, doodles and two personal accents. No cream."* Authority: `docs/product-spec.md` §17 and `docs/design/pinned-design-language.png`.
 
 The interface is monochrome. The relationship supplies all the colour: the two partner accents appear only on things a partner *did* — notes, answers, doodles, presence. Chrome (surfaces, buttons, navigation) never takes an accent.
 
@@ -54,4 +54,4 @@ Flutter 3.50 (Android). **Forui** component base (FScaffold, FBottomNavigationBa
 
 ## Provenance
 
-Visual world pinned by the user 2026-12-14 (`docs/product-spec.md` §17 and the board at `docs/design/pinned-design-language.png`). Home layout is the approved design of 2026-12-15 (wordmark and avatars, days and streak card, Daily Spark, partner note and doodle, next plan, game strip).
+Visual world (`docs/product-spec.md` §17 and `docs/design/pinned-design-language.png`). Home layout (wordmark and avatars, days and streak card, Daily Spark, partner note and doodle, next plan, game strip).

@@ -11,8 +11,8 @@ import 'session.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Draw: one shared canvas, both partners. Tools, colours and pen sizes per
-/// the approved design; fullscreen hides the shell nav (an activity, like a
+/// Draw: one shared canvas, both partners. Tools, colours and pen sizes;
+/// fullscreen hides the shell nav (an activity, like a
 /// game). Love notes compose from here and land on the partner's widget.
 /// With a server configured, strokes and text relay live over the canvas
 /// WebSocket and the partner's arrive the same way; presence is real.

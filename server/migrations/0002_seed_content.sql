@@ -1,4 +1,4 @@
--- Seed content. Rule (Umar, 2026-12-15): every question must be answerable
+-- Seed content. Rule (2026-12-15): every question must be answerable
 -- by both partners without having lived the other's life. Culture is a
 -- subject to teach each other, never a prerequisite for answering.
 -- Grow toward 40+ packs by adding migrations like this one; bump version

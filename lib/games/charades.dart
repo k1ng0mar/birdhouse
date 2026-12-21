@@ -72,7 +72,7 @@ class _CharadesState extends State<CharadesPage> {
   // Phase: 0 peek at the prompt, 1 drawing, 2 round revealed.
   int _phase = 0;
   bool _peeked = false;
-  int _drawer = 1; // partner draws first, as on the approved board
+  int _drawer = 1; // partner draws first
   int _starter = 1;
   List<int> _deck = [];
   int _deckIndex = 0;

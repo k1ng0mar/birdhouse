@@ -1,4 +1,4 @@
-//! Economy backend tests (the one module the owner asked to have tested).
+//! Economy backend tests.
 //!
 //! Each test creates its own throwaway Postgres database, runs the real
 //! migrations and drives the economy service functions directly against it.

@@ -1,5 +1,5 @@
 -- Seasonal content (spec 13): three holiday quiz packs and eight
--- winter Daily Sparks. Same rules as 0002 and 0003 (Umar,
+-- winter Daily Sparks. Same rules as 0002 and 0003 (see the date on
 -- 2026-12-15): every question must be answerable by both partners
 -- without having lived the other's life. Culture is a subject to
 -- teach each other, never a prerequisite for answering. No question

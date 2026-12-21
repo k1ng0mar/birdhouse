@@ -9,7 +9,7 @@ import 'format.dart';
 import 'session.dart';
 import 'theme.dart';
 
-/// Plans, approved design shots/plans-v4: next date, countdown, bucket list,
+/// Plans: next date, countdown, bucket list,
 /// memories, and hand-written long-distance date ideas with per-partner
 /// votes (spec 9). Everything except the idea text comes from the server:
 /// /v1/plans, /v1/bucket, /v1/memories and /v1/ideas.

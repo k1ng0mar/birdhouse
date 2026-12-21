@@ -1,8 +1,7 @@
 /// The chrome every board shares: back link, menu, title, score cards, turn
 /// banner, the How to play / Recent turns sheet, and the small building
 /// blocks (buttons, panels, number tiles, player names and colours).
-/// Approved boards: shots/games-boards-v19/, games.html, DIRECTION.md. No nav
-/// bar inside a game (pushed route, ruling 2026-12-15). Boards are
+/// No nav bar inside a game (a pushed route). Boards are
 /// pass-and-play on one phone unless they hold a [GameLink] (two phones).
 library;
 
@@ -534,7 +533,7 @@ Widget gamePanel(BuildContext context, Widget child, {bool bordered = false}) {
   );
 }
 
-/// Tile colours from the approved boards: cobalt and tangerine tints
+/// Tile colours: cobalt and tangerine tints
 /// low, solid partner colours mid, black high. Citron stays with the
 /// streak, so the 128 tile is grey here, not citron as drawn.
 (Color, Color) _tileColors(BuildContext context, int value) {

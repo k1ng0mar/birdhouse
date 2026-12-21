@@ -14,7 +14,7 @@ import 'theme.dart';
 import 'widget_studio.dart';
 import 'widgets.dart';
 
-/// Profile, approved design 2026-12-15: the couple, partner card, settings
+/// Profile: the couple, partner card, settings
 /// rows, unlink and delete separated at the bottom. Colour means a person:
 /// cobalt is you, tangerine is your partner.
 /// Every row here does something real: anniversary, widgets, notifications,

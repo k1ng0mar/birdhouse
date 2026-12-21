@@ -40,7 +40,7 @@ import java.util.Calendar
 import java.util.Locale
 
 // Nest tokens (lib/theme.dart). Widgets are fixed-colour brand cards in both
-// system themes, per the approved widget design; colour marks who acted.
+// system themes; colour marks who acted.
 internal object Nest {
     val ink = Color(0xFF161619) // n900
     val paper = Color(0xFFFFFFFF) // n0

@@ -24,7 +24,7 @@ Two Android phones. Daily-use rituals: morning/evening check-ins, home-screen wi
 
 ## Capabilities and Constraints
 
-- Flutter (3.50.2 stable), Android only. Open-sourced for reference, not a product: no Play Store release planned, sideloaded to both phones. (The spec's iPhone mentions came from competitor modelling; Android-only stands.)
+- Flutter (3.50.2 stable), Android only. Open-sourced for reference, not a product: no Play Store release planned, sideloaded to both phones. (The spec's iPhone mentions are historical; Android-only stands.)
 - **Full feature and rule spec: `docs/product-spec.md`** (user-authored, pinned). Navigation: Home / Draw / Games / Plans / Profile (Games holds the quiz packs and the twenty boards). Pair once, everything syncs, everything unlocked for both.
 - No ads, no third-party trackers/analytics/session replay. Crash reporting, if any, must be self-hosted or off. The one third-party service is Firebase Cloud Messaging for wake-ups, and its payloads carry only a type and an opaque id; notification text is composed on the phone.
 - Permissions: minimum viable (notifications optional; location only if the distance feature ships, foreground-only, only latest position kept).

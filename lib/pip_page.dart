@@ -11,7 +11,7 @@ import 'theme.dart';
 
 const _freezesMax = 2;
 
-/// Pip, approved design 2026-12-15: hero bird, fed by
+/// Pip: hero bird, fed by
 /// the two of you showing up, level and streak, and the streak-safety
 /// rules. Level and mood are derived from real state (streak, today's
 /// Spark, a note or drawing sent today); his name lives on this phone.

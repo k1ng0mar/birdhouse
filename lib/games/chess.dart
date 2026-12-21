@@ -52,7 +52,7 @@ class _ChessState extends State<ChessPage> {
 
   int get _moveNumber => _plies ~/ 2 + 1;
 
-  // Nest monochrome board. The approved mock inverts glyphs on pure
+  // Nest monochrome board. Invert glyphs on pure
   // black squares, but piece images would vanish there, so the dark
   // square is Nest grey and both armies stay readable.
   static const _scheme = cg.ChessboardColorScheme(
@@ -330,7 +330,7 @@ class _ChessState extends State<ChessPage> {
     if (mounted) showToast(context, message);
   }
 
-  /// Captured pieces as glyphs, like the approved board's score cards.
+  /// Captured pieces as glyphs, in a row of score cards.
   /// Promotion can make a count negative; clamp it, the glyph row is a
   /// glanceable summary, not an audit.
   String _capturedBy(int player) {

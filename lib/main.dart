@@ -165,7 +165,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     setState(() => _tab = tabForPushType(type));
   }
 
-  /// Nav ruling: after a few seconds of inactivity the bar collapses to the
+  /// After a few seconds of inactivity the bar collapses to the
   /// active icon alone, which takes less room than the full bar. Any touch
   /// brings the bar back.
   void _armIdleTimer() {

@@ -237,7 +237,7 @@ class _Darts301State extends State<Darts301Page>
   }
 
   /// The aim drifts in a lissajous over the board; timing the tap is
-  /// the skill, exactly as the approved board puts it: aim settles,
+  /// the skill: aim settles,
   /// then tap.
   Offset get _aimPoint {
     final t = _aim.value * 2 * math.pi;
@@ -517,7 +517,7 @@ class _DartboardPainter extends CustomPainter {
         ..color = aimColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3;
-      // Dashed aim ring, as drawn on the approved board.
+      // Dashed aim ring.
       const dashes = 10;
       for (var i = 0; i < dashes; i += 2) {
         canvas.drawArc(

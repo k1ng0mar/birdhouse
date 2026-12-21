@@ -246,4 +246,4 @@ guess_who_state {
 2. Battleship board, deploy then battle, local pass-and-play fallback matching the other boards while sync lands.
 3. Guess Who faces from trait data, pick, board, question sheets, reveal.
 4. Games grid tiles, subtitle count to nineteen, waiting cards on the Games page for active matches, push wake-ups for turn changes.
-5. Verify by running real matches end to end on the real backend: deploy, battle to a sinking, pick, questions, wrong guess reveal, resign, rematch. No test code, per the ruling above.
+5. Verify by running real matches end to end on the real backend: deploy, battle to a sinking, pick, questions, wrong guess reveal, resign, rematch. No test code.

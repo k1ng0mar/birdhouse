@@ -1,6 +1,6 @@
 -- Seed content expansion: 36 more quiz packs (42 total with 0002)
 -- and 335 more Daily Sparks (365 total with 0002).
--- Same rules as 0002 (Umar, 2026-12-15): every question must be
+-- Same rules as 0002 (2026-12-15): every question must be
 -- answerable by both partners without having lived the other's
 -- life. Culture is a subject to teach each other, never a
 -- prerequisite for answering. No question assumes a food,
@@ -9,7 +9,7 @@
 -- single choice-index answers: 4-option choice, 2-option
 -- would-you-rather, agree/disagree scale as options, and
 -- rank-it as pick-your-top-choice. True drag-ranking and
--- sliders exist only in the client demo data; the server
+-- sliders exist only in the client; the server
 -- answer format cannot store them yet.
 
 INSERT INTO content_packs (id, title, version, sort, questions) VALUES

@@ -202,7 +202,7 @@ upgrade, run `flutter pub outdated` monthly, prefer fewer plugins, and check
 each plugin's permissions in the merged manifest after adding it. No
 dependency currently shows a known advisory from source inspection alone;
 a proper OSV check against the lockfile is worth doing before first release
-(it sends package names and versions to OSV, so it needs the owner's go-ahead).
+(it sends package names and versions to OSV, so it needs sign-off first).
 
 ### M7. Abuse and availability on a two-person backend (design, medium)
 
@@ -242,7 +242,7 @@ add INTERNET to main, cleartextTrafficPermitted=false, and consider
 certificate pinning to the VPS hostname with a backup pin, accepting the
 rotation hassle. Pinning is optional for a private app; strict TLS is not.
 
-### L4. Demo data and the pairing gate (repo, low)
+### L4. Demo data and the pairing gate (repo, low, resolved)
 
 Resolved: lib/demo_data.dart has been deleted and no build reads Demo any
 more. A configured build ships with no placeholder state, and pairing
@@ -294,6 +294,6 @@ above are about keeping them true under implementation pressure.
 
 ## OSV advisory scan, 2026-12-15
 
-Ran with the owner's approval. All 73 packages in `pubspec.lock` queried against OSV (Pub ecosystem) at their locked versions.
+Ran on 2026-12-15. All 73 packages in `pubspec.lock` queried against OSV (Pub ecosystem) at their locked versions.
 
 Result: no known advisories affect any locked package. Nothing to upgrade, no reachability questions. Re-run when dependencies change, especially before adding chessground/dartchess and any networking or storage packages for the backend slice. The earlier google_fonts transitive-dependency privacy note stands; that is a behaviour concern, not an advisory.

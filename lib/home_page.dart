@@ -14,7 +14,7 @@ import 'session.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Home, approved design 2026-12-15: wordmark and avatars, days and streak
+/// Home: wordmark and avatars, days and streak
 /// card, Daily Spark, partner note and doodle, next plan, game strip.
 /// Colour always means a person: cobalt is you, tangerine is your partner,
 /// citron belongs to the streak alone.

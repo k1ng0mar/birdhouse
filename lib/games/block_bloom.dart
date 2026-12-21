@@ -17,7 +17,7 @@ import 'game_shell.dart';
 
 /// A tray piece: cell offsets from its top-left, plus a colour index
 /// (0 cobalt, 1 tangerine, 2 black, 3 grey) so the board keeps who
-/// placed what, as on the approved board.
+/// placed what.
 class _Piece {
   final List<(int, int)> cells; // (row, col)
   final int tone;

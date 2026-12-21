@@ -24,7 +24,7 @@ import androidx.glance.unit.ColorProvider
 // The nine single-purpose widgets. The combined one is MegaWidget.kt; shared
 // layout, data and styling are in WidgetCommon.kt.
 
-// The five small (2x2) widgets from the approved design. One question each,
+// The five small (2x2) widgets. One question each,
 // answered at a glance; colour says who it came from. Every colour goes
 // through data.fg(...) so a Widget Studio background stays readable.
 
