@@ -589,7 +589,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
       'You ${t.myWins}',
       '${Couple.partnerName} ${t.partnerWins}',
       if (t.draws > 0) '${t.draws} drawn',
-    ].join(' · ');
+    ].join('. ');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(

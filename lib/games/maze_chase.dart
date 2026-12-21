@@ -1597,7 +1597,7 @@ class _AbilityMeter extends StatelessWidget {
       return _ring(
         fraction: fraction,
         filled: ready,
-        label: ready ? 'READY · DOUBLE TAP' : 'Dash $toward/5',
+        label: ready ? 'DOUBLE TAP TO DASH' : 'Dash $toward/5',
         caption: 'DASH',
       );
     }
@@ -1772,7 +1772,7 @@ class _RoundCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'ROUND ${snapshot.round} · ${mapName.toUpperCase()}',
+                    'Round ${snapshot.round}, $mapName',
                     style: Nest.ui(11, 14, FontWeight.w700, color: Nest.n500),
                   ),
                   const SizedBox(height: 6),
@@ -1822,7 +1822,7 @@ class _RoundCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'ROUND ${snapshot.round} · ROUND NOTE',
+                      'Round ${snapshot.round} note',
                       style: Nest.ui(10, 13, FontWeight.w700, color: Nest.n500),
                     ),
                     const SizedBox(height: 6),
@@ -2218,7 +2218,8 @@ class _Lobby extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            '$mapName · you ${role == 'chaser' ? 'chase' : 'run'} in round one',
+            'You ${role == 'chaser' ? 'chase' : 'run'} in round one on '
+            '$mapName.',
             style: Nest.ui(13, 18, FontWeight.w500, color: Nest.n300),
           ),
           const SizedBox(height: 16),
