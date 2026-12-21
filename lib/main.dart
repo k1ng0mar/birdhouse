@@ -187,9 +187,8 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     if (!api.configured) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     unawaited(
-      Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (_) => const NotesPage())),
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const NotesPage())),
     );
   }
 
@@ -248,9 +247,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             ),
           ),
           if (Seasonal.inSeason())
-            const Positioned.fill(
-              child: IgnorePointer(child: Snowfall()),
-            ),
+            const Positioned.fill(child: IgnorePointer(child: Snowfall())),
           // Collapsed, the bar is one floating icon over the page: no
           // footer strip, no border line, no label.
           if (_navTucked && !_chromeHidden) _tuckedButton(colors),

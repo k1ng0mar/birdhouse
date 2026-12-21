@@ -267,18 +267,16 @@ class AdventState {
   final Map<int, ({bool openedByMe, bool done, bool doneByMe})> doors;
   const AdventState(this.year, this.doors);
 
-  factory AdventState.fromJson(Map<String, dynamic> j) => AdventState(
-    (j['year'] as num?)?.toInt() ?? DateTime.now().year,
-    {
-      for (final d in (j['doors'] as List? ?? const []))
-        if (d is Map<String, dynamic>)
-          (d['day'] as num).toInt(): (
-            openedByMe: d['opened_by_me'] as bool? ?? false,
-            done: d['done'] as bool? ?? false,
-            doneByMe: d['done_by_me'] as bool? ?? false,
-          ),
-    },
-  );
+  factory AdventState.fromJson(Map<String, dynamic> j) =>
+      AdventState((j['year'] as num?)?.toInt() ?? DateTime.now().year, {
+        for (final d in (j['doors'] as List? ?? const []))
+          if (d is Map<String, dynamic>)
+            (d['day'] as num).toInt(): (
+              openedByMe: d['opened_by_me'] as bool? ?? false,
+              done: d['done'] as bool? ?? false,
+              doneByMe: d['done_by_me'] as bool? ?? false,
+            ),
+      });
 }
 
 /// The deck as the server sees it, plus what the last call changed.

@@ -702,12 +702,7 @@ class _DrawPageState extends State<DrawPage> {
             const SizedBox(width: 10),
             Text(
               _sending ? 'Sending…' : 'Send to ${Couple.partnerName}\'s widget',
-              style: Nest.ui(
-                16,
-                20,
-                FontWeight.w600,
-                color: colors.background,
-              ),
+              style: Nest.ui(16, 20, FontWeight.w600, color: colors.background),
             ),
           ],
         ),

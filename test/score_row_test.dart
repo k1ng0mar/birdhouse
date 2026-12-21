@@ -22,11 +22,7 @@ void main() {
           subtitle: 'Versus. Flip two, remember everything.',
           howToPlay: 'Flip two cards and remember where they were.',
           recentTurns: const [],
-          scores: [
-            (longName, '14'),
-            ('Partner pairs', '12'),
-            ('Left', '2'),
-          ],
+          scores: [(longName, '14'), ('Partner pairs', '12'), ('Left', '2')],
           bannerPlayer: 1,
           bannerText: 'Partner flips next.',
           gameOver: false,
@@ -41,8 +37,7 @@ void main() {
 
     expect(tester.takeException(), isNull, reason: 'the row must not overflow');
 
-    final paragraph =
-        tester.renderObject<RenderParagraph>(find.text(longName));
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(longName));
     final painted = paragraph.size.width;
     final intrinsic = paragraph.getMaxIntrinsicWidth(double.infinity);
 

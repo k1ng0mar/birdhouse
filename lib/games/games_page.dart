@@ -281,9 +281,8 @@ final _gameByKind = {for (final g in _games) g.kind: g};
 Future<void> startGameKind(BuildContext context, String kind) async {
   final game = _gameByKind[kind];
   if (game == null) return;
-  await Navigator.of(
-    context,
-  ).push(MaterialPageRoute(builder: (_) => game.page()));
+  await Navigator.of(context)
+      .push(MaterialPageRoute(builder: (_) => game.page()));
 }
 
 /// The tile name for a server game kind, for lines outside Games.

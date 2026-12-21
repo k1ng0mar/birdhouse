@@ -20,9 +20,15 @@ void main() {
   group('formatWeekdayTime', () {
     test('prefixes the weekday', () {
       // 3 Jan 2027 is a Sunday.
-      expect(formatWeekdayTime(DateTime(2027, 1, 3, 19, 0)), 'Sun 3 Jan, 19:00');
+      expect(
+        formatWeekdayTime(DateTime(2027, 1, 3, 19, 0)),
+        'Sun 3 Jan, 19:00',
+      );
       // 4 Jan 2027 is a Monday.
-      expect(formatWeekdayTime(DateTime(2027, 1, 4, 9, 30)), 'Mon 4 Jan, 09:30');
+      expect(
+        formatWeekdayTime(DateTime(2027, 1, 4, 9, 30)),
+        'Mon 4 Jan, 09:30',
+      );
     });
   });
 
@@ -31,8 +37,14 @@ void main() {
       final now = DateTime.now();
       expect(formatAgo(now), 'just now');
       expect(formatAgo(now.subtract(const Duration(seconds: 45))), 'just now');
-      expect(formatAgo(now.subtract(const Duration(minutes: 20))), '20 min ago');
-      expect(formatAgo(now.subtract(const Duration(minutes: 59))), '59 min ago');
+      expect(
+        formatAgo(now.subtract(const Duration(minutes: 20))),
+        '20 min ago',
+      );
+      expect(
+        formatAgo(now.subtract(const Duration(minutes: 59))),
+        '59 min ago',
+      );
       expect(formatAgo(now.subtract(const Duration(hours: 3))), '3 h ago');
       expect(formatAgo(now.subtract(const Duration(hours: 25))), 'yesterday');
       expect(formatAgo(now.subtract(const Duration(days: 4))), '4 days ago');
@@ -46,8 +58,14 @@ void main() {
       expect(formatCountdown(today), 'today');
       expect(formatCountdown(today.add(const Duration(days: 1))), 'tomorrow');
       expect(formatCountdown(today.add(const Duration(days: 3))), 'in 3 days');
-      expect(formatCountdown(today.subtract(const Duration(days: 1))), 'passed');
-      expect(formatCountdown(today.subtract(const Duration(hours: 1))), 'passed');
+      expect(
+        formatCountdown(today.subtract(const Duration(days: 1))),
+        'passed',
+      );
+      expect(
+        formatCountdown(today.subtract(const Duration(hours: 1))),
+        'passed',
+      );
     });
   });
 

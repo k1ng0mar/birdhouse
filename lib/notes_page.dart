@@ -66,7 +66,9 @@ class _NotesPageState extends State<NotesPage> {
         if (!latest.mine) Feel.play(Sfx.chime);
       }
       // Being on this page is reading the partner's notes.
-      for (final note in newestFirst.where((n) => !n.mine && n.readAt == null)) {
+      for (final note in newestFirst.where(
+        (n) => !n.mine && n.readAt == null,
+      )) {
         unawaited(api.markNoteRead(note.id).then((_) {}, onError: (_) {}));
       }
     } catch (e) {
@@ -249,10 +251,7 @@ class _NotesPageState extends State<NotesPage> {
     // Newest at the bottom; reverse keeps the view pinned there as notes
     // arrive, the way any message thread behaves.
     final items = notes.reversed.toList();
-    final lastMine = notes.lastWhere(
-      (n) => n.mine,
-      orElse: () => notes.first,
-    );
+    final lastMine = notes.lastWhere((n) => n.mine, orElse: () => notes.first);
     return ListView.builder(
       controller: _scroll,
       reverse: true,
@@ -262,8 +261,7 @@ class _NotesPageState extends State<NotesPage> {
         final note = items[i];
         final older = i + 1 < items.length ? items[i + 1] : null;
         final newDay =
-            older == null ||
-            !_sameDay(older.createdAt, note.createdAt);
+            older == null || !_sameDay(older.createdAt, note.createdAt);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

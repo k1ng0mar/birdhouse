@@ -311,9 +311,7 @@ class GameLink extends ChangeNotifier {
     try {
       final g = await api.gameGet(id);
       final moved =
-          g.version != _version ||
-          g.status != _status ||
-          g.myTurn != _myTurn;
+          g.version != _version || g.status != _status || g.myTurn != _myTurn;
       if (moved) _adopt(g);
       if (moved || _logBehind) {
         _logBehind = false;

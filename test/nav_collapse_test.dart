@@ -8,12 +8,16 @@ import 'package:birdhouse/main.dart';
 /// must keep its height when the bar collapses. Guards the Align footer
 /// swallowing the whole scaffold (page vanished, icon sat mid-screen).
 void main() {
-  testWidgets('collapsed nav costs less room and keeps the page', (tester) async {
+  testWidgets('collapsed nav costs less room and keeps the page', (
+    tester,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(900, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
     await tester.pumpWidget(
-      MaterialApp(home: BirdhouseShell(onSignOut: ({bool everywhere = false}) {})),
+      MaterialApp(
+        home: BirdhouseShell(onSignOut: ({bool everywhere = false}) {}),
+      ),
     );
     await tester.pump(const Duration(milliseconds: 100));
 
@@ -25,11 +29,20 @@ void main() {
 
     final pageCollapsed = tester.getSize(find.byType(IndexedStack)).height;
 
-    expect(find.byType(FBottomNavigationBar), findsNothing,
-        reason: 'the full bar should be replaced by the collapsed icon');
-    expect(pageCollapsed, greaterThan(0),
-        reason: 'the page must not disappear when the bar collapses');
-    expect(pageCollapsed, greaterThan(pageFull),
-        reason: 'the collapsed bar must leave the page more room, not less');
+    expect(
+      find.byType(FBottomNavigationBar),
+      findsNothing,
+      reason: 'the full bar should be replaced by the collapsed icon',
+    );
+    expect(
+      pageCollapsed,
+      greaterThan(0),
+      reason: 'the page must not disappear when the bar collapses',
+    );
+    expect(
+      pageCollapsed,
+      greaterThan(pageFull),
+      reason: 'the collapsed bar must leave the page more room, not less',
+    );
   });
 }

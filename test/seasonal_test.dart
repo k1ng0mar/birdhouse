@@ -2,7 +2,12 @@ import 'package:birdhouse/seasonal.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // The spec's four door kinds, counted in adventDoors below.
-const _specKinds = {'Mini quiz', 'Small gesture', 'Date idea', 'Game challenge'};
+const _specKinds = {
+  'Mini quiz',
+  'Small gesture',
+  'Date idea',
+  'Game challenge',
+};
 
 void main() {
   group('adventDoors', () {

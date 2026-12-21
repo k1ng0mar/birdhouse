@@ -445,7 +445,10 @@ class _StudioButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[Icon(icon, size: 18, color: colors.foreground), const SizedBox(width: 6)],
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: colors.foreground),
+              const SizedBox(width: 6),
+            ],
             Container(
               padding: filled
                   ? const EdgeInsets.symmetric(horizontal: 16, vertical: 8)

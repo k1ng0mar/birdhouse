@@ -333,19 +333,16 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
     if (before.phase != now.phase) {
       if (now.phase == 'playing') Feel.play(Sfx.confirm);
       if (now.phase == 'round_result') {
-        final chaserWon =
-            (now.result?['winner_role'] as String?) == 'chaser';
+        final chaserWon = (now.result?['winner_role'] as String?) == 'chaser';
         Feel.play(chaserWon == !_iRun ? Sfx.chime : Sfx.lose);
       }
       if (now.phase == 'finished') {
-        final chaserWon =
-            (now.result?['winner_role'] as String?) == 'chaser';
+        final chaserWon = (now.result?['winner_role'] as String?) == 'chaser';
         Feel.play(chaserWon != _iRun ? Sfx.win : Sfx.lose);
       }
     }
     if (now.phase == 'countdown' &&
-        (now.countdownMs / 1000).ceil() !=
-            (before.countdownMs / 1000).ceil()) {
+        (now.countdownMs / 1000).ceil() != (before.countdownMs / 1000).ceil()) {
       Feel.play(Sfx.tick);
     }
     if (now.orbsLeft.length < before.orbsLeft.length) {

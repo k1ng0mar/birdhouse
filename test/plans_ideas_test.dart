@@ -15,7 +15,9 @@ const _ideas = [
 ];
 
 void main() {
-  testWidgets('without a server the deck browses and casts no votes', (tester) async {
+  testWidgets('without a server the deck browses and casts no votes', (
+    tester,
+  ) async {
     addTearDown(tester.view.reset);
     // One screen tall, so the deck and its buttons are all hit-testable.
     tester.view.physicalSize = const Size(1080, 2200);
@@ -24,10 +26,8 @@ void main() {
     // Same shell as main.dart: material_ui's MaterialApp, then FTheme.
     await tester.pumpWidget(
       MaterialApp(
-        builder: (context, child) => FTheme(
-          data: Nest.themeData(Brightness.light),
-          child: child!,
-        ),
+        builder: (context, child) =>
+            FTheme(data: Nest.themeData(Brightness.light), child: child!),
         home: const PlansPage(),
       ),
     );

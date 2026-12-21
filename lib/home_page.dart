@@ -636,12 +636,7 @@ class _SparkCard extends StatelessWidget {
         children: [
           Text(
             'Daily Spark',
-            style: Nest.display(
-              19,
-              24,
-              FontWeight.w800,
-              color: Nest.n0,
-            ),
+            style: Nest.display(19, 24, FontWeight.w800, color: Nest.n0),
           ),
           const SizedBox(height: 10),
           Text(
