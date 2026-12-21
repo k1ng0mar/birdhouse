@@ -42,10 +42,12 @@ class Eco extends ChangeNotifier {
     final gen = ++_gen;
     loading = true;
     try {
-      final s = await api.economy();
-      final l = await api.ledger();
-      final shop = await api.shop();
-      final p = await api.promises();
+      final (s, l, shop, p) = await (
+        api.economy(),
+        api.ledger(),
+        api.shop(),
+        api.promises(),
+      ).wait;
       if (gen != _gen) return;
       summary = s;
       ledger = l;

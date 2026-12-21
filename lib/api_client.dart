@@ -1866,6 +1866,9 @@ class BirdhouseApi {
         await channel.ready;
         _socket = channel;
         refreshed = false;
+        // Listeners that keep state catch up on what they missed while
+        // the socket was down.
+        controller.add({'type': 'connected'});
         _ping?.cancel();
         _ping = Timer.periodic(const Duration(seconds: 60), (_) {
           _socket?.sink.add(jsonEncode({'type': 'ping'}));

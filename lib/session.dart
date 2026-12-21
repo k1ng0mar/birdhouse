@@ -11,6 +11,7 @@ import 'api_client.dart';
 import 'economy.dart';
 import 'format.dart';
 import 'games/game_link.dart';
+import 'live.dart';
 import 'location.dart';
 import 'push.dart';
 import 'widget_bridge.dart';
@@ -169,32 +170,60 @@ abstract final class Session {
     return me;
   }
 
-  /// Refresh the day count, presence and names, then republish the widgets.
-  /// Cheap enough to call on resume or pull-to-refresh; failures are
-  /// ignored on purpose.
+  /// Pull-to-refresh and resume: the day count, names and coins come back
+  /// first and the screens reload; the slow parts (a GPS fix, the
+  /// timezone write, widget images) carry on in the background so the
+  /// spinner never waits on them. Failures are ignored on purpose.
   static Future<void> refresh() async {
     if (!api.configured) {
       revision.value++;
       return;
     }
-    try {
-      final me = await api.me();
-      Couple.apply(me);
-      if (me.paired) {
+    final paired = await _readMe();
+    revision.value++;
+    if (paired == true) {
+      unawaited(() async {
         await syncTimezone();
         await LocationService.pushNow();
-        await eco.refresh();
         await publishWidgets();
-      } else {
-        // The partner unlinked the house: clear the home-screen widgets
-        // and cached coins so none of the shared data stays on this phone.
-        eco.clear();
-        await WidgetBridge.clear();
-      }
-    } catch (_) {
-      // Keep what we have: the shell is already showing real values.
+      }());
+    } else if (paired == false) {
+      // The partner unlinked the house: clear the home-screen widgets
+      // and cached coins so none of the shared data stays on this phone.
+      eco.clear();
+      Live.stop();
+      unawaited(WidgetBridge.clear());
+    }
+  }
+
+  /// The live-update path: reads only, never writes, so a partner's
+  /// change cannot bounce back as another change.
+  static Future<void> refreshQuiet() async {
+    if (!api.configured) return;
+    final paired = await _readMe();
+    if (paired == false) {
+      eco.clear();
+      Live.stop();
     }
     revision.value++;
+  }
+
+  /// /v1/me and the coins side by side. Null when the server could not be
+  /// read: keep what we have, the shell is already showing real values.
+  static Future<bool?> _readMe() async {
+    try {
+      final results = await Future.wait<Object?>([
+        api.me(),
+        if (Couple.paired) eco.refresh(),
+      ]);
+      final me = results.first as Me;
+      final wasPaired = Couple.paired;
+      Couple.apply(me);
+      if (me.paired && !wasPaired) await eco.refresh();
+      return me.paired;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Downloads a presigned image into app-private storage for the widgets.
@@ -364,6 +393,7 @@ abstract final class Session {
     }
     Couple.reset();
     eco.clear();
+    Live.stop();
     GameLink.closeAll();
     revision.value++;
   }

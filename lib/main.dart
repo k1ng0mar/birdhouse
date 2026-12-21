@@ -9,8 +9,10 @@ import 'api_client.dart';
 import 'app_config.dart';
 import 'auth_pages.dart';
 import 'draw_page.dart';
+import 'feel.dart';
 import 'games/games_page.dart';
 import 'home_page.dart';
+import 'live.dart';
 import 'plans_page.dart';
 import 'profile_page.dart';
 import 'push.dart';
@@ -21,6 +23,7 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Session.loadSettings();
+  await Feel.load();
   await Advent.load();
   runApp(const BirdhouseApp());
 }
@@ -115,6 +118,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     // Taps on a home-screen widget while the app is already running.
     if (_android) _widgetSub = HomeWidget.widgetClicked.listen(_openWidget);
     // Push: init and route taps; register the token if it was granted.
+    Live.start();
     if (api.configured) {
       PushService.onOpen = _openPush;
       unawaited(PushService.init());
@@ -126,6 +130,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   void dispose() {
     _widgetSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    Live.stop();
     _idleTimer?.cancel();
     super.dispose();
   }
@@ -133,7 +138,13 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // The partner may have answered, sent a note or booked a plan meanwhile.
-    if (state == AppLifecycleState.resumed) unawaited(Session.refresh());
+    // While away, push is the wake-up; the socket is for an open app.
+    if (state == AppLifecycleState.resumed) {
+      Live.start();
+      unawaited(Session.refresh());
+    } else if (state == AppLifecycleState.paused) {
+      Live.stop();
+    }
   }
 
   void _goTo(int tab) {
