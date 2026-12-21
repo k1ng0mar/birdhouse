@@ -93,14 +93,26 @@ class _GameShellState extends State<GameShell> {
 
   void _say(String message) => showToast(context, message);
 
+  @override
+  void initState() {
+    super.initState();
+    // Every board is played together: a fresh board invites the partner
+    // as it opens, the way any multiplayer game seats its second player.
+    if (widget.link == null && widget.onLink != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.link == null) unawaited(widget.onLink!());
+      });
+    }
+  }
+
   Future<void> _menu() async {
     final link = widget.link;
     final action = await showGameMenu(
       context,
       muted: _muted,
-      passTurn: link == null,
-      resign: link == null || link.active,
-      link: link == null && widget.onLink != null,
+      passTurn: false,
+      resign: link != null && link.active,
+      link: false,
       cancel: link != null && link.invited,
     );
     if (!mounted || action == null) return;

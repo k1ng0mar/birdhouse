@@ -415,10 +415,28 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   void _open(Widget page) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
 
+  /// A tile goes back into the game of that kind already under way, or
+  /// opens a fresh board that invites the partner as it opens.
+  Future<void> _start(_Game game) async {
+    final open = [
+      ..._opens,
+      ..._invites,
+    ].where((g) => g.kind == game.kind).firstOrNull;
+    if (open == null) {
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => game.page()));
+      if (mounted) unawaited(_refresh());
+    } else if (open.status == 'invited' && !open.mine) {
+      await _accept(open);
+    } else {
+      await _openGame(open);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    final twoPhone = _games.where((g) => g.twoPhones).length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(0, 16, 0, 32),
       children: [
@@ -488,13 +506,11 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
               for (final game in _games)
                 _Tile(
                   name: game.name,
-                  sublabel: game.twoPhones
-                      ? '${game.mode} · two phones'
-                      : '${game.mode} · pass and play',
+                  sublabel: game.mode,
                   tone: game.tone,
                   icon: game.icon,
                   glyph: game.glyph,
-                  onTap: () => _open(game.page()),
+                  onTap: () => _start(game),
                 ),
             ],
           ),
@@ -524,25 +540,6 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
             ),
           ),
         ],
-        const SizedBox(height: 18),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Text(
-            twoPhone == _games.length
-                ? 'All ${_games.length} games play across two phones, or '
-                      'pass one phone between you.'
-                : '$twoPhone of ${_games.length} games play across two '
-                      'phones. The other ${_games.length - twoPhone} are '
-                      'pass and play on one phone.',
-            textAlign: TextAlign.center,
-            style: Nest.ui(
-              13,
-              18,
-              FontWeight.w500,
-              color: colors.mutedForeground,
-            ),
-          ),
-        ),
       ],
     );
   }
