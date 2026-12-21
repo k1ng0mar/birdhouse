@@ -150,6 +150,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   void _goTo(int tab) {
     if (!mounted) return;
+    if (tab != _tab) Feel.buzz(Buzz.tick);
     setState(() => _tab = tab);
   }
 
@@ -218,10 +219,8 @@ class _BirdhouseShellState extends State<BirdhouseShell>
         children: [
           FScaffold(
             childPad: false,
-            footer: _chromeHidden
+            footer: _chromeHidden || _navTucked
                 ? null
-                : _navTucked
-                ? _tuckedButton(colors)
                 : FBottomNavigationBar(
                     index: _tab,
                     onChange: _goTo,
@@ -251,38 +250,41 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             const Positioned.fill(
               child: IgnorePointer(child: Snowfall()),
             ),
+          // Collapsed, the bar is one floating icon over the page: no
+          // footer strip, no border line, no label.
+          if (_navTucked && !_chromeHidden) _tuckedButton(colors),
         ],
       ),
     );
   }
 
-  /// Slim strip carrying only the active icon, so an unused bar costs less
-  /// room than the full one. heightFactor keeps Align from expanding to the
-  /// whole footer: the footer is laid out with a finite height, so a null
-  /// factor means "take every pixel", which starves the page of height.
+  /// The collapsed bar: the active tab's icon alone, floating where that
+  /// tab sits in the full bar. A tap brings the full bar back.
   Widget _tuckedButton(FColors colors) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: MediaQuery.of(context).viewPadding.bottom + 12,
       child: Align(
         alignment: Alignment(-1 + _tab * 0.5, 0),
         heightFactor: 1,
-        child: GestureDetector(
-          onTap: _wake,
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colors.foreground,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: colors.foreground.withValues(alpha: 0.25),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
+        child: Semantics(
+          button: true,
+          label: 'Show navigation',
+          child: GestureDetector(
+            onTap: () {
+              Feel.buzz(Buzz.tick);
+              _wake();
+            },
+            child: Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: colors.foreground,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(_icons[_tab], color: colors.background, size: 26),
             ),
-            child: Icon(_icons[_tab], color: colors.background, size: 22),
           ),
         ),
       ),
