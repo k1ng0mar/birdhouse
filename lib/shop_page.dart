@@ -5,6 +5,7 @@ import 'api_client.dart';
 import 'economy.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// Love Coins shop: Pip's wardrobe and habitats, widget looks, promises
@@ -69,53 +70,47 @@ class _ShopPageState extends State<ShopPage> {
     final title = TextEditingController();
     final description = TextEditingController();
     final price = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New custom reward'),
-        content: SingleChildScrollView(
+    final ok = await showAppSheet<bool>(
+      context,
+      builder: (context) => SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
+              const SheetHeader('New custom reward'),
+              const SizedBox(height: 16),
+              AppTextField(
                 controller: title,
+                hint: 'What are you promising?',
                 autofocus: true,
                 maxLength: 200,
-                decoration: const InputDecoration(
-                  hintText: 'What are you promising?',
-                  counterText: '',
-                ),
               ),
-              TextField(
+              const SizedBox(height: 10),
+              AppTextField(
                 controller: description,
+                hint: 'Details (optional)',
                 maxLength: 1000,
                 maxLines: 3,
-                decoration: const InputDecoration(
-                  hintText: 'Details (optional)',
-                  counterText: '',
-                ),
               ),
-              TextField(
+              const SizedBox(height: 10),
+              AppTextField(
                 controller: price,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  hintText: 'Price (10 to ${eco.customMax})',
-                ),
+                hint: 'Price (10 to ${eco.customMax})',
+                keyboard: TextInputType.number,
+              ),
+              const SizedBox(height: 16),
+              AppButton('Create', onTap: () => Navigator.of(context).pop(true)),
+              const SizedBox(height: 10),
+              AppButton(
+                'Cancel',
+                primary: false,
+                onTap: () => Navigator.of(context).pop(false),
               ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Create'),
-          ),
-        ],
       ),
     );
     if (ok != true || !mounted) return;
@@ -135,24 +130,13 @@ class _ShopPageState extends State<ShopPage> {
   }
 
   Future<void> _confirmDeactivate(CustomReward reward) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove this reward?'),
-        content: const Text('It disappears from the shop for both of you.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    final ok = await confirmSheet(
+      context,
+      title: 'Remove this reward?',
+      body: 'It disappears from the shop for both of you.',
+      confirm: 'Remove',
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     await _run(() => eco.deactivateCustom(reward.id), 'Reward removed.');
   }
 
@@ -206,7 +190,8 @@ class _ShopPageState extends State<ShopPage> {
                 Text(
                   s == null
                       ? 'Loading your coins…'
-                      : 'You have ${s.coinsYou} coins · house jar ${s.coinsHouse}',
+                      : 'You have ${s.coinsYou} coins, and the house jar '
+                            'has ${s.coinsHouse}.',
                   style: Nest.ui(
                     15,
                     20,
@@ -319,7 +304,7 @@ class _ShopPageState extends State<ShopPage> {
               ),
             if (category == 'pip' && !item.owned) ...[
               _pill(
-                label: 'Buy · ${item.price}',
+                label: 'Buy for ${item.price} coins',
                 onTap: coinsYou >= item.price
                     ? () => _buy(item, target: 'house')
                     : null,
@@ -337,7 +322,7 @@ class _ShopPageState extends State<ShopPage> {
               _pill(label: 'Owned', onTap: null, colors: colors),
             if (category == 'look' && !item.owned) ...[
               _pill(
-                label: 'Buy · ${item.price}',
+                label: 'Buy for ${item.price} coins',
                 onTap: coinsYou >= item.price
                     ? () => _buy(item, target: 'me')
                     : null,
@@ -353,7 +338,7 @@ class _ShopPageState extends State<ShopPage> {
             ],
             if (category == 'promise')
               _pill(
-                label: 'Gift to ${Couple.partnerName} · ${item.price}',
+                label: 'Gift to ${Couple.partnerName} for ${item.price} coins',
                 onTap: coinsYou >= item.price
                     ? () => _buy(item, target: 'partner')
                     : null,
@@ -448,13 +433,14 @@ class _ShopPageState extends State<ShopPage> {
                   spacing: 8,
                   children: [
                     if (reward.mine)
-                      TextButton(
-                        onPressed: () => _confirmDeactivate(reward),
-                        child: const Text('Remove'),
+                      _pill(
+                        label: 'Remove',
+                        onTap: () => _confirmDeactivate(reward),
+                        colors: colors,
                       )
                     else
                       _pill(
-                        label: 'Gift · ${reward.price}',
+                        label: 'Gift for ${reward.price} coins',
                         onTap: coinsYou >= reward.price
                             ? () => _run(
                                 () => eco.buyCustom(reward.id),

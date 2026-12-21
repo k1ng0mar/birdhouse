@@ -649,7 +649,7 @@ class _TimeBodyState extends State<_TimeBody> {
             height: 200,
             child: FTimePicker(
               hour24: MediaQuery.of(context).alwaysUse24HourFormat,
-              minuteInterval: 5,
+              minuteInterval: 1,
               control: FTimePickerControl.managed(
                 initial: _time,
                 onChange: (t) {

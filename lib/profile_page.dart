@@ -5,12 +5,14 @@ import 'package:forui/forui.dart';
 
 import 'api_client.dart';
 import 'coins_page.dart';
+import 'feel.dart';
 import 'format.dart';
 import 'location.dart';
 import 'pip_page.dart';
 import 'push.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widget_studio.dart';
 import 'widgets.dart';
 
@@ -126,11 +128,12 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final initial = Couple.anniversary != null
         ? DateTime.tryParse(Couple.anniversary!) ?? now
         : Couple.sinceDate ?? now;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial.isAfter(now) ? now : initial,
-      firstDate: DateTime(now.year - 60),
-      lastDate: now,
+    final picked = await pickDateSheet(
+      context,
+      title: 'Anniversary',
+      initial: initial.isAfter(now) ? now : initial,
+      first: DateTime(now.year - 60),
+      last: now,
     );
     if (picked == null || !mounted) return;
     try {
@@ -190,101 +193,70 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     required String body,
     String hint = 'Password',
   }) async {
-    final controller = TextEditingController();
-    final value = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(body),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              obscureText: true,
-              autofocus: true,
-              decoration: InputDecoration(hintText: hint),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text),
-            child: const Text('Continue'),
-          ),
-        ],
-      ),
+    final value = await promptSheet(
+      context,
+      title: title,
+      body: body,
+      hint: hint,
+      action: 'Continue',
+      obscure: true,
     );
     if (value == null || value.isEmpty) return null;
     return value;
   }
 
   Future<void> _showCode(String title, String code) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Column(
+    await showAppSheet<void>(
+      context,
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            SheetHeader(title),
+            const SizedBox(height: 16),
             SelectableText(code, style: Nest.display(24, 30, FontWeight.w800)),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Shown once. Save it somewhere safe: with no email reset, this '
               'code is the only way back into your house.',
+              style: Nest.ui(
+                15,
+                21,
+                FontWeight.w500,
+                color: context.theme.colors.mutedForeground,
+              ),
+            ),
+            const SizedBox(height: 22),
+            AppButton(
+              'Copy and close',
+              onTap: () async {
+                await Clipboard.setData(ClipboardData(text: code));
+                if (context.mounted) Navigator.of(context).pop();
+              },
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: code));
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: const Text('Copy and close'),
-          ),
-        ],
       ),
     );
   }
 
   Future<void> _confirmUnlink() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Unlink partner?'),
-        content: const Text(
+    final ok = await confirmSheet(
+      context,
+      title: 'Unlink partner?',
+      body:
           'This ends the house for both of you and deletes everything you '
           'share in it: notes, plans, drawings, photos, memories, the bucket '
           'list and the game history. Your day count and streak start fresh '
           'if you pair again.\n\n'
           'Both accounts stay, and either of you can create or join a new '
           'house afterwards.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: context.theme.colors.destructive,
-              foregroundColor: context.theme.colors.destructiveForeground,
-            ),
-            child: const Text('Unlink'),
-          ),
-        ],
-      ),
+      confirm: 'Unlink',
+      destructive: true,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     try {
       await Session.unlink();
       if (mounted) widget.onSignOut();
@@ -297,20 +269,28 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   Future<void> _confirmDeleteAccount() async {
     if (Couple.paired) {
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Delete account?'),
-          content: const Text(
-            'Unlink your partner first. Deleting the account while paired '
-            'would erase your partner\'s house too.',
+      await showAppSheet<void>(
+        context,
+        builder: (context) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SheetHeader(
+                'Delete account?',
+                body:
+                    'Unlink your partner first. Deleting the account while '
+                    'paired would erase your partner\'s house too.',
+              ),
+              const SizedBox(height: 22),
+              AppButton(
+                'Close',
+                primary: false,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
-            ),
-          ],
         ),
       );
       return;
@@ -333,32 +313,45 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   }
 
   Future<void> _confirmSignOut() async {
-    final choice = await showDialog<_SignOutChoice>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text(
-          'The home-screen widgets go back to their setup placeholder and '
-          'this phone forgets the session. Your house, notes, drawings and '
-          'streak stay on the server, waiting for you to sign in again.\n\n'
-          'Everywhere also signs out every other phone using this account.',
+    final choice = await showAppSheet<_SignOutChoice>(
+      context,
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SheetHeader(
+              'Sign out?',
+              body:
+                  'The home-screen widgets go back to their setup placeholder '
+                  'and this phone forgets the session. Your house, notes, '
+                  'drawings and streak stay on the server, waiting for you '
+                  'to sign in again.\n\n'
+                  'Everywhere also signs out every other phone using this '
+                  'account.',
+            ),
+            const SizedBox(height: 22),
+            AppButton(
+              'Sign out',
+              onTap: () => Navigator.of(context).pop(_SignOutChoice.thisPhone),
+            ),
+            const SizedBox(height: 10),
+            AppButton(
+              'Everywhere',
+              primary: false,
+              onTap: api.configured
+                  ? () => Navigator.of(context).pop(_SignOutChoice.everywhere)
+                  : null,
+            ),
+            const SizedBox(height: 10),
+            AppButton(
+              'Cancel',
+              primary: false,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: api.configured
-                ? () => Navigator.pop(context, _SignOutChoice.everywhere)
-                : null,
-            child: const Text('Everywhere'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, _SignOutChoice.thisPhone),
-            child: const Text('Sign out'),
-          ),
-        ],
       ),
     );
     if (choice == null) return;
@@ -369,16 +362,18 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final km = _distanceKm ?? await LocationService.distanceKm();
     if (mounted) setState(() => _distanceKm = km);
     if (!mounted) return;
-    await showDialog<void>(
-      context: context,
+    await showAppSheet<void>(
+      context,
       builder: (context) {
         final colors = context.theme.colors;
-        return AlertDialog(
-          title: Text(Couple.partnerName),
-          content: Column(
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              SheetHeader(Couple.partnerName),
+              const SizedBox(height: 16),
               Text(
                 Couple.partnerOnline
                     ? 'Online now'
@@ -404,14 +399,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   color: colors.mutedForeground,
                 ),
               ),
+              const SizedBox(height: 22),
+              AppButton(
+                'Close',
+                primary: false,
+                onTap: () => Navigator.of(context).pop(),
+              ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
-            ),
-          ],
         );
       },
     );
@@ -492,8 +487,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Together since ${Couple.togetherSince} · '
-                    '${Couple.daysTogether} days',
+                    '${Couple.daysTogether} days together, since '
+                    '${Couple.togetherSince}',
                     style: Nest.ui(
                       15,
                       20,
@@ -619,6 +614,22 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           trailing: _Toggle(
             value: _notifications,
             onChanged: configured ? _setNotifications : null,
+          ),
+        ),
+        _Row(
+          label: 'Sound',
+          trailing: ValueListenableBuilder<bool>(
+            valueListenable: Feel.sound,
+            builder: (context, value, _) =>
+                _Toggle(value: value, onChanged: (on) => Feel.setSound(on)),
+          ),
+        ),
+        _Row(
+          label: 'Haptics',
+          trailing: ValueListenableBuilder<bool>(
+            valueListenable: Feel.haptics,
+            builder: (context, value, _) =>
+                _Toggle(value: value, onChanged: (on) => Feel.setHaptics(on)),
           ),
         ),
         _Row(
@@ -777,17 +788,43 @@ class _Toggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
-    return Material(
-      type: MaterialType.transparency,
-      child: Switch(
-        value: value,
-        onChanged: onChanged,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        activeThumbColor: colors.background,
-        activeTrackColor: colors.foreground,
-        inactiveThumbColor: colors.background,
-        inactiveTrackColor: colors.mutedForeground,
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+    final enabled = onChanged != null;
+    return Semantics(
+      toggled: value,
+      enabled: enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? () => onChanged!(!value) : null,
+        child: SizedBox(
+          width: 56,
+          height: 44,
+          child: Center(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 150),
+              opacity: enabled ? 1 : 0.45,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                width: 50,
+                height: 30,
+                padding: const EdgeInsets.all(3),
+                alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+                decoration: BoxDecoration(
+                  color: value ? colors.foreground : colors.mutedForeground,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: colors.background,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -7,6 +7,7 @@ import 'promises_page.dart';
 import 'session.dart';
 import 'shop_page.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// Love Coins: balances, the three levels (you, partner, Pip), the weekly
@@ -30,39 +31,15 @@ class _CoinsPageState extends State<CoinsPage> {
   Future<void> _moveToJar() async {
     final summary = eco.summary;
     if (summary == null) return;
-    final controller = TextEditingController();
-    final raw = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Move coins to the jar'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'You have ${summary.coinsYou} coins. Coins in the house jar '
-              'are spent on Pip and the things you both share.',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(hintText: 'Amount'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Move'),
-          ),
-        ],
-      ),
+    final raw = await promptSheet(
+      context,
+      title: 'Move coins to the jar',
+      body:
+          'You have ${summary.coinsYou} coins. Coins in the house jar '
+          'are spent on Pip and the things you both share.',
+      hint: 'Amount',
+      action: 'Move',
+      keyboard: TextInputType.number,
     );
     final amount = int.tryParse(raw ?? '');
     if (amount == null || amount <= 0 || !mounted) return;
@@ -131,7 +108,7 @@ class _CoinsPageState extends State<CoinsPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Earned by showing up together. Spent on Pip, looks and '
+                    'Earned by showing up together, and spent on Pip, looks and '
                     'promises for each other.',
                     style: Nest.ui(
                       15,
@@ -265,20 +242,20 @@ class _CoinsPageState extends State<CoinsPage> {
                     ),
                     const SizedBox(height: 12),
                     _LevelCard(
-                      eyebrow: 'YOUR AFFECTION',
+                      label: 'Your affection',
                       level: s.you,
                       dot: Nest.partnerA(context),
                     ),
                     const SizedBox(height: 10),
                     _LevelCard(
-                      eyebrow: 'PARTNER\'S AFFECTION',
+                      label: 'Partner\'s affection',
                       level: s.partner,
                       dot: Nest.partnerB(context),
                       name: Couple.partnerName,
                     ),
                     const SizedBox(height: 10),
                     _LevelCard(
-                      eyebrow: 'PIP · HOUSE LEVEL',
+                      label: 'Pip\'s house level',
                       level: s.pip,
                       dot: Nest.citron,
                     ),
@@ -413,8 +390,8 @@ class _CoinsPageState extends State<CoinsPage> {
                                     ),
                                     Text(
                                       e.house
-                                          ? 'House jar · ${e.day}'
-                                          : '${e.mine ? Couple.selfName : Couple.partnerName} · ${e.day}',
+                                          ? 'House jar on ${e.day}'
+                                          : '${e.mine ? Couple.selfName : Couple.partnerName} on ${e.day}',
                                       style: Nest.ui(
                                         13,
                                         17,
@@ -553,13 +530,13 @@ class _ActionPill extends StatelessWidget {
 }
 
 class _LevelCard extends StatelessWidget {
-  final String eyebrow;
+  final String label;
   final EcoLevel level;
   final Color dot;
   final String? name;
 
   const _LevelCard({
-    required this.eyebrow,
+    required this.label,
     required this.level,
     required this.dot,
     this.name,
@@ -587,13 +564,13 @@ class _LevelCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  eyebrow,
+                  label,
                   style: Nest.ui(
-                    12,
-                    16,
-                    FontWeight.w700,
+                    13,
+                    17,
+                    FontWeight.w600,
                     color: colors.mutedForeground,
-                  ).copyWith(letterSpacing: 1.1),
+                  ),
                 ),
               ),
               if (name != null)
@@ -650,7 +627,7 @@ class _LevelCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            '${level.intoLevel} / ${level.xpForNext} XP · '
+            '${level.intoLevel} of ${level.xpForNext} XP. '
             '${level.xpForNext - level.intoLevel} XP to Level '
             '${level.level + 1}',
             style: Nest.ui(

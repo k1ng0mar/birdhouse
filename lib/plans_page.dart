@@ -98,7 +98,7 @@ class _PlansPageState extends State<PlansPage> {
     }
   }
 
-  Future<bool> _guard(Future<void> Function() action) async {
+  Future<bool> _guard(Future<void> Function() action, {Sfx? success}) async {
     if (_busy) return false;
     setState(() {
       _busy = true;
@@ -106,9 +106,11 @@ class _PlansPageState extends State<PlansPage> {
     });
     try {
       await action();
+      if (success != null) Feel.play(success);
       await _load();
       return true;
     } catch (e) {
+      Feel.play(Sfx.error);
       if (mounted) {
         setState(
           () =>
@@ -122,9 +124,9 @@ class _PlansPageState extends State<PlansPage> {
   }
 
   Future<void> _addPlan() async {
-    final draft = await showDialog<Object>(
-      context: context,
-      builder: (_) => const _PlanDialog(),
+    final draft = await showAppSheet<Object>(
+      context,
+      builder: (_) => const _PlanSheet(),
     );
     if (draft is! _PlanDraft || !mounted) return;
     await _guard(() async {
@@ -135,13 +137,13 @@ class _PlansPageState extends State<PlansPage> {
         startsAt: draft.startsAt,
       );
       await Session.publishWidgets();
-    });
+    }, success: Sfx.confirm);
   }
 
   Future<void> _editPlan(Plan plan) async {
-    final result = await showDialog<Object>(
-      context: context,
-      builder: (_) => _PlanDialog(plan: plan),
+    final result = await showAppSheet<Object>(
+      context,
+      builder: (_) => _PlanSheet(plan: plan),
     );
     if (result == null || !mounted) return;
     if (result == 'delete') {
@@ -162,13 +164,13 @@ class _PlansPageState extends State<PlansPage> {
         status: result.status,
       );
       await Session.publishWidgets();
-    });
+    }, success: Sfx.confirm);
   }
 
   Future<void> _addBucketItem() async {
-    final draft = await showDialog<_BucketDraft>(
-      context: context,
-      builder: (_) => const _BucketDialog(),
+    final draft = await showAppSheet<_BucketDraft>(
+      context,
+      builder: (_) => const _BucketSheet(),
     );
     if (draft == null || !mounted) return;
     await _guard(() async {
@@ -176,10 +178,11 @@ class _PlansPageState extends State<PlansPage> {
         title: draft.title,
         targetDate: draft.targetDate,
       );
-    });
+    }, success: Sfx.confirm);
   }
 
   Future<void> _toggleBucket(BucketItem item) async {
+    Feel.play(Sfx.toggle);
     await _guard(() async {
       await api.replaceBucketItem(
         item.id,
@@ -196,9 +199,9 @@ class _PlansPageState extends State<PlansPage> {
   }
 
   Future<void> _addMemory() async {
-    final draft = await showDialog<_MemoryDraft>(
-      context: context,
-      builder: (_) => const _MemoryDialog(),
+    final draft = await showAppSheet<_MemoryDraft>(
+      context,
+      builder: (_) => const _MemorySheet(),
     );
     if (draft == null || !mounted) return;
     await _guard(() async {
@@ -222,13 +225,13 @@ class _PlansPageState extends State<PlansPage> {
         rethrow;
       }
       await Session.publishWidgets();
-    });
+    }, success: Sfx.confirm);
   }
 
   Future<void> _editMemory(MemoryItem memory) async {
-    final draft = await showDialog<_MemoryDraft>(
-      context: context,
-      builder: (_) => _MemoryDialog(memory: memory),
+    final draft = await showAppSheet<_MemoryDraft>(
+      context,
+      builder: (_) => _MemorySheet(memory: memory),
     );
     if (draft == null || !mounted) return;
     await _guard(() async {
@@ -258,26 +261,16 @@ class _PlansPageState extends State<PlansPage> {
         rethrow;
       }
       await Session.publishWidgets();
-    });
+    }, success: Sfx.confirm);
   }
 
   Future<void> _deleteMemory(MemoryItem memory) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete this memory?'),
-        content: const Text('The entry goes for both of you.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final ok = await confirmSheet(
+      context,
+      title: 'Delete this memory?',
+      body: 'The entry goes for both of you.',
+      confirm: 'Delete',
+      destructive: true,
     );
     if (ok != true || !mounted) return;
     await _guard(() async {
@@ -313,6 +306,7 @@ class _PlansPageState extends State<PlansPage> {
           if (e.code != 'offline' || attempt == 2) {
             if (mounted) {
               setState(() => _decided.remove(idea));
+              Feel.play(Sfx.error);
               showToast(context, 'That vote did not go through. ${e.message}');
             }
             return;
@@ -326,7 +320,7 @@ class _PlansPageState extends State<PlansPage> {
   /// A match made before the server added matches itself.
   Future<void> _addIdeaToBucket(String title) => _guard(() async {
     await api.createBucketItem(title: title);
-  });
+  }, success: Sfx.confirm);
 
   /// New ideas written for this house by the server's AI.
   Future<void> _moreIdeas() async {
@@ -340,6 +334,7 @@ class _PlansPageState extends State<PlansPage> {
       Feel.play(Sfx.chime);
     } on ApiException catch (e) {
       if (mounted) {
+        Feel.play(Sfx.error);
         showToast(
           context,
           e.code == 'too_many'
@@ -1006,7 +1001,7 @@ class _SectionHeader extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Text(
-                '$actionLabel →',
+                '$actionLabel',
                 style: Nest.ui(
                   14,
                   18,
@@ -1064,16 +1059,6 @@ class _NextPlanCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'OUR NEXT DATE',
-                    style: Nest.ui(
-                      12,
-                      16,
-                      FontWeight.w700,
-                      color: colors.mutedForeground,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
                     p?.title ?? 'No plan yet',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -1088,7 +1073,8 @@ class _NextPlanCard extends StatelessWidget {
                   Text(
                     p == null
                         ? 'Tap to add one'
-                        : '${formatWeekdayTime(p.startsAt!)} · ${formatCountdown(p.startsAt!)}',
+                        : 'Your next date is '
+                              '${formatWeekdayTime(p.startsAt!)}.',
                     style: Nest.ui(
                       14,
                       19,
@@ -1096,6 +1082,18 @@ class _NextPlanCard extends StatelessWidget {
                       color: colors.mutedForeground,
                     ),
                   ),
+                  if (p != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      formatCountdown(p.startsAt!),
+                      style: Nest.ui(
+                        14,
+                        19,
+                        FontWeight.w600,
+                        color: colors.mutedForeground,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1163,7 +1161,7 @@ class _PlanRow extends StatelessWidget {
                       if (plan.location != null && plan.location!.isNotEmpty)
                         plan.location!,
                       if (done) 'done' else if (cancelled) 'cancelled',
-                    ].join(' · '),
+                    ].join('\n'),
                     style: Nest.ui(
                       13,
                       18,
@@ -1446,15 +1444,15 @@ class _PlanDraft {
   });
 }
 
-class _PlanDialog extends StatefulWidget {
+class _PlanSheet extends StatefulWidget {
   final Plan? plan;
-  const _PlanDialog({this.plan});
+  const _PlanSheet({this.plan});
 
   @override
-  State<_PlanDialog> createState() => _PlanDialogState();
+  State<_PlanSheet> createState() => _PlanSheetState();
 }
 
-class _PlanDialogState extends State<_PlanDialog> {
+class _PlanSheetState extends State<_PlanSheet> {
   late final TextEditingController _title = TextEditingController(
     text: widget.plan?.title ?? '',
   );
@@ -1476,16 +1474,18 @@ class _PlanDialogState extends State<_PlanDialog> {
   }
 
   Future<void> _pickWhen() async {
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _when,
-      firstDate: DateTime.now().subtract(const Duration(days: 365 * 5)),
-      lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
+    final date = await pickDateSheet(
+      context,
+      title: 'When is the plan?',
+      initial: _when,
+      first: DateTime.now().subtract(const Duration(days: 365 * 5)),
+      last: DateTime.now().add(const Duration(days: 365 * 5)),
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_when),
+    final time = await pickTimeSheet(
+      context,
+      title: 'What time?',
+      initial: TimeOfDay.fromDateTime(_when),
     );
     if (time == null || !mounted) return;
     setState(() {
@@ -1505,81 +1505,80 @@ class _PlanDialogState extends State<_PlanDialog> {
   Widget build(BuildContext context) {
     final editing = widget.plan != null;
     final status = widget.plan?.status ?? 'planned';
-    return AlertDialog(
-      title: Text(editing ? 'Plan' : 'New plan'),
-      content: SingleChildScrollView(
+    return SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
+            SheetHeader(editing ? 'Plan' : 'New plan'),
+            const SizedBox(height: 16),
+            AppTextField(
               controller: _title,
+              hint: 'What is it? A call, a trip, a film',
               autofocus: true,
               maxLength: 200,
-              decoration: const InputDecoration(
-                hintText: 'What is it? A call, a trip, a film',
-                counterText: '',
-              ),
             ),
-            TextField(
+            const SizedBox(height: 10),
+            AppTextField(
               controller: _location,
+              hint: 'Where (optional)',
               maxLength: 200,
-              decoration: const InputDecoration(
-                hintText: 'Where (optional)',
-                counterText: '',
-              ),
             ),
-            TextField(
+            const SizedBox(height: 10),
+            AppTextField(
               controller: _notes,
+              hint: 'Notes (optional)',
               maxLength: 2000,
               maxLines: 2,
-              decoration: const InputDecoration(
-                hintText: 'Notes (optional)',
-                counterText: '',
-              ),
             ),
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: _pickWhen,
-              icon: const Icon(Icons.calendar_today_outlined, size: 18),
-              label: Text(formatWeekdayTime(_when)),
+            const SizedBox(height: 12),
+            AppButton(
+              formatWeekdayTime(_when),
+              primary: false,
+              onTap: _pickWhen,
             ),
-            if (editing && status == 'planned')
-              Wrap(
-                spacing: 8,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, _draftWith('done')),
-                    child: const Text('Mark done'),
-                  ),
-                  TextButton(
-                    onPressed: () =>
-                        Navigator.pop(context, _draftWith('cancelled')),
-                    child: const Text('Cancel plan'),
-                  ),
-                ],
+            if (editing && status == 'planned') ...[
+              const SizedBox(height: 12),
+              AppButton(
+                'Mark done',
+                primary: false,
+                onTap: () => Navigator.of(context).pop(_draftWith('done')),
               ),
+              const SizedBox(height: 10),
+              AppButton(
+                'Cancel plan',
+                primary: false,
+                onTap: () => Navigator.of(context).pop(_draftWith('cancelled')),
+              ),
+            ],
+            const SizedBox(height: 22),
+            if (editing) ...[
+              AppButton(
+                'Delete',
+                primary: false,
+                destructive: true,
+                onTap: () => Navigator.of(context).pop('delete'),
+              ),
+              const SizedBox(height: 10),
+            ],
+            AppButton(
+              'Close',
+              primary: false,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: 10),
+            AppButton(
+              'Save',
+              onTap: () {
+                if (_title.text.trim().isEmpty) return;
+                Navigator.of(context).pop(_draftWith(null));
+              },
+            ),
           ],
         ),
       ),
-      actions: [
-        if (editing)
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'delete'),
-            child: const Text('Delete'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-        FilledButton(
-          onPressed: () {
-            if (_title.text.trim().isEmpty) return;
-            Navigator.pop(context, _draftWith(null));
-          },
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }
@@ -1590,14 +1589,14 @@ class _BucketDraft {
   const _BucketDraft(this.title, this.targetDate);
 }
 
-class _BucketDialog extends StatefulWidget {
-  const _BucketDialog();
+class _BucketSheet extends StatefulWidget {
+  const _BucketSheet();
 
   @override
-  State<_BucketDialog> createState() => _BucketDialogState();
+  State<_BucketSheet> createState() => _BucketSheetState();
 }
 
-class _BucketDialogState extends State<_BucketDialog> {
+class _BucketSheetState extends State<_BucketSheet> {
   final _title = TextEditingController();
   DateTime? _date;
 
@@ -1609,56 +1608,59 @@ class _BucketDialogState extends State<_BucketDialog> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _date ?? now,
-      firstDate: now.subtract(const Duration(days: 365)),
-      lastDate: now.add(const Duration(days: 365 * 10)),
+    final date = await pickDateSheet(
+      context,
+      title: 'A date for it?',
+      initial: _date ?? now,
+      first: now.subtract(const Duration(days: 365)),
+      last: now.add(const Duration(days: 365 * 10)),
     );
     if (date != null && mounted) setState(() => _date = date);
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Bucket list'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _title,
-            autofocus: true,
-            maxLength: 200,
-            decoration: const InputDecoration(
-              hintText: 'Something to try together',
-              counterText: '',
+    return SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SheetHeader('Bucket list'),
+            const SizedBox(height: 16),
+            AppTextField(
+              controller: _title,
+              hint: 'Something to try together',
+              autofocus: true,
+              maxLength: 200,
             ),
-          ),
-          TextButton.icon(
-            onPressed: _pickDate,
-            icon: const Icon(Icons.calendar_today_outlined, size: 18),
-            label: Text(_date == null ? 'Optional date' : formatDate(_date!)),
-          ),
-        ],
+            const SizedBox(height: 12),
+            AppButton(
+              _date == null ? 'Optional date' : formatDate(_date!),
+              primary: false,
+              onTap: _pickDate,
+            ),
+            const SizedBox(height: 22),
+            AppButton(
+              'Cancel',
+              primary: false,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: 10),
+            AppButton(
+              'Add',
+              onTap: () {
+                final title = _title.text.trim();
+                if (title.isEmpty) return;
+                Navigator.of(context).pop(
+                  _BucketDraft(title, _date == null ? null : isoDate(_date!)),
+                );
+              },
+            ),
+          ],
+        ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final title = _title.text.trim();
-            if (title.isEmpty) return;
-            Navigator.pop(
-              context,
-              _BucketDraft(title, _date == null ? null : isoDate(_date!)),
-            );
-          },
-          child: const Text('Add'),
-        ),
-      ],
     );
   }
 }
@@ -1678,16 +1680,16 @@ class _MemoryDraft {
   const _MemoryDraft(this.title, this.body, this.date, this.photo);
 }
 
-class _MemoryDialog extends StatefulWidget {
+class _MemorySheet extends StatefulWidget {
   /// Non-null when editing an existing memory; null creates a new one.
   final MemoryItem? memory;
-  const _MemoryDialog({this.memory});
+  const _MemorySheet({this.memory});
 
   @override
-  State<_MemoryDialog> createState() => _MemoryDialogState();
+  State<_MemorySheet> createState() => _MemorySheetState();
 }
 
-class _MemoryDialogState extends State<_MemoryDialog> {
+class _MemorySheetState extends State<_MemorySheet> {
   late final _title = TextEditingController(text: widget.memory?.title ?? '');
   late final _body = TextEditingController(text: widget.memory?.body ?? '');
   late DateTime _date = () {
@@ -1720,7 +1722,10 @@ class _MemoryDialogState extends State<_MemoryDialog> {
       final type = _typeOf(file.name);
       if (mounted) setState(() => _photo = _PickedPhoto(bytes, type));
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not open the photo.');
+      if (mounted) {
+        Feel.play(Sfx.error);
+        setState(() => _error = 'Could not open the photo.');
+      }
     }
   }
 
@@ -1735,11 +1740,12 @@ class _MemoryDialogState extends State<_MemoryDialog> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: now.subtract(const Duration(days: 365 * 20)),
-      lastDate: now.add(const Duration(days: 1)),
+    final date = await pickDateSheet(
+      context,
+      title: 'When was it?',
+      initial: _date,
+      first: now.subtract(const Duration(days: 365 * 20)),
+      last: now.add(const Duration(days: 1)),
     );
     if (date != null && mounted) setState(() => _date = date);
   }
@@ -1748,75 +1754,70 @@ class _MemoryDialogState extends State<_MemoryDialog> {
   Widget build(BuildContext context) {
     final editing = widget.memory != null;
     final hasPhoto = widget.memory?.media.isNotEmpty ?? false;
-    return AlertDialog(
-      title: Text(editing ? 'Edit memory' : 'New memory'),
-      content: SingleChildScrollView(
+    return SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
+            SheetHeader(editing ? 'Edit memory' : 'New memory'),
+            const SizedBox(height: 16),
+            AppTextField(
               controller: _title,
+              hint: 'What happened?',
               autofocus: true,
               maxLength: 200,
-              decoration: const InputDecoration(
-                hintText: 'What happened?',
-                counterText: '',
-              ),
             ),
-            TextField(
+            const SizedBox(height: 10),
+            AppTextField(
               controller: _body,
+              hint: 'Notes (optional)',
               maxLength: 5000,
               maxLines: 3,
-              decoration: const InputDecoration(
-                hintText: 'Notes (optional)',
-                counterText: '',
-              ),
             ),
-            TextButton.icon(
-              onPressed: _pickDate,
-              icon: const Icon(Icons.calendar_today_outlined, size: 18),
-              label: Text(formatDate(_date)),
+            const SizedBox(height: 12),
+            AppButton(formatDate(_date), primary: false, onTap: _pickDate),
+            const SizedBox(height: 10),
+            AppButton(
+              _photo == null
+                  ? (hasPhoto ? 'Add another photo' : 'Add a photo')
+                  : 'Photo picked',
+              primary: false,
+              onTap: _pickPhoto,
             ),
-            TextButton.icon(
-              onPressed: _pickPhoto,
-              icon: const Icon(Icons.photo_outlined, size: 18),
-              label: Text(
-                _photo == null
-                    ? (hasPhoto ? 'Add another photo' : 'Add a photo')
-                    : 'Photo picked',
-              ),
-            ),
-            if (_error != null)
+            if (_error != null) ...[
+              const SizedBox(height: 10),
               Text(
                 _error!,
                 style: Nest.ui(13, 18, FontWeight.w500, color: Nest.red),
               ),
+            ],
+            const SizedBox(height: 22),
+            AppButton(
+              'Cancel',
+              primary: false,
+              onTap: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(height: 10),
+            AppButton(
+              'Save',
+              onTap: () {
+                final title = _title.text.trim();
+                if (title.isEmpty) return;
+                Navigator.of(context).pop(
+                  _MemoryDraft(
+                    title,
+                    _body.text.trim().isEmpty ? null : _body.text.trim(),
+                    _date,
+                    _photo,
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () {
-            final title = _title.text.trim();
-            if (title.isEmpty) return;
-            Navigator.pop(
-              context,
-              _MemoryDraft(
-                title,
-                _body.text.trim().isEmpty ? null : _body.text.trim(),
-                _date,
-                _photo,
-              ),
-            );
-          },
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

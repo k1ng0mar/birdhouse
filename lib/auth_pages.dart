@@ -8,7 +8,9 @@ import 'package:share_plus/share_plus.dart';
 
 import 'api_client.dart';
 import 'app_config.dart';
+import 'feel.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// Auth: username + password is the whole account. No email, no PIN.
@@ -111,6 +113,7 @@ class _AuthFlowState extends State<AuthFlow> {
       }
       final me = await api.me();
       if (!mounted) return;
+      Feel.play(Sfx.confirm);
       if (me.paired) {
         widget.onComplete();
       } else {
@@ -123,6 +126,7 @@ class _AuthFlowState extends State<AuthFlow> {
         await _loadInviteCode();
       }
     } catch (e) {
+      Feel.play(Sfx.error);
       if (mounted) setState(() => _error = _message(e));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -143,12 +147,14 @@ class _AuthFlowState extends State<AuthFlow> {
       );
       widget.onCreateAccount?.call(username, password);
       if (mounted) {
+        Feel.play(Sfx.confirm);
         setState(() {
           _username = username;
           _step = _Step.recovery;
         });
       }
     } catch (e) {
+      Feel.play(Sfx.error);
       if (mounted) setState(() => _error = _message(e));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -167,6 +173,7 @@ class _AuthFlowState extends State<AuthFlow> {
       if (mounted) setState(() => _inviteCode = code);
     } on ApiException catch (e) {
       if (e.code != 'already_has_house') {
+        Feel.play(Sfx.error);
         if (mounted) setState(() => _error = e.message);
         return;
       }
@@ -191,6 +198,7 @@ class _AuthFlowState extends State<AuthFlow> {
         await _loadInviteCode();
       }
     } catch (e) {
+      Feel.play(Sfx.error);
       if (mounted) setState(() => _error = _message(e));
     }
   }
@@ -203,8 +211,12 @@ class _AuthFlowState extends State<AuthFlow> {
     });
     try {
       await api.pairingJoin(code);
-      if (mounted) widget.onComplete();
+      if (mounted) {
+        Feel.play(Sfx.confirm);
+        widget.onComplete();
+      }
     } catch (e) {
+      Feel.play(Sfx.error);
       if (mounted) setState(() => _error = _message(e));
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -289,6 +301,7 @@ class _AuthFlowState extends State<AuthFlow> {
             if (mounted) setState(() => _inviteCode = code);
             return code;
           } catch (e) {
+            Feel.play(Sfx.error);
             if (mounted) setState(() => _error = _message(e));
             return null;
           }
@@ -763,7 +776,10 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
 
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: widget.recoveryCode));
-    if (mounted) _snack(context, 'Recovery code copied.');
+    if (mounted) {
+      Feel.play(Sfx.confirm);
+      _snack(context, 'Recovery code copied.');
+    }
   }
 
   @override
@@ -792,13 +808,13 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'RECOVERY CODE',
+                'Your recovery code',
                 style: Nest.ui(
                   13,
                   17,
                   FontWeight.w600,
                   color: colors.background.withValues(alpha: 0.6),
-                ).copyWith(letterSpacing: 1),
+                ),
               ),
               const SizedBox(height: 12),
               FittedBox(
@@ -816,7 +832,7 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
               ),
               const SizedBox(height: 10),
               Text(
-                'For username ${widget.username} · shown once',
+                'For username ${widget.username}. Shown once.',
                 style: Nest.ui(
                   14,
                   19,
@@ -873,7 +889,10 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
           checked: _saved,
           label: 'I saved my recovery code somewhere safe',
           child: InkWell(
-            onTap: () => setState(() => _saved = !_saved),
+            onTap: () {
+              Feel.play(Sfx.toggle);
+              setState(() => _saved = !_saved);
+            },
             borderRadius: BorderRadius.circular(12),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
@@ -1006,6 +1025,7 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
 
   Future<void> _share() async {
     if (_inviteCode.isEmpty) {
+      Feel.play(Sfx.error);
       _snack(context, 'Make a new code first, then send it.');
       return;
     }
@@ -1024,32 +1044,21 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
   }
 
   Future<void> _regenerate() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Make a new code?'),
-        content: const Text(
+    final confirmed = await confirmSheet(
+      context,
+      title: 'Make a new code?',
+      body:
           'The old code stops working straight away. If you are already '
           'paired, making a new code disconnects both of you.\n\n'
           'Nothing is deleted: your house, drawings, notes and streak stay '
           'exactly as they are, and you reconnect with the new code.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('New code'),
-          ),
-        ],
-      ),
+      confirm: 'New code',
     );
     if (confirmed != true || !mounted) return;
     final next = await widget.onRegenerateCode?.call();
     if (!mounted) return;
     if (next != null && next.isNotEmpty) {
+      Feel.play(Sfx.confirm);
       setState(() => _inviteCode = next);
       _snack(context, 'New code ready. The old code no longer works.');
     }
@@ -1071,7 +1080,7 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
           'did before pairing still counts.',
         ),
         const SizedBox(height: 26),
-        const _CapsLabel('Your invite code'),
+        const _FieldLabel('Your invite code'),
         const SizedBox(height: 12),
         _CodeBoxes(code: _inviteCode),
         const SizedBox(height: 13),
@@ -1088,7 +1097,7 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
                 // A code cannot be shown twice: only its hash is stored.
                 _inviteCode.isEmpty
                     ? 'No live code. Make a new one for your partner.'
-                    : 'Expires in 24 hours · works once',
+                    : 'Expires in 24 hours. Works once.',
                 style: Nest.ui(
                   14,
                   19,
@@ -1110,20 +1119,20 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Text(
-                'OR',
+                'or',
                 style: Nest.ui(
                   13,
                   17,
                   FontWeight.w700,
                   color: colors.mutedForeground,
-                ).copyWith(letterSpacing: 1),
+                ),
               ),
             ),
             Expanded(child: Divider(color: colors.border, thickness: 1.5)),
           ],
         ),
         const SizedBox(height: 18),
-        const _CapsLabel("Your partner's code"),
+        const _FieldLabel("Your partner's code"),
         const SizedBox(height: 12),
         Stack(
           children: [
@@ -1251,8 +1260,10 @@ class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
         _recoveredUser = username;
         _busy = false;
       });
+      Feel.play(Sfx.confirm);
     } catch (e) {
       if (mounted) {
+        Feel.play(Sfx.error);
         setState(() {
           _busy = false;
           _error = e is ApiException
@@ -1289,7 +1300,7 @@ class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'RECOVERY CODE',
+                  'Your new recovery code',
                   style: Nest.ui(
                     12,
                     16,
@@ -1317,7 +1328,10 @@ class _RecoverPasswordPageState extends State<RecoverPasswordPage> {
             icon: Icons.content_copy_outlined,
             onTap: () async {
               await Clipboard.setData(ClipboardData(text: code));
-              if (context.mounted) _snack(context, 'Recovery code copied.');
+              if (context.mounted) {
+                Feel.play(Sfx.confirm);
+                _snack(context, 'Recovery code copied.');
+              }
             },
           ),
           const Spacer(),
@@ -1389,22 +1403,30 @@ void _snack(BuildContext context, String message) =>
 /// There is no email reset; the recovery code is the only way back.
 /// (Sign-in links to [RecoverPasswordPage] through `onForgotPassword`.)
 Future<void> _recoveryHelp(BuildContext context) async {
-  await showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Use your recovery code'),
-      content: const Text(
-        'There is no email reset. The recovery code you saved at setup is '
-        'the only way back into your house if you forget your password.\n\n'
-        'If you are still signed in, you can make a new recovery code in '
-        'Profile.',
+  await showAppSheet<void>(
+    context,
+    builder: (context) => Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SheetHeader(
+            'Use your recovery code',
+            body:
+                'There is no email reset. The recovery code you saved at setup is '
+                'the only way back into your house if you forget your password.\n\n'
+                'If you are still signed in, you can make a new recovery code in '
+                'Profile.',
+          ),
+          const SizedBox(height: 22),
+          AppButton(
+            'Close',
+            primary: false,
+            onTap: () => Navigator.of(context).pop(),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
     ),
   );
 }
@@ -1482,20 +1504,20 @@ class _Sub extends StatelessWidget {
   }
 }
 
-class _CapsLabel extends StatelessWidget {
+class _FieldLabel extends StatelessWidget {
   final String text;
-  const _CapsLabel(this.text);
+  const _FieldLabel(this.text);
 
   @override
   Widget build(BuildContext context) {
     return Text(
-      text.toUpperCase(),
+      text,
       style: Nest.ui(
         13,
         17,
         FontWeight.w600,
         color: context.theme.colors.mutedForeground,
-      ).copyWith(letterSpacing: 1),
+      ),
     );
   }
 }
@@ -1663,21 +1685,15 @@ class _FieldState extends State<_Field> {
               borderSide: BorderSide(color: Nest.partnerA(context), width: 2),
             ),
             suffixIcon: widget.password
-                ? TextButton(
-                    onPressed: () => setState(() => _obscured = !_obscured),
-                    style: TextButton.styleFrom(
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.only(right: 16),
-                    ),
-                    child: Text(
+                ? Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: _Link(
                       _obscured ? 'Show' : 'Hide',
-                      style: Nest.ui(
-                        14,
-                        18,
-                        FontWeight.w700,
-                        color: Nest.partnerAText(context),
-                      ),
+                      size: 14,
+                      onTap: () {
+                        Feel.play(Sfx.toggle);
+                        setState(() => _obscured = !_obscured);
+                      },
                     ),
                   )
                 : widget.trailing,
@@ -1706,29 +1722,47 @@ class _Button extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // AppButton has no icon slot, so the few buttons that carry one are
+    // drawn in the same house style here.
+    if (icon == null) {
+      return AppButton(label, onTap: onTap, primary: !ghost);
+    }
     final colors = context.theme.colors;
-    return FilledButton(
-      onPressed: onTap,
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(54),
-        backgroundColor: ghost ? colors.muted : colors.foreground,
-        foregroundColor: ghost ? colors.foreground : colors.background,
-        disabledBackgroundColor: colors.muted,
-        disabledForegroundColor: colors.mutedForeground,
-        shape: const StadiumBorder(),
-        elevation: 0,
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 19),
-              const SizedBox(width: 8),
-            ],
-            Text(label, style: Nest.ui(16, 20, FontWeight.w600)),
-          ],
+    final enabled = onTap != null;
+    final fg = !enabled
+        ? colors.mutedForeground
+        : ghost
+        ? colors.foreground
+        : colors.background;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: GestureDetector(
+        onTap: enabled
+            ? () {
+                Feel.play(Sfx.tap);
+                onTap!();
+              }
+            : null,
+        child: Container(
+          height: 54,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: ghost || !enabled ? colors.muted : colors.foreground,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 19, color: fg),
+                const SizedBox(width: 8),
+                Text(label, style: Nest.ui(16, 20, FontWeight.w600, color: fg)),
+              ],
+            ),
+          ),
         ),
       ),
     );

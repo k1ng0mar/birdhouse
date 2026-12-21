@@ -6,6 +6,7 @@ import 'economy.dart';
 import 'format.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'ui_kit.dart';
 import 'widgets.dart';
 
 /// Promises bought for each other: accept, decline, schedule onto a plan,
@@ -33,10 +34,10 @@ class _PromisesPageState extends State<PromisesPage> {
         _toast(switch (action) {
           'accept' => 'Promise accepted. Set a date when you are ready.',
           'decline' =>
-            'Declined. The coins went back to ${Couple.partnerName}.',
-          'cancel' => 'Cancelled. Coins refunded.',
+            'Declined, and the coins went back to ${Couple.partnerName}.',
+          'cancel' => 'Cancelled, and the coins are refunded.',
           'schedule' => 'Scheduled and added to Plans.',
-          'redeem' => 'Redeemed. Enjoy it.',
+          'redeem' => 'Redeemed. Go and enjoy it together.',
           _ => 'Done.',
         });
       }
@@ -49,16 +50,18 @@ class _PromisesPageState extends State<PromisesPage> {
 
   Future<void> _schedule(PromiseItem p) async {
     final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: p.planStartsAt ?? now.add(const Duration(days: 1)),
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 5),
+    final date = await pickDateSheet(
+      context,
+      title: 'Set a date',
+      initial: p.planStartsAt ?? now.add(const Duration(days: 1)),
+      first: DateTime(now.year - 1),
+      last: DateTime(now.year + 5),
     );
     if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(
+    final time = await pickTimeSheet(
+      context,
+      title: 'Set a time',
+      initial: TimeOfDay.fromDateTime(
         p.planStartsAt ?? now.add(const Duration(days: 1)),
       ),
     );
@@ -192,7 +195,11 @@ class _PromisesPageState extends State<PromisesPage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '${p.isRecipient ? 'From ${Couple.partnerName}' : 'From you'} · ${p.pricePaid} coins',
+                              p.isRecipient
+                                  ? '${Couple.partnerName} gave you this for '
+                                        '${p.pricePaid} coins.'
+                                  : 'You gave this to ${Couple.partnerName} '
+                                        'for ${p.pricePaid} coins.',
                               style: Nest.ui(
                                 13,
                                 17,
@@ -216,7 +223,7 @@ class _PromisesPageState extends State<PromisesPage> {
                             if (p.planStartsAt != null) ...[
                               const SizedBox(height: 6),
                               Text(
-                                'In Plans · ${formatDayTime(p.planStartsAt!)}',
+                                'In Plans for ${formatDayTime(p.planStartsAt!)}',
                                 style: Nest.ui(
                                   13,
                                   18,
@@ -274,7 +281,7 @@ class _PromisesPageState extends State<PromisesPage> {
     } else if (p.state == 'completed') {
       buttons.add(
         Text(
-          'Done${p.completedAt == null ? '' : ' · ${formatDayTime(p.completedAt!)}'}',
+          'Done${p.completedAt == null ? '' : ' on ${formatDayTime(p.completedAt!)}'}',
           style: Nest.ui(
             13,
             18,
