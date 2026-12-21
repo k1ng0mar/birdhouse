@@ -152,7 +152,13 @@ class GameLink extends ChangeNotifier {
       // to the board instead of an HTTP sync that would fight the frames.
       final live = payload['live'];
       if (live is Map<String, dynamic>) {
-        onLive?.call(live);
+        // A board reads the partner's frame as data; one it cannot read
+        // is dropped rather than taking the socket listener down.
+        try {
+          onLive?.call(live);
+        } catch (e) {
+          debugPrint('live frame dropped: $e');
+        }
         return;
       }
       final commit = payload['commit'];

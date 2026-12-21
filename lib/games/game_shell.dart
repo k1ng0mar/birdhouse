@@ -105,7 +105,15 @@ class _GameShellState extends State<GameShell> {
     _wasMyTurn = mine;
     final over = link.over || widget.gameOver;
     if (over && !_wasOver && link.status == 'finished') {
-      Feel.play(link.iWon || link.isDraw ? Sfx.win : Sfx.lose);
+      // A co-op board ends as a draw: finished together, neither side
+      // lost, so it gets the gentler chime rather than a fanfare.
+      Feel.play(
+        link.isDraw
+            ? Sfx.chime
+            : link.iWon
+            ? Sfx.win
+            : Sfx.lose,
+      );
     }
     _wasOver = over;
   }

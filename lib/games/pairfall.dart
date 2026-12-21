@@ -256,7 +256,7 @@ class _PairfallState extends State<PairfallPage> {
     if (link == null) return;
     final wire = _wire();
     if (_over) {
-      unawaited(link.finish('me', wire));
+      unawaited(link.finish('draw', wire));
     } else {
       unawaited(link.move(_lastEvent ?? 'Placed a piece.', wire));
     }
@@ -462,7 +462,7 @@ class _PairfallState extends State<PairfallPage> {
       onPlayAgain: _playAgain,
       onPassTurn: () {
         if (_link != null) {
-          return 'Turns follow the two phones. Play to hand it over.';
+          return '';
         }
         if (_over) return 'The stack is finished. Play again to restart.';
         setState(() {
