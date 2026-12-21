@@ -12,17 +12,17 @@ void main() {
 
   group('formatDayTime', () {
     test('drops the year and adds a 24h clock', () {
-      expect(formatDayTime(DateTime(2027, 1, 3, 19, 5)), '3 Jan · 19:05');
-      expect(formatDayTime(DateTime(2027, 6, 9, 0, 7)), '9 Jun · 00:07');
+      expect(formatDayTime(DateTime(2027, 1, 3, 19, 5)), '3 Jan, 19:05');
+      expect(formatDayTime(DateTime(2027, 6, 9, 0, 7)), '9 Jun, 00:07');
     });
   });
 
   group('formatWeekdayTime', () {
     test('prefixes the weekday', () {
       // 3 Jan 2027 is a Sunday.
-      expect(formatWeekdayTime(DateTime(2027, 1, 3, 19, 0)), 'Sun 3 Jan · 19:00');
+      expect(formatWeekdayTime(DateTime(2027, 1, 3, 19, 0)), 'Sun 3 Jan, 19:00');
       // 4 Jan 2027 is a Monday.
-      expect(formatWeekdayTime(DateTime(2027, 1, 4, 9, 30)), 'Mon 4 Jan · 09:30');
+      expect(formatWeekdayTime(DateTime(2027, 1, 4, 9, 30)), 'Mon 4 Jan, 09:30');
     });
   });
 

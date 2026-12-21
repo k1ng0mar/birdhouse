@@ -12,8 +12,8 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Draw: one shared canvas, both partners. Tools, colours and pen sizes;
-/// fullscreen hides the shell nav (an activity, like a
-/// game). Love notes compose from here and land on the partner's widget.
+/// fullscreen hides the shell nav (an activity, like a game). Notes are
+/// their own screen (notes_page.dart), opened from Home.
 /// With a server configured, strokes and text relay live over the canvas
 /// WebSocket and the partner's arrive the same way; presence is real.
 /// Sending a drawing renders the canvas to a PNG, uploads it and saves it as
@@ -267,14 +267,6 @@ class _DrawPageState extends State<DrawPage> {
     if (api.configured) api.sendCanvas('clear', {});
   }
 
-  Future<void> _composeNote() async {
-    final sent = await Navigator.of(context)
-        .push<bool>(MaterialPageRoute(builder: (_) => const LoveNotePage()));
-    if (sent == true && mounted) {
-      _toast('Love note sent to ${Couple.partnerName}\'s widget.');
-    }
-  }
-
   void _openDrawings() {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const DrawingsPage()));
@@ -369,6 +361,27 @@ class _DrawPageState extends State<DrawPage> {
                   ],
                 ),
               ),
+              Semantics(
+                button: true,
+                label: 'Saved drawings',
+                child: GestureDetector(
+                  onTap: _openDrawings,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: colors.muted,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.photo_library_outlined,
+                      size: 21,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               InitialAvatar(
                 initial: initialOf(Couple.partnerName),
                 color: Nest.partnerB(context),
@@ -388,45 +401,6 @@ class _DrawPageState extends State<DrawPage> {
           _sizeRow(colors),
           const SizedBox(height: 10),
           _sendButton(colors),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              GestureDetector(
-                onTap: _openDrawings,
-                child: Text(
-                  'Saved drawings',
-                  style: Nest.ui(
-                    14,
-                    18,
-                    FontWeight.w700,
-                    color: colors.foreground,
-                  ),
-                ),
-              ),
-              Text(
-                '  ·  ',
-                style: Nest.ui(
-                  14,
-                  18,
-                  FontWeight.w500,
-                  color: colors.mutedForeground,
-                ),
-              ),
-              GestureDetector(
-                onTap: _composeNote,
-                child: Text(
-                  'Love notes',
-                  style: Nest.ui(
-                    14,
-                    18,
-                    FontWeight.w700,
-                    color: colors.foreground,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ],
       ),
     );
@@ -865,306 +839,4 @@ class _CanvasPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CanvasPainter old) => true; // small canvas, always repaint
-}
-
-/// Love note compose: short text that lands on the partner's widget, with a
-/// live preview of that widget. Pushed route, so no nav bar inside.
-class LoveNotePage extends StatefulWidget {
-  const LoveNotePage({super.key});
-
-  @override
-  State<LoveNotePage> createState() => _LoveNotePageState();
-}
-
-class _LoveNotePageState extends State<LoveNotePage> {
-  final _controller = TextEditingController();
-  bool _sending = false;
-  String? _error;
-  String? _latestNote;
-
-  static const _prompts = [
-    'thinking of you',
-    'proud of you today',
-    'counting down to Saturday',
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    if (api.configured) _loadLatest();
-  }
-
-  Future<void> _loadLatest() async {
-    try {
-      final notes = await api.notes();
-      final theirs = notes.where((n) => !n.mine).toList();
-      if (mounted) {
-        setState(() => _latestNote = theirs.isEmpty ? null : theirs.first.body);
-      }
-    } catch (_) {
-      // Leave the last-note line as it is; the send still works.
-    }
-  }
-
-  Future<void> _send() async {
-    final body = _controller.text.trim();
-    if (body.isEmpty || _sending) return;
-    if (!api.configured) {
-      Navigator.of(context).pop(true);
-      return;
-    }
-    setState(() {
-      _sending = true;
-      _error = null;
-    });
-    try {
-      await api.createNote(body);
-      await Session.publishWidgets();
-      if (!mounted) return;
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _sending = false;
-          _error = e is ApiException ? e.message : 'Could not send the note.';
-        });
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.theme.colors;
-    final text = _controller.text.trim();
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(false),
-                    child: Icon(
-                      Icons.arrow_back,
-                      size: 24,
-                      color: colors.foreground,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Text(
-                    'Love note',
-                    style: Nest.display(
-                      28,
-                      32,
-                      FontWeight.w800,
-                      color: colors.foreground,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Short and sweet. It lands on ${Couple.partnerName}\'s widget.',
-                style: Nest.ui(
-                  15,
-                  20,
-                  FontWeight.w500,
-                  color: colors.mutedForeground,
-                ),
-              ),
-              const SizedBox(height: 22),
-              // Widget preview
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: colors.muted,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        InitialAvatar(
-                          initial: initialOf(Couple.selfName),
-                          color: Nest.partnerA(context),
-                          size: 30,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'from ${Couple.selfName}',
-                          style: Nest.ui(
-                            13,
-                            16,
-                            FontWeight.w600,
-                            color: colors.mutedForeground,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      text.isEmpty ? 'your note will sit here' : text,
-                      style: Nest.display(
-                        24,
-                        30,
-                        FontWeight.w700,
-                        color: text.isEmpty
-                            ? colors.mutedForeground.withValues(alpha: 0.55)
-                            : colors.foreground,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _controller,
-                maxLength: 120,
-                maxLines: 3,
-                autofocus: false,
-                onChanged: (_) => setState(() {}),
-                style: Nest.ui(
-                  17,
-                  23,
-                  FontWeight.w500,
-                  color: colors.foreground,
-                ),
-                decoration: InputDecoration(
-                  hintText: 'Write something small and true',
-                  counterText: '',
-                  filled: true,
-                  fillColor: colors.muted,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(20),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final p in _prompts)
-                    GestureDetector(
-                      onTap: () => setState(() => _controller.text = p),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: colors.border),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          p,
-                          style: Nest.ui(
-                            14,
-                            18,
-                            FontWeight.w600,
-                            color: colors.foreground,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  border: Border.all(color: colors.border),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    InitialAvatar(
-                      initial: initialOf(Couple.partnerName),
-                      color: Nest.partnerB(context),
-                      size: 34,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _latestNote ??
-                                'No note from ${Couple.partnerName} yet.',
-                            style: Nest.ui(
-                              16,
-                              20,
-                              FontWeight.w600,
-                              color: colors.foreground,
-                            ),
-                          ),
-                          Text(
-                            'last note from ${Couple.partnerName}',
-                            style: Nest.ui(
-                              13,
-                              17,
-                              FontWeight.w500,
-                              color: colors.mutedForeground,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    _error!,
-                    style: Nest.ui(
-                      14,
-                      19,
-                      FontWeight.w500,
-                      color: colors.destructive,
-                    ),
-                  ),
-                ),
-              FilledButton(
-                onPressed: text.isEmpty || _sending ? null : _send,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(56),
-                  backgroundColor: colors.foreground,
-                  foregroundColor: colors.background,
-                  disabledBackgroundColor: colors.muted,
-                  shape: const StadiumBorder(),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.send, size: 18),
-                    const SizedBox(width: 10),
-                    Text(
-                      _sending
-                          ? 'Sending…'
-                          : 'Send to ${Couple.partnerName}\'s widget',
-                      style: Nest.ui(16, 20, FontWeight.w600),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

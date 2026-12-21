@@ -28,11 +28,14 @@ String _hhmm(DateTime d) =>
 String formatDate(DateTime d) =>
     '${d.day} ${monthNames[d.month - 1]} ${d.year}';
 
-/// "3 Jan · 19:00": when a note was left or a promise moved.
-String formatDayTime(DateTime d) =>
-    '${d.day} ${monthNames[d.month - 1]} · ${_hhmm(d)}';
+/// "19:00".
+String formatTime(DateTime d) => _hhmm(d);
 
-/// "Sat 3 Jan · 19:00": when a plan starts.
+/// "3 Jan, 19:00": when a note was left or a promise moved.
+String formatDayTime(DateTime d) =>
+    '${d.day} ${monthNames[d.month - 1]}, ${_hhmm(d)}';
+
+/// "Sat 3 Jan, 19:00": when a plan starts.
 String formatWeekdayTime(DateTime d) =>
     '${weekdayNames[d.weekday - 1]} ${formatDayTime(d)}';
 

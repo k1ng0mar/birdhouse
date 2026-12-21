@@ -13,6 +13,7 @@ import 'feel.dart';
 import 'games/games_page.dart';
 import 'home_page.dart';
 import 'live.dart';
+import 'notes_page.dart';
 import 'plans_page.dart';
 import 'profile_page.dart';
 import 'push.dart';
@@ -30,13 +31,13 @@ Future<void> main() async {
 
 bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-/// A widget tap carries `birdhouse://widget/<kind>`. Canvas and love note
-/// open Draw (where notes are written and read, as a `note` push does), plans
-/// and memories open Plans; everything else is about today and lands on Home.
+/// A widget tap carries `birdhouse://widget/<kind>`. Canvas opens Draw,
+/// plans and memories open Plans; everything else, the love note included
+/// (its card on Home opens the notes), lands on Home.
 int tabForWidget(Uri? uri) {
   if (uri == null || uri.host != 'widget' || uri.pathSegments.isEmpty) return 0;
   return switch (uri.pathSegments.first) {
-    'canvas' || 'love-note' => 1,
+    'canvas' => 1,
     'plans-countdown' || 'memories' => 3,
     _ => 0,
   };
@@ -44,7 +45,7 @@ int tabForWidget(Uri? uri) {
 
 /// A push carries a type only (audit M2); the tab follows the type.
 int tabForPushType(String type) => switch (type) {
-  'note' || 'drawing' => 1,
+  'drawing' => 1,
   'quiz' ||
   'game_invite' ||
   'game_accepted' ||
@@ -169,11 +170,25 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   void _openWidget(Uri? uri) {
     if (!mounted) return;
     setState(() => _tab = tabForWidget(uri));
+    final kind = uri?.pathSegments.firstOrNull;
+    if (uri?.host == 'widget' && kind == 'love-note') _openNotes();
   }
 
   void _openPush(String type) {
     if (!mounted) return;
     setState(() => _tab = tabForPushType(type));
+    if (type == 'note') _openNotes();
+  }
+
+  /// A note push or the love-note widget goes straight to the thread.
+  void _openNotes() {
+    if (!api.configured) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    unawaited(
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const NotesPage())),
+    );
   }
 
   /// After a few seconds of inactivity the bar collapses to the

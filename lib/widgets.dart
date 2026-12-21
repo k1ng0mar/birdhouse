@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'theme.dart';
+import 'ui_kit.dart';
 
 /// First letter up: usernames are handles ("bird"), avatars say "B".
 /// Empty or missing names show a question mark instead of throwing.
@@ -59,10 +60,7 @@ class InitialAvatar extends StatelessWidget {
   }
 }
 
-/// A floating snack bar in the house style: one place builds it, so every
+/// A short message in the house style (ui_kit.dart): one place builds it, so every
 /// screen shows the same thing.
-void showToast(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-  );
-}
+void showToast(BuildContext context, String message) =>
+    showAppToast(context, message);
