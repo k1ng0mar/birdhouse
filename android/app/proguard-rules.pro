@@ -10,6 +10,12 @@
 -keep class androidx.startup.** { *; }
 -keep class androidx.work.impl.** { *; }
 
+# WorkManager 2.7-2.9 under R8 full mode: input mergers are built reflectively
+# from the class name stored in the WorkSpec, and the Glance worker needs one
+# before it can run. With the constructor stripped the widget never composes
+# and stays on Glance's loading layout on release builds only.
+-keep class * extends androidx.work.InputMerger { <init>(); }
+
 # Jetpack Glance (the home-screen widgets) is Jetpack Compose. Flutter's
 # release R8 sees the widget receivers only through the manifest, so it
 # strips the Compose runtime they call reflectively: every widget then
