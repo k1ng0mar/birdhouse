@@ -8,6 +8,8 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -16,6 +18,7 @@ import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
+import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -83,6 +86,7 @@ class UsStreakWidget : BirdhouseWidget("us-streak") {
                 ),
                 maxLines = 1,
             )
+            WidgetSub("days in a row", data.fg(Nest.ink))
             WidgetSub(sub, data.fg(Nest.ink))
         }
     }
@@ -195,8 +199,31 @@ class DailySparkWidget : BirdhouseWidget("daily-spark") {
                 ),
                 maxLines = 5,
             )
-            Spacer(GlanceModifier.height(4.dp))
-            WidgetSub(data.sparkStatus, data.fg(Nest.paper))
+            Spacer(GlanceModifier.height(8.dp))
+            // The status is the card's call to action, so it gets pill
+            // emphasis instead of trailing small print. The sentence itself
+            // is composed Dart-side ("Your turn." / "Both answered. Open it.").
+            if (data.sparkStatus.isNotBlank()) {
+                Box(
+                    modifier = GlanceModifier
+                        .background(data.fg(Nest.paper))
+                        .cornerRadius(999.dp)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        data.sparkStatus,
+                        style = TextStyle(
+                            // Invert against the card's effective background,
+                            // not ink/paper literals: on a light Widget Studio
+                            // card the pill is ink with paper text.
+                            color = ColorProvider(data.background(Nest.cobalt)),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -239,20 +266,24 @@ class LiveDistanceWidget : BirdhouseWidget("live-distance") {
     @Composable
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
+        // Reading order: who, then how far, then the live bit. The raw
+        // number is the hero because "4,602 km" overflows a 2x2 card even
+        // at 36sp; the unit lives in the status line instead.
         val sub = when {
-            data.distanceKm < 0 -> "Distance is off"
-            data.partnerSeenAtMs <= 0L -> "No last seen yet"
-            data.hideText -> "${data.partnerName} saw it"
-            else -> "${data.partnerName} seen ${relativeTime(data.partnerSeenAtMs)}"
+            data.distanceKm < 0 -> "Sharing is off"
+            data.partnerSeenAtMs <= 0L -> "km away · no last seen yet"
+            data.hideText -> "km away · ${data.partnerName} saw it"
+            else -> "km away · ${data.partnerName} seen ${relativeTime(data.partnerSeenAtMs)}"
         }
         WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoStyle) {
-            WidgetLabel("${data.selfName} + ${data.partnerName}", data.fg(Nest.mutedOnLight))
+            WidgetLabel(data.partnerName, data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
             Text(
-                formatDistance(data.distanceKm),
+                if (data.distanceKm < 0) "Off"
+                else String.format(java.util.Locale.US, "%,.0f", data.distanceKm),
                 style = TextStyle(
                     color = ColorProvider(data.fg(Nest.ink)),
-                    fontSize = 40.sp,
+                    fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 1,

@@ -77,21 +77,46 @@ class MegaWidget : BirdhouseWidget("mega") {
             Spacer(GlanceModifier.height(4.dp))
             WidgetSub("Note from $noteFrom", data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
+            // Facts, not actions: plan countdown and distance are read-only
+            // pills (one-action rule). Both are opt-in data, so either can
+            // be absent and the row collapses.
+            val facts = buildList {
+                if (data.nextPlanAtMs > 0L) add("Plan · ${daysUntil(data.nextPlanAtMs)}")
+                if (data.distanceKm >= 0) add(formatDistance(data.distanceKm))
+            }
+            if (facts.isNotEmpty()) {
+                Row(modifier = GlanceModifier.fillMaxWidth()) {
+                    facts.forEach { fact ->
+                        // 8% of the readable text colour over the card: a
+                        // subtle chip in every theme, custom or default.
+                        FactPill(fact, data.fg(Nest.ink).copy(alpha = 0.08f), data.fg(Nest.ink))
+                        Spacer(GlanceModifier.width(8.dp))
+                    }
+                }
+                Spacer(GlanceModifier.height(8.dp))
+            }
             Row(modifier = GlanceModifier.fillMaxWidth()) {
+                // One primary action: the thing that needs you today. Draw
+                // stays reachable as a quiet text link, never a second button.
                 ActionPill(
                     label = "Answer Spark",
-                    background = Nest.pillOnLight,
-                    textColor = Nest.ink,
+                    background = data.fg(Nest.ink),
+                    textColor = data.background(Nest.paper),
                     action = openApp(context, "daily-spark"),
                     modifier = GlanceModifier.defaultWeight(),
                 )
                 Spacer(GlanceModifier.width(8.dp))
-                ActionPill(
-                    label = "Draw",
-                    background = Nest.ink,
-                    textColor = Nest.paper,
-                    action = openApp(context, "canvas"),
-                    modifier = GlanceModifier.defaultWeight(),
+                Text(
+                    "Draw",
+                    modifier = GlanceModifier
+                        .clickable(openApp(context, "canvas"))
+                        .padding(horizontal = 10.dp, vertical = 11.dp),
+                    style = TextStyle(
+                        color = ColorProvider(data.fg(Nest.mutedOnLight)),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
                 )
             }
         }
@@ -146,6 +171,28 @@ private fun ActionPill(
                 color = ColorProvider(textColor),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+/** Read-only fact chip (distance, plan countdown). Never a click target. */
+@Composable
+private fun FactPill(label: String, tint: Color, textColor: Color) {
+    Box(
+        modifier = GlanceModifier
+            .background(tint)
+            .cornerRadius(999.dp)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = TextStyle(
+                color = ColorProvider(textColor),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
             ),
             maxLines = 1,
         )
