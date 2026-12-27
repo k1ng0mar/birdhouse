@@ -705,7 +705,7 @@ async fn pet_name_needs_two_to_agree() {
     let q = "SELECT pet_name, pet_name_proposal FROM couples WHERE id = $1";
 
     // A proposes: the proposal waits, the name stays unset.
-    economy::pet_propose(
+    let _ = economy::pet_propose(
         State(f.state.clone()),
         auth(f.a),
         Json(economy::PetNameBody {
@@ -720,7 +720,7 @@ async fn pet_name_needs_two_to_agree() {
     economy::pet_accept(State(f.state.clone()), auth(f.a))
         .await
         .expect_err("own proposal is not acceptance");
-    economy::pet_accept(State(f.state.clone()), auth(f.b))
+    let _ = economy::pet_accept(State(f.state.clone()), auth(f.b))
         .await
         .expect("partner accepts");
     assert_eq!(read(q).await, (Some("Chirp".into()), None));
