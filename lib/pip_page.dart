@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
@@ -17,7 +16,8 @@ const _freezesMax = 2;
 /// Pip: a place to play with the bird, and the facts behind him. He is
 /// fed for real by the two of you showing up, which sets his level, his
 /// streak and his mood; the seed and play buttons here are only for fun
-/// and change nothing on the server. His name lives on this phone.
+/// and change nothing on the server. His name is shared: both partners
+/// agree before it changes.
 /// Pushed route, so no nav bar inside.
 class PipPage extends StatefulWidget {
   const PipPage({super.key});
@@ -27,7 +27,6 @@ class PipPage extends StatefulWidget {
 }
 
 class _PipPageState extends State<PipPage> {
-  static const _storage = FlutterSecureStorage();
 
   /// Every trick he knows, in the order the page lists them.
   static const _tricks = [
@@ -63,7 +62,9 @@ class _PipPageState extends State<PipPage> {
   final _pip = PipController();
   final List<PipAction> _bag = [];
 
-  String _name = 'Pip';
+  /// The agreed name; reads from the couple's shared state so both
+  /// phones always show the same bird.
+  String get _name => eco.petName;
   bool _fedSpark = false;
   bool _fedNote = false;
   bool _fedDrawing = false;
@@ -83,7 +84,7 @@ class _PipPageState extends State<PipPage> {
   /// Next freeze lands at this streak length.
   int get _nextFreezeAt => ((Couple.streak ~/ 7) + 1) * 7;
 
-  /// The house level from Love Coins (both partners' combined XP); falls
+  /// The house level from Coins (both partners' combined XP); falls
   /// back to the streak-derived level when there is no server data yet.
   int get _level => eco.summary?.pip.level ?? (1 + (Couple.streak ~/ 7));
 
@@ -122,7 +123,6 @@ class _PipPageState extends State<PipPage> {
   @override
   void initState() {
     super.initState();
-    _loadName();
     _noteEco();
     if (api.configured) {
       _load();
@@ -148,7 +148,7 @@ class _PipPageState extends State<PipPage> {
       _react('$_name reached level $_seenLevel.');
     } else if (coins != null && (_seenCoins ?? coins) > coins) {
       _pip.play(PipAction.coin);
-      _react('Love Coins came in, and he caught one.');
+      _react('Coins came in, and he caught one.');
     }
     setState(() {});
   }
@@ -308,17 +308,6 @@ class _PipPageState extends State<PipPage> {
     }
   }
 
-  Future<void> _loadName() async {
-    try {
-      final stored = await _storage.read(key: 'pip_name');
-      if (stored != null && stored.trim().isNotEmpty && mounted) {
-        setState(() => _name = stored);
-      }
-    } catch (_) {
-      // Keep the default name.
-    }
-  }
-
   bool _isToday(DateTime? at) {
     if (at == null) return false;
     final now = DateTime.now();
@@ -388,23 +377,49 @@ class _PipPageState extends State<PipPage> {
     }
   }
 
+  /// Propose a name, or accept the partner's pending one. Nothing changes
+  /// until the other partner agrees, so both phones always agree.
   Future<void> _rename() async {
+    final proposal = eco.petProposal;
+    final mine = eco.petProposalMine;
+    final partner = Couple.partnerName;
+    final String body;
+    if (proposal == null) {
+      body = 'The name changes only when your partner accepts.';
+    } else if (mine) {
+      body = 'You suggested "$proposal". Waiting for $partner to accept. '
+          'Saving again replaces it.';
+    } else {
+      body = 'Your partner wants to call him "$proposal". Save to accept, '
+          'or type a different name to suggest back.';
+    }
     final next = await promptSheet(
       context,
       title: 'His name',
-      body: 'The name stays on this phone.',
-      hint: 'Pip',
-      initial: _name,
+      body: body,
+      hint: _name,
+      initial: proposal ?? _name,
       action: 'Save',
       maxLength: 20,
     );
-    if (next == null || next.isEmpty || !mounted) return;
-    setState(() => _name = next);
-    _pip.play(PipAction.wave);
+    if (next == null || !mounted) return;
+    final trimmed = next.trim();
+    if (trimmed.isEmpty) return;
     try {
-      await _storage.write(key: 'pip_name', value: next);
-    } catch (_) {
-      // Applies for this session either way.
+      if (proposal != null && !mine && trimmed == proposal.trim()) {
+        await api.acceptPetName();
+      } else {
+        await api.proposePetName(trimmed);
+      }
+      await eco.refresh();
+      _pip.play(PipAction.wave);
+    } catch (e) {
+      if (mounted) {
+        showAppToast(
+          context,
+          e is ApiException ? e.message : 'That did not go through. Try again.',
+        );
+      }
     }
   }
 
@@ -449,7 +464,13 @@ class _PipPageState extends State<PipPage> {
                     ),
                   ),
                 ),
-                _textLink('Rename', colors, _rename),
+                _textLink(
+                  eco.petProposal != null && !eco.petProposalMine
+                      ? 'Accept'
+                      : 'Rename',
+                  colors,
+                  _rename,
+                ),
               ],
             ),
             const SizedBox(height: 2),

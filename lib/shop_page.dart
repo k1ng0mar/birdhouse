@@ -8,7 +8,7 @@ import 'theme.dart';
 import 'ui_kit.dart';
 import 'widgets.dart';
 
-/// Love Coins shop: Pip's wardrobe and habitats, widget looks, promises
+/// Coins shop: Pip's wardrobe and habitats, widget looks, promises
 /// and custom rewards. Pushed route, no nav bar inside.
 class ShopPage extends StatefulWidget {
   const ShopPage({super.key});
@@ -19,7 +19,7 @@ class ShopPage extends StatefulWidget {
 
 class _ShopPageState extends State<ShopPage> {
   int _tab = 0;
-  static const _tabs = ['Pip', 'Looks', 'Promises', 'Custom'];
+  static List<String> get _tabs => [eco.petName, 'Looks', 'Promises', 'Custom'];
 
   @override
   void initState() {
@@ -165,7 +165,7 @@ class _ShopPageState extends State<ShopPage> {
                         color: colors.mutedForeground,
                       ),
                       Text(
-                        'Love Coins',
+                        'Coins',
                         style: Nest.ui(
                           16,
                           20,

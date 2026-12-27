@@ -5,6 +5,7 @@ import 'package:forui/forui.dart';
 
 import 'api_client.dart';
 import 'coins_page.dart';
+import 'economy.dart';
 import 'feel.dart';
 import 'format.dart';
 import 'location.dart';
@@ -559,7 +560,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 12),
         _Row(
-          label: 'Pip',
+          label: eco.petName,
           onTap: () =>
               Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const PipPage())),
@@ -569,7 +570,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ),
         ),
         _Row(
-          label: 'Love Coins',
+          label: 'Coins',
           onTap: () =>
               Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const CoinsPage())),

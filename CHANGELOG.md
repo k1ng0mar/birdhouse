@@ -18,7 +18,7 @@ First release. Everything below ships; nothing here is planned.
   relay live over the socket, and Maze Chase is refereed by the server.
 - Shared canvas, love notes, plans, memories, bucket list, date ideas.
 - Seasonal content gated by date: advent calendar and holiday packs.
-- Love Coins economy: a ledger with idempotency keys, purchase, spend, and
+- Coins economy: a ledger with idempotency keys, purchase, spend, and
   balance.
 - Ten home-screen widgets on Android via Glance.
 - Location sharing that keeps only the latest point, and only while the

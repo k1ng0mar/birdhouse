@@ -10,7 +10,7 @@ import 'theme.dart';
 import 'ui_kit.dart';
 import 'widgets.dart';
 
-/// Love Coins: balances, the three levels (you, partner, Pip), the weekly
+/// Coins: balances, the three levels (you, partner, Pip), the weekly
 /// goal and the coin ledger. Pushed route, no nav bar inside.
 class CoinsPage extends StatefulWidget {
   const CoinsPage({super.key});
@@ -36,7 +36,7 @@ class _CoinsPageState extends State<CoinsPage> {
       title: 'Move coins to the jar',
       body:
           'You have ${summary.coinsYou} coins. Coins in the house jar '
-          'are spent on Pip and the things you both share.',
+          'are spent on ${eco.petName} and the things you both share.',
       hint: 'Amount',
       action: 'Move',
       keyboard: TextInputType.number,
@@ -98,7 +98,7 @@ class _CoinsPageState extends State<CoinsPage> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    'Love Coins',
+                    'Coins',
                     style: Nest.display(
                       32,
                       36,
@@ -108,7 +108,7 @@ class _CoinsPageState extends State<CoinsPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Earned by showing up together, and spent on Pip, looks and '
+                    'Earned by showing up together, and spent on ${eco.petName}, looks and '
                     'promises for each other.',
                     style: Nest.ui(
                       15,
@@ -121,7 +121,7 @@ class _CoinsPageState extends State<CoinsPage> {
                     Padding(
                       padding: const EdgeInsets.only(top: 14),
                       child: Text(
-                        'Love Coins come from your server.',
+                        'Coins come from your server.',
                         style: Nest.ui(
                           15,
                           21,
@@ -231,7 +231,7 @@ class _CoinsPageState extends State<CoinsPage> {
                     const SizedBox(height: 4),
                     Text(
                       'Your level and your partner\'s are personal and go up '
-                      'with the things you do. Pip\'s level is the house\'s, '
+                      'with the things you do. ${eco.petName}\'s level is the house\'s, '
                       'built from both of you.',
                       style: Nest.ui(
                         14,
@@ -255,7 +255,7 @@ class _CoinsPageState extends State<CoinsPage> {
                     ),
                     const SizedBox(height: 10),
                     _LevelCard(
-                      label: 'Pip\'s house level',
+                      label: '${eco.petName}\'s house level',
                       level: s.pip,
                       dot: Nest.citron,
                     ),

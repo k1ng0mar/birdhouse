@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'api_client.dart';
 import 'session.dart';
 
-/// App-side mirror of the Love Coins economy: balances, levels, shop,
+/// App-side mirror of the Coins economy: balances, levels, shop,
 /// ledger and promises. Server is the source of truth; this only caches
 /// the last read and forwards writes with a fresh idempotency key.
 final eco = Eco();
@@ -34,6 +34,13 @@ class Eco extends ChangeNotifier {
 
   bool get ready => summary != null;
 
+  /// The agreed bird name; "Pip" until the couple agrees on one.
+  String get petName => summary?.petName ?? 'Pip';
+
+  /// Pending name suggestion and whether it is ours (vs the partner's).
+  String? get petProposal => summary?.petNameProposal;
+  bool get petProposalMine => summary?.petNameProposalMine ?? false;
+
   Future<void> refresh() async {
     if (!api.configured || !Couple.paired) {
       clear();
@@ -58,7 +65,7 @@ class Eco extends ChangeNotifier {
       error = null;
     } catch (e) {
       if (gen == _gen) {
-        error = e is ApiException ? e.message : 'Could not load Love Coins.';
+        error = e is ApiException ? e.message : 'Could not load Coins.';
       }
     }
     if (gen == _gen) {

@@ -151,7 +151,7 @@ Shared game state: `POST /v1/games/{id}/state` saves an in-progress board
 without changing whose turn it is (Charades rounds, Word Connect bonus
 words, Shikaku lift and undo). `/turn` keeps handling actual moves.
 
-Love Coins (economy): `GET /v1/economy` (read-only: balances you/partner/
+Coins (economy): `GET /v1/economy` (read-only: balances you/partner/
 house, the three levels you/partner/Pip with XP, into-level and title, Pip's
 accessory and habitat, weekly goal progress, earn/xp config, pending
 promises), `GET /v1/economy/ledger`, `POST /v1/economy/jar`
@@ -221,7 +221,7 @@ result uses round wins, orbs banked as runner, then capture time, with a draw
 allowed. Snapshots go to the couple's room at 10 Hz (every other 50ms tick);
 `game_turns` holds only public milestones and no raw input. Finish,
 turn and the sealed-game paths reject Maze Chase as server-managed, and no
-Love Coins are paid for a match.
+Coins are paid for a match.
 
 Finish takes `winner: "me"|"partner"|"draw"`. Summary is the running
 score per kind from the caller's point of view. Kinds: pairfall, 2048,

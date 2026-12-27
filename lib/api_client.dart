@@ -52,13 +52,13 @@ class ApiException implements Exception {
     'media_unreachable' => 'Could not reach photo storage. Try again.',
     'invalid_location' => 'That location is not valid.',
     'invalid_drawing' => 'That drawing could not be saved.',
-    'insufficient_funds' => 'Not enough Love Coins for that yet.',
+    'insufficient_funds' => 'Not enough Coins for that yet.',
     'already_owned' => 'You both already have that one.',
     'invalid_state' => 'That is not possible right now.',
     'invalid_item' => 'That item is not in the shop.',
     'own_reward' => 'Your partner has to be the one who buys your reward.',
     'not_allowed' => 'Only your partner can do that.',
-    'not_owned' => 'Pip does not own that yet.',
+    'not_owned' => 'You do not own that yet.',
     'invalid_price' => 'Pick a price between 10 and 1000 coins.',
     'invalid_amount' => 'That amount is not valid.',
     'invalid_action' => 'That action is not valid.',
@@ -589,7 +589,7 @@ class EcoLevel {
       xpForNext <= 0 ? 0 : (intoLevel / xpForNext).clamp(0, 1).toDouble();
 }
 
-/// GET /v1/economy: balances, the three levels, Pip, weekly goal, config.
+/// GET /v1/economy: balances, the three levels, the bird, weekly goal, config.
 class EconomySummary {
   final int coinsYou;
   final int coinsPartner;
@@ -599,6 +599,14 @@ class EconomySummary {
   final EcoLevel pip;
   final String? pipAccessory;
   final String? pipHabitat;
+
+  /// Shared bird name; null until the couple agrees on one (client shows
+  /// the default "Pip" until then).
+  final String? petName;
+
+  /// Pending proposal, and whether it is this account's own.
+  final String? petNameProposal;
+  final bool petNameProposalMine;
   final int weeklyProgress;
   final int weeklyTarget;
   final int promisesPending;
@@ -614,6 +622,9 @@ class EconomySummary {
     this.pip,
     this.pipAccessory,
     this.pipHabitat,
+    this.petName,
+    this.petNameProposal,
+    this.petNameProposalMine,
     this.weeklyProgress,
     this.weeklyTarget,
     this.promisesPending,
@@ -625,6 +636,7 @@ class EconomySummary {
     final coins = j['coins'] as Map<String, dynamic>? ?? const {};
     final levels = j['levels'] as Map<String, dynamic>? ?? const {};
     final pip = j['pip'] as Map<String, dynamic>? ?? const {};
+    final pet = j['pet'] as Map<String, dynamic>? ?? const {};
     final weekly = j['weekly'] as Map<String, dynamic>? ?? const {};
     final earn = <String, int>{};
     final earnRaw = j['earn'] as Map<String, dynamic>? ?? const {};
@@ -642,6 +654,9 @@ class EconomySummary {
       lvl('pip'),
       pip['accessory'] as String?,
       pip['habitat'] as String?,
+      pet['name'] as String?,
+      pet['proposal'] as String?,
+      pet['proposal_mine'] as bool? ?? false,
       (weekly['progress'] as num?)?.toInt() ?? 0,
       (weekly['target'] as num?)?.toInt() ?? 3,
       (j['promises_pending'] as num?)?.toInt() ?? 0,
@@ -1708,7 +1723,7 @@ class BirdhouseApi {
     await _call('POST', '/v1/spark/today', body: {'answer': answer}),
   );
 
-  // --- Love Coins economy ---
+  // --- Coins economy ---
 
   Future<EconomySummary> economy() async =>
       EconomySummary.fromJson(await _call('GET', '/v1/economy'));
@@ -1730,6 +1745,13 @@ class BirdhouseApi {
     '/v1/pip',
     body: {'accessory': accessory, 'habitat': habitat},
   );
+
+  /// Suggest the bird's name. It changes only once the partner accepts.
+  Future<void> proposePetName(String name) =>
+      _call('POST', '/v1/pet/propose', body: {'name': name});
+
+  /// Accept the partner's pending name suggestion.
+  Future<void> acceptPetName() => _call('POST', '/v1/pet/accept');
 
   Future<({List<ShopItem> items, List<CustomReward> custom, int customMax})>
   shop() async {

@@ -1,4 +1,4 @@
-//! Love Coins economy: coin ledger, affection XP, server-owned config,
+//! Coins economy: coin ledger, affection XP, server-owned config,
 //! shop, ownership, promises and the reconciler loop.
 //!
 //! Rules that hold everywhere here:
@@ -1780,12 +1780,21 @@ pub async fn economy_summary(
     };
     let pip_xp = house_xp_total(&state, couple_id).await?;
 
-    let pip: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT pip_accessory, pip_habitat FROM couples WHERE id = $1")
-            .bind(couple_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let (pip_accessory, pip_habitat) = pip.unwrap_or((None, None));
+    let pip: Option<(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<Uuid>,
+    )> = sqlx::query_as(
+        "SELECT pip_accessory, pip_habitat, pet_name, pet_name_proposal, pet_name_proposed_by
+             FROM couples WHERE id = $1",
+    )
+    .bind(couple_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (pip_accessory, pip_habitat, pet_name, pet_proposal, pet_proposed_by) =
+        pip.unwrap_or((None, None, None, None, None));
 
     let day = auth.today(&state.config);
     let week_start = monday_of(day);
@@ -1816,6 +1825,11 @@ pub async fn economy_summary(
             "pip": level_for(pip_xp),
         },
         "pip": { "accessory": pip_accessory, "habitat": pip_habitat },
+        "pet": {
+            "name": pet_name,
+            "proposal": pet_proposal,
+            "proposal_mine": pet_proposed_by == Some(auth.user_id),
+        },
         "weekly": {
             "progress": progress,
             "target": cfg.weekly_target,
@@ -1914,6 +1928,68 @@ pub async fn pip_equip(
     Ok(Json(
         set_pip(&state, &ctx, body.accessory, body.habitat).await?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PetNameBody {
+    pub name: String,
+}
+
+/// Propose the bird's name. It only becomes the shared name once the
+/// other partner accepts, so one person can never rename unilaterally.
+pub async fn pet_propose(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<PetNameBody>,
+) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let name = body.name.trim();
+    if name.is_empty() || name.chars().count() > 20 || name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("invalid_name"));
+    }
+    sqlx::query(
+        "UPDATE couples SET pet_name_proposal = $2, pet_name_proposed_by = $3 WHERE id = $1",
+    )
+    .bind(couple_id)
+    .bind(name)
+    .bind(auth.user_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({
+        "ok": true,
+        "pet": { "proposal": name, "proposal_mine": true },
+    })))
+}
+
+/// Accept your partner's pending proposal. Your own proposal is rejected:
+/// agreement takes two.
+pub async fn pet_accept(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {
+    let couple_id = auth.require_couple()?;
+    let row: Option<(Option<String>, Option<Uuid>)> =
+        sqlx::query_as("SELECT pet_name_proposal, pet_name_proposed_by FROM couples WHERE id = $1")
+            .bind(couple_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (proposal, proposed_by) = row.unwrap_or((None, None));
+    let Some(proposal) = proposal else {
+        return Err(ApiError::bad_request("no_proposal"));
+    };
+    if proposed_by == Some(auth.user_id) {
+        return Err(ApiError::bad_request("own_proposal"));
+    }
+    sqlx::query(
+        "UPDATE couples SET pet_name = $2, pet_name_proposal = NULL, pet_name_proposed_by = NULL
+         WHERE id = $1",
+    )
+    .bind(couple_id)
+    .bind(&proposal)
+    .execute(&state.pool)
+    .await?;
+    Ok(Json(json!({
+        "ok": true,
+        "pet": { "name": proposal, "proposal": null, "proposal_mine": false },
+    })))
 }
 
 pub async fn shop_list(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<Value>> {

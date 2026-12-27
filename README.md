@@ -104,7 +104,7 @@ push notifications, location sharing, a new recovery code, password change,
 sign out (this phone, or everywhere, which revokes every session of the
 account on the server), unlink and delete account.
 
-## Love Coins
+## Coins
 
 A small economy earned by showing up together. Nothing is bought with real
 money.
@@ -201,7 +201,7 @@ What does exist is small, specific, and runs on every push:
 - ten focused Flutter tests in `test/`, added alongside specific features
   (the two-phone game links, the seasonal gates, shikaku, and a few UI
   regressions). They pin behaviour rather than prove correctness.
-- the Love Coins economy integration test, which creates its own throwaway
+- the Coins economy integration test, which creates its own throwaway
   database and runs the real migrations:
 
 ```bash

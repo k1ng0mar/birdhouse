@@ -142,7 +142,7 @@ enum PipAction {
   /// Waves hello with one wing.
   wave,
 
-  /// A Love Coin drops in and he jumps to catch it.
+  /// A coin drops in and he jumps to catch it.
   coin,
 
   /// Leans into a scratch, eyes shut, blushing.
@@ -1481,7 +1481,7 @@ class _PipBirdState extends State<PipBird> with SingleTickerProviderStateMixin {
       image: !widget.interactive,
       button: widget.interactive,
       label:
-          'Pip the bird, ${widget.mood.label.toLowerCase()}'
+          'The bird, ${widget.mood.label.toLowerCase()}'
           '${widget.interactive ? '. Tap to poke him, hold to pet him.' : ''}',
       onTap: widget.interactive ? () => _play(PipAction.poke) : null,
       onLongPress: widget.interactive ? () => _play(PipAction.petted) : null,
@@ -1684,7 +1684,7 @@ double _keys(double u, List<(double, double)> k) {
   return k.last.$2;
 }
 
-/// Where the falling Love Coin is at progress [u] of the coin one-shot:
+/// Where the falling coin is at progress [u] of the coin one-shot:
 /// a curve from the top right into the top of his head.
 Offset _coinAt(double u) {
   final v = Curves.easeIn.transform(_seg(u, 0, 0.45));

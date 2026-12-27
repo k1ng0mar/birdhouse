@@ -1016,7 +1016,7 @@ class _ShortcutRow extends StatelessWidget {
   }
 }
 
-/// Love Coins balance, sitting in the header. Tap for the coins page.
+/// Coins balance, sitting in the header. Tap for the coins page.
 class _CoinPill extends StatelessWidget {
   const _CoinPill();
 

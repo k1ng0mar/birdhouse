@@ -8,7 +8,9 @@
 //!     cargo test --test economy
 //!
 //! The URL must be plain (no query parameters) and the role needs CREATEDB.
-use birdhouse_server::{economy, AppState, Config};
+use axum::extract::State;
+use axum::Json;
+use birdhouse_server::{economy, AppState, AuthUser, Config};
 use chrono::NaiveDate;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{AssertSqlSafe, PgPool};
@@ -673,5 +675,73 @@ async fn game_reward_thresholds() {
             .unwrap(),
         20
     );
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn pet_name_needs_two_to_agree() {
+    let f = Fixture::new().await;
+    let auth = |who: Uuid| AuthUser {
+        user_id: who,
+        username: String::new(),
+        session_id: Uuid::new_v4(),
+        family_id: Uuid::new_v4(),
+        couple_id: Some(f.couple_id),
+        house_id: None,
+        timezone: None,
+        partner_timezone: None,
+    };
+    let read = |sql: &'static str| {
+        let pool = f.state.pool.clone();
+        let id = f.couple_id;
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<String>)>(sql)
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let q = "SELECT pet_name, pet_name_proposal FROM couples WHERE id = $1";
+
+    // A proposes: the proposal waits, the name stays unset.
+    economy::pet_propose(
+        State(f.state.clone()),
+        auth(f.a),
+        Json(economy::PetNameBody {
+            name: "Chirp".into(),
+        }),
+    )
+    .await
+    .expect("propose");
+    assert_eq!(read(q).await, (None, Some("Chirp".into())));
+
+    // Agreement takes two: your own proposal is not acceptance.
+    economy::pet_accept(State(f.state.clone()), auth(f.a))
+        .await
+        .expect_err("own proposal is not acceptance");
+    economy::pet_accept(State(f.state.clone()), auth(f.b))
+        .await
+        .expect("partner accepts");
+    assert_eq!(read(q).await, (Some("Chirp".into()), None));
+
+    // Blank and over-long names never land.
+    economy::pet_propose(
+        State(f.state.clone()),
+        auth(f.a),
+        Json(economy::PetNameBody { name: "   ".into() }),
+    )
+    .await
+    .expect_err("blank name");
+    economy::pet_propose(
+        State(f.state.clone()),
+        auth(f.a),
+        Json(economy::PetNameBody {
+            name: "x".repeat(21),
+        }),
+    )
+    .await
+    .expect_err("name too long");
+
     f.finish().await;
 }

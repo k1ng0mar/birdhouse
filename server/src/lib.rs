@@ -304,12 +304,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/games/{id}/maze/input", post(maze::input))
         .route("/v1/games/{id}/maze/beat", post(maze::beat))
         .route("/v1/ws", get(ws::ws_handler))
-        // Love Coins economy. GETs never write; awards happen on the
+        // Coins economy. GETs never write; awards happen on the
         // qualifying writes and in economy::reconcile_loop.
         .route("/v1/economy", get(economy::economy_summary))
         .route("/v1/economy/ledger", get(economy::economy_ledger))
         .route("/v1/economy/jar", post(economy::economy_jar))
         .route("/v1/pip", put(economy::pip_equip))
+        .route("/v1/pet/propose", post(economy::pet_propose))
+        .route("/v1/pet/accept", post(economy::pet_accept))
         .route("/v1/shop", get(economy::shop_list))
         .route("/v1/shop/buy", post(economy::shop_buy))
         .route("/v1/shop/custom", post(economy::shop_custom_create))

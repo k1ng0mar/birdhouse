@@ -107,7 +107,7 @@ class _PromisesPageState extends State<PromisesPage> {
                           color: colors.mutedForeground,
                         ),
                         Text(
-                          'Love Coins',
+                          'Coins',
                           style: Nest.ui(
                             16,
                             20,
