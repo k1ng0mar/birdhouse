@@ -189,6 +189,79 @@ class SheetHeader extends StatelessWidget {
 
 /// The house button: black pill (primary), muted pill (secondary), or red
 /// text for a destructive choice. A spinner replaces the label while busy.
+/// d3motion press response: compression at the contact point, 100ms down
+/// and 150ms back. Reduced motion gets an opacity dip instead of the scale.
+class Pressable extends StatefulWidget {
+  const Pressable({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.behavior = HitTestBehavior.opaque,
+    this.dip = 0.97,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final HitTestBehavior behavior;
+  final double dip;
+
+  @override
+  State<Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<Pressable>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _press = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 100),
+    reverseDuration: const Duration(milliseconds: 150),
+  );
+  late final CurvedAnimation _curve = CurvedAnimation(
+    parent: _press,
+    curve: const Cubic(0.4, 0, 0.2, 1),
+    reverseCurve: const Cubic(0.22, 0.8, 0.2, 1),
+  );
+
+  @override
+  void dispose() {
+    _press.dispose();
+    _curve.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final child = widget.child;
+    if (widget.onTap == null) return child;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    // Listener, not onTapDown: the tap recognizer waits out the 100ms
+    // press deadline before it fires, which would delay the contact
+    // response past the point of feeling like contact.
+    return Listener(
+      behavior: widget.behavior,
+      onPointerDown: (_) => _press.forward(),
+      onPointerUp: (_) => _press.reverse(),
+      onPointerCancel: (_) => _press.reverse(),
+      child: GestureDetector(
+      behavior: widget.behavior,
+      onTap: widget.onTap,
+      child: AnimatedBuilder(
+        animation: _press,
+        builder: (context, child) {
+          final t = _curve.value;
+          if (reduce) return Opacity(opacity: 1 - 0.08 * t, child: child);
+          return Transform.scale(
+            scale: 1 - (1 - widget.dip) * t,
+            child: child,
+          );
+        },
+        child: child,
+      ),
+      ),
+    );
+  }
+}
+
 class AppButton extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
@@ -222,7 +295,7 @@ class AppButton extends StatelessWidget {
       button: true,
       enabled: enabled,
       label: label,
-      child: GestureDetector(
+      child: Pressable(
         onTap: enabled
             ? () {
                 Feel.play(Sfx.tap);

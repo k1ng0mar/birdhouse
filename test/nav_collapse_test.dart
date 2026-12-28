@@ -30,9 +30,9 @@ void main() {
     final pageCollapsed = tester.getSize(find.byType(IndexedStack)).height;
 
     expect(
-      find.byType(FBottomNavigationBar),
+      find.byType(FBottomNavigationBar).hitTestable(),
       findsNothing,
-      reason: 'the full bar should be replaced by the collapsed icon',
+      reason: 'the full bar must be clipped away and inert when collapsed',
     );
     expect(
       pageCollapsed,

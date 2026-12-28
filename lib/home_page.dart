@@ -448,11 +448,7 @@ class _Card extends StatelessWidget {
       child: child,
     );
     if (onTap == null) return body;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: body,
-    );
+    return Pressable(onTap: onTap, child: body);
   }
 }
 

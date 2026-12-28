@@ -92,8 +92,20 @@ class BirdhouseShell extends StatefulWidget {
 }
 
 class _BirdhouseShellState extends State<BirdhouseShell>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   late int _tab = widget.initialTab;
+  // d3motion tab change: one 350ms settle curve, content slides a hair in
+  // the direction of travel while the bar stays the anchor.
+  late final AnimationController _tabAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 350),
+    value: 1,
+  );
+  late final CurvedAnimation _tabCurve = CurvedAnimation(
+    parent: _tabAnim,
+    curve: const Cubic(0.22, 0.8, 0.2, 1),
+  );
+  int _tabDir = 1;
   bool _navTucked = false;
   bool _chromeHidden = false;
   Timer? _idleTimer;
@@ -130,6 +142,8 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   @override
   void dispose() {
+    _tabAnim.dispose();
+    _tabCurve.dispose();
     _widgetSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     Live.stop();
@@ -151,7 +165,15 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   void _goTo(int tab) {
     if (!mounted) return;
-    if (tab != _tab) Feel.buzz(Buzz.tick);
+    if (tab != _tab) {
+      Feel.buzz(Buzz.tick);
+      _tabDir = tab > _tab ? 1 : -1;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _tabAnim.value = 1;
+      } else {
+        _tabAnim.forward(from: 0);
+      }
+    }
     setState(() => _tab = tab);
   }
 
@@ -219,30 +241,54 @@ class _BirdhouseShellState extends State<BirdhouseShell>
         children: [
           FScaffold(
             childPad: false,
-            footer: _chromeHidden || _navTucked
+            footer: _chromeHidden
                 ? null
-                : FBottomNavigationBar(
-                    index: _tab,
-                    onChange: _goTo,
-                    children: [
-                      for (var i = 0; i < _labels.length; i++)
-                        FBottomNavigationBarItem(
-                          icon: Icon(_icons[i]),
-                          label: Text(_labels[i]),
-                        ),
-                    ],
+                : TweenAnimationBuilder<double>(
+                    tween: Tween(end: _navTucked ? 0.0 : 1.0),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, t, child) => ClipRect(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        heightFactor: t,
+                        child: child,
+                      ),
+                    ),
+                    child: FBottomNavigationBar(
+                      index: _tab,
+                      onChange: _goTo,
+                      children: [
+                        for (var i = 0; i < _labels.length; i++)
+                          FBottomNavigationBarItem(
+                            icon: Icon(_icons[i]),
+                            label: Text(_labels[i]),
+                          ),
+                      ],
+                    ),
                   ),
             child: SafeArea(
-              child: IndexedStack(
-                index: _tab,
-                children: [
-                  for (var i = 0; i < _labels.length; i++)
-                    // Only the open tab and the ones opened before are built:
-                    // a tab's page is kept mounted from its first visit on.
-                    _pages[i] != null || i == _tab
-                        ? _page(i)
-                        : const SizedBox.shrink(),
-                ],
+              child: FadeTransition(
+                opacity: _tabCurve,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: Offset(_tabDir * 0.03, 0),
+                    end: Offset.zero,
+                  ).animate(_tabCurve),
+                  child: IndexedStack(
+                    index: _tab,
+                    children: [
+                      for (var i = 0; i < _labels.length; i++)
+                        // Only the open tab and the ones opened before are
+                        // built: a tab's page is kept mounted from its first
+                        // visit on.
+                        _pages[i] != null || i == _tab
+                            ? _page(i)
+                            : const SizedBox.shrink(),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -250,7 +296,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             const Positioned.fill(child: IgnorePointer(child: Snowfall())),
           // Collapsed, the bar is one floating icon over the page: no
           // footer strip, no border line, no label.
-          if (_navTucked && !_chromeHidden) _tuckedButton(colors),
+          if (!_chromeHidden) _tuckedButton(colors),
         ],
       ),
     );
@@ -259,11 +305,25 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   /// The collapsed bar: the active tab's icon alone, floating where that
   /// tab sits in the full bar. A tap brings the full bar back.
   Widget _tuckedButton(FColors colors) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
     return Positioned(
       left: 16,
       right: 16,
       bottom: MediaQuery.of(context).viewPadding.bottom + 12,
-      child: Align(
+      child: AnimatedSlide(
+        duration: reduce
+            ? Duration.zero
+            : const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        offset: _navTucked ? Offset.zero : const Offset(0, 1.4),
+        child: AnimatedOpacity(
+          duration: reduce
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
+          opacity: _navTucked ? 1 : 0,
+          child: IgnorePointer(
+            ignoring: !_navTucked,
+            child: Align(
         alignment: Alignment(-1 + _tab * 0.5, 0),
         heightFactor: 1,
         child: Semantics(
@@ -285,8 +345,11 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             ),
           ),
         ),
+        ),
       ),
-    );
+    ),
+  ),
+  );
   }
 }
 
