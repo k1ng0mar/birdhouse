@@ -1,6 +1,6 @@
 # Alternative to Docker: run the binary directly under systemd.
-# Install steps in HANDOVER.md. Secrets live in /etc/birdhouse/env (0600,
-# owned by root; systemd reads it before dropping to the birdhouse user).
+# Secrets live in /etc/birdhouse/env (0600, owned by root; systemd reads
+# it before dropping to the birdhouse user).
 [Unit]
 Description=Birdhouse server
 After=network.target postgresql.service
