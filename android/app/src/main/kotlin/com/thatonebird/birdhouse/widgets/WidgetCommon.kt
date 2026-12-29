@@ -45,7 +45,6 @@ internal object Nest {
     val ink = Color(0xFF161619) // n900
     val paper = Color(0xFFFFFFFF) // n0
     val mutedOnLight = Color(0xFF6E6E77) // n500
-    val pillOnLight = Color(0xFFF6F6F7) // n50
     val cobalt = Color(0xFF2F55F5) // self
     val tangerine = Color(0xFFFF6A2B) // partner
     val citron = Color(0xFFF2DC1D) // streak only
