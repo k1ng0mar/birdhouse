@@ -223,7 +223,7 @@ class _HomePageState extends State<HomePage> {
             colors: colors,
             onTap: widget.onNavigate == null
                 ? null
-                : () => widget.onNavigate!(0),
+                : () => widget.onNavigate!(4),
           ),
           if (_quizzesWaiting.isNotEmpty || _gamesWaiting.isNotEmpty) ...[
             const SizedBox(height: 16),

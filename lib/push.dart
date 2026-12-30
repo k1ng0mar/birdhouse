@@ -79,8 +79,13 @@ abstract final class PushService {
   /// Set by main.dart: opens the tab that suits a push [type].
   static void Function(String type)? onOpen;
 
-  static Future<bool> init() async {
-    if (_ready) return true;
+  static Future<bool>? _initFuture;
+
+  /// One init at a time: main.dart calls init and registerToken together.
+  static Future<bool> init() =>
+      _ready ? Future.value(true) : (_initFuture ??= _init());
+
+  static Future<bool> _init() async {
     try {
       await Firebase.initializeApp();
       FirebaseMessaging.onBackgroundMessage(_onBackgroundMessage);
@@ -92,6 +97,13 @@ abstract final class PushService {
           if (type != null) onOpen?.call(type);
         },
       );
+      // A data-only push killed the app and showed a local notification:
+      // its tap is here, not in getInitialMessage.
+      final launch = await _local.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true) {
+        final payload = launch?.notificationResponse?.payload;
+        if (payload != null && payload.isNotEmpty) onOpen?.call(payload);
+      }
       const channel = AndroidNotificationChannel(
         'birdhouse',
         'Birdhouse',
@@ -109,12 +121,26 @@ abstract final class PushService {
       });
       final initial = await FirebaseMessaging.instance.getInitialMessage();
       if (initial != null) onOpen?.call(initial.data['type'] as String? ?? '');
+      _watchTokenRefresh();
       _ready = true;
       return true;
     } catch (_) {
       // No google-services.json in this build, or no Play services.
+      _initFuture = null;
       return false;
     }
+  }
+
+  /// Sends a rotated FCM token to the server, once: [_init] succeeds once.
+  static void _watchTokenRefresh() {
+    FirebaseMessaging.instance.onTokenRefresh.listen((token) async {
+      if (!api.configured) return;
+      try {
+        await api.registerPush(token);
+      } catch (_) {
+        // Next open registers it again.
+      }
+    });
   }
 
   /// Asks for notification permission and registers this device's token.
@@ -127,14 +153,6 @@ abstract final class PushService {
         return false;
       }
       await registerToken();
-      FirebaseMessaging.instance.onTokenRefresh.listen((token) async {
-        if (!api.configured) return;
-        try {
-          await api.registerPush(token);
-        } catch (_) {
-          // Next open registers it again.
-        }
-      });
       return true;
     } catch (_) {
       return false;

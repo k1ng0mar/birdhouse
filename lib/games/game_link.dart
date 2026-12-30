@@ -194,14 +194,8 @@ class GameLink extends ChangeNotifier {
     bool bookkeeping = false,
   }) async {
     if (!myTurn && !bookkeeping) return false;
-    if (action == null && !bookkeeping) {
-      // The partner's board takes over the moment the piece lands: the
-      // whole next state rides the socket ahead of the HTTP round trip,
-      // and the server's copy confirms it a beat later.
-      api.wsSend('game', {
-        'game_id': id,
-        'commit': {'state': next, 'version': _version + 1},
-      });
+    final optimistic = action == null && !bookkeeping;
+    if (optimistic) {
       _myTurn = false;
       _state = next;
       notifyListeners();
@@ -216,6 +210,14 @@ class GameLink extends ChangeNotifier {
       _seq = res.seq;
       if (!bookkeeping) recent.add(text);
       _adopt(res.game);
+      // The partner's board takes over only after the server accepted the
+      // turn, so a failed or raced move is never shown as real.
+      if (optimistic) {
+        api.wsSend('game', {
+          'game_id': id,
+          'commit': {'state': res.game.state, 'version': res.game.version},
+        });
+      }
       return true;
     } on ApiException catch (e) {
       if (e.code == 'version_conflict' || e.code == 'not_your_turn') {

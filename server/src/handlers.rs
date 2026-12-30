@@ -19,6 +19,20 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
         .is_some_and(|c| c == "23505")
 }
 
+/// Argon2 is CPU-heavy: keep it off the Tokio worker threads.
+async fn hash_secret_async(secret: String) -> ApiResult<String> {
+    tokio::task::spawn_blocking(move || security::hash_secret(&secret))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())
+}
+
+async fn verify_secret_async(secret: String, phc: String) -> bool {
+    tokio::task::spawn_blocking(move || security::verify_secret(&secret, &phc))
+        .await
+        .unwrap_or(false)
+}
+
 async fn partner_of(
     state: &AppState,
     couple_id: Uuid,
@@ -152,6 +166,8 @@ pub async fn register(
     };
     let recovery = security::new_recovery_code();
     let user_id = Uuid::new_v4();
+    let password_hash = hash_secret_async(body.password).await?;
+    let recovery_hash = hash_secret_async(security::normalise_code(&recovery)).await?;
     let result = sqlx::query(
         "INSERT INTO users (id, username, username_lower, password_hash, recovery_hash, timezone)
          VALUES ($1,$2,$3,$4,$5,$6)",
@@ -159,11 +175,8 @@ pub async fn register(
     .bind(user_id)
     .bind(&body.username)
     .bind(body.username.to_lowercase())
-    .bind(security::hash_secret(&body.password).map_err(|_| ApiError::internal())?)
-    .bind(
-        security::hash_secret(&security::normalise_code(&recovery))
-            .map_err(|_| ApiError::internal())?,
-    )
+    .bind(&password_hash)
+    .bind(&recovery_hash)
     .bind(&timezone)
     .execute(&state.pool)
     .await;
@@ -206,13 +219,13 @@ pub async fn login(
 
     let Some((user_id, hash, failures, locked_until)) = row else {
         // Burn the same Argon2 work so timing does not enumerate usernames.
-        let _ = security::verify_secret(&body.password, security::dummy_hash());
+        let _ = verify_secret_async(body.password, security::dummy_hash().to_string()).await;
         return Err(ApiError::unauthorized());
     };
     if locked_until.is_some_and(|t| t > Utc::now()) {
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "account_locked"));
     }
-    if !security::verify_secret(&body.password, &hash) {
+    if !verify_secret_async(body.password, hash).await {
         let failures = failures + 1;
         let lock_mins = security::lockout_minutes(failures);
         sqlx::query(
@@ -328,24 +341,23 @@ pub async fn recover(
             .fetch_optional(&state.pool)
             .await?;
     let Some((user_id, hash)) = row else {
-        let _ = security::verify_secret("x", security::dummy_hash());
+        let _ = verify_secret_async("x".to_string(), security::dummy_hash().to_string()).await;
         return Err(ApiError::unauthorized());
     };
-    if !security::verify_secret(&security::normalise_code(&body.recovery_code), &hash) {
+    if !verify_secret_async(security::normalise_code(&body.recovery_code), hash).await {
         return Err(ApiError::unauthorized());
     }
     // Recovery code is single-use: rotate it and revoke every session.
     let recovery = security::new_recovery_code();
+    let password_hash = hash_secret_async(body.new_password).await?;
+    let recovery_hash = hash_secret_async(security::normalise_code(&recovery)).await?;
     sqlx::query(
         "UPDATE users SET password_hash=$2, recovery_hash=$3, failed_logins=0, locked_until=NULL
          WHERE id=$1",
     )
     .bind(user_id)
-    .bind(security::hash_secret(&body.new_password).map_err(|_| ApiError::internal())?)
-    .bind(
-        security::hash_secret(&security::normalise_code(&recovery))
-            .map_err(|_| ApiError::internal())?,
-    )
+    .bind(&password_hash)
+    .bind(&recovery_hash)
     .execute(&state.pool)
     .await?;
     sqlx::query(
@@ -374,16 +386,14 @@ pub async fn regenerate_recovery(
         .bind(auth.user_id)
         .fetch_one(&state.pool)
         .await?;
-    if !security::verify_secret(&body.password, &hash) {
+    if !verify_secret_async(body.password, hash).await {
         return Err(ApiError::unauthorized());
     }
     let recovery = security::new_recovery_code();
+    let recovery_hash = hash_secret_async(security::normalise_code(&recovery)).await?;
     sqlx::query("UPDATE users SET recovery_hash=$2 WHERE id=$1")
         .bind(auth.user_id)
-        .bind(
-            security::hash_secret(&security::normalise_code(&recovery))
-                .map_err(|_| ApiError::internal())?,
-        )
+        .bind(&recovery_hash)
         .execute(&state.pool)
         .await?;
     Ok(Json(json!({ "recovery_code": recovery })))
@@ -520,15 +530,16 @@ pub async fn change_password(
         .bind(auth.user_id)
         .fetch_one(&state.pool)
         .await?;
-    if !security::verify_secret(&body.current_password, &hash) {
+    if !verify_secret_async(body.current_password, hash).await {
         return Err(ApiError::unauthorized());
     }
     if !security::valid_password(&body.new_password) {
         return Err(ApiError::bad_request("weak_password"));
     }
+    let password_hash = hash_secret_async(body.new_password).await?;
     sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1")
         .bind(auth.user_id)
-        .bind(security::hash_secret(&body.new_password).map_err(|_| ApiError::internal())?)
+        .bind(&password_hash)
         .execute(&state.pool)
         .await?;
     sqlx::query(
@@ -575,7 +586,7 @@ pub async fn delete_me(
         .bind(auth.user_id)
         .fetch_one(&state.pool)
         .await?;
-    if !security::verify_secret(&body.password, &hash) {
+    if !verify_secret_async(body.password, hash).await {
         return Err(ApiError::unauthorized());
     }
     let mut tx = state.pool.begin().await?;
@@ -741,11 +752,13 @@ pub async fn pairing_join(
     if members >= 2 && auth.house_id != Some(couple_id) {
         return Err(invalid());
     }
-    // Single-use, atomically.
+    // Single-use, atomically: code claim, membership moves and activation
+    // commit together or not at all.
+    let mut tx = state.pool.begin().await?;
     let claimed =
         sqlx::query("UPDATE pairing_codes SET used_at=now() WHERE id=$1 AND used_at IS NULL")
             .bind(code_id)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
     if claimed.rows_affected() == 0 {
         return Err(invalid());
@@ -753,28 +766,38 @@ pub async fn pairing_join(
     sqlx::query("DELETE FROM couple_members WHERE user_id=$1 AND couple_id <> $2")
         .bind(auth.user_id)
         .bind(couple_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     // The abandoned house (the one the pairing screen opened) must not keep
     // an invite alive: joining it later would land someone in an empty pair.
     sqlx::query("DELETE FROM pairing_codes WHERE creator_id=$1 AND couple_id <> $2")
         .bind(auth.user_id)
         .bind(couple_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    // Drop the empty houses left behind: no members and no invite.
+    sqlx::query(
+        "DELETE FROM couples c WHERE c.id <> $1
+           AND NOT EXISTS (SELECT 1 FROM couple_members m WHERE m.couple_id = c.id)
+           AND NOT EXISTS (SELECT 1 FROM pairing_codes p WHERE p.couple_id = c.id)",
+    )
+    .bind(couple_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO couple_members (couple_id, user_id, active) VALUES ($1,$2,true)
          ON CONFLICT (couple_id, user_id) DO UPDATE SET active=true",
     )
     .bind(couple_id)
     .bind(auth.user_id)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
     // Reconnect restores the same house for both sides.
     sqlx::query("UPDATE couple_members SET active=true WHERE couple_id=$1")
         .bind(couple_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     state.notify_partner(couple_id, auth.user_id, "pairing", couple_id.to_string());
     Ok(Json(json!({ "paired": true })))
 }
@@ -905,23 +928,22 @@ pub async fn quiz_list(State(state): State<AppState>, auth: AuthUser) -> ApiResu
     )
     .fetch_all(&state.pool)
     .await?;
+    // One read for every answer of this couple, not one query per pack.
+    let answers: Vec<(String, Uuid, Value)> =
+        sqlx::query_as("SELECT pack_id, user_id, answers FROM quiz_answers WHERE couple_id=$1")
+            .bind(couple_id)
+            .fetch_all(&state.pool)
+            .await?;
     let mut out = Vec::new();
     for (id, title, version, questions) in packs {
-        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
-            "SELECT user_id, answers FROM quiz_answers WHERE couple_id=$1 AND pack_id=$2",
-        )
-        .bind(couple_id)
-        .bind(&id)
-        .fetch_all(&state.pool)
-        .await?;
-        let mine = rows
+        let mine = answers
             .iter()
-            .find(|(u, _)| *u == auth.user_id)
-            .map(|(_, a)| answers_vec(a));
-        let partner = rows
+            .find(|(p, u, _)| *p == id && *u == auth.user_id)
+            .map(|(_, _, a)| answers_vec(a));
+        let partner = answers
             .iter()
-            .find(|(u, _)| *u != auth.user_id)
-            .map(|(_, a)| answers_vec(a));
+            .find(|(p, u, _)| *p == id && *u != auth.user_id)
+            .map(|(_, _, a)| answers_vec(a));
         let in_sync = match (&mine, &partner) {
             (Some(m), Some(p)) => security::in_sync_percent(m, p),
             _ => None,

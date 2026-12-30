@@ -160,6 +160,7 @@ abstract final class Session {
       await syncTimezone();
       unawaited(eco.refresh());
     } else {
+      _lastWidgets = null;
       eco.clear();
       try {
         await WidgetBridge.clear();
@@ -219,6 +220,7 @@ abstract final class Session {
       final me = results.first as Me;
       final wasPaired = Couple.paired;
       Couple.apply(me);
+      if (!me.paired) _lastWidgets = null;
       if (me.paired && !wasPaired) await eco.refresh();
       return me.paired;
     } catch (_) {
@@ -242,10 +244,20 @@ abstract final class Session {
     }
   }
 
-  /// Writes the widget snapshot. Needs a paired account; anything the
-  /// server cannot answer for is left out rather than invented.
+  /// The last snapshot written to the home screen, so one failed fetch
+  /// keeps its old value instead of blanking a widget.
+  static WidgetSnapshot? _lastWidgets;
+
+  /// Writes the widget snapshot. Needs a paired account; the five reads run
+  /// side by side, and anything the server cannot answer for keeps its last
+  /// published value rather than inventing or erasing one.
   static Future<void> publishWidgets() async {
     if (!api.configured || !Couple.paired) return;
+    var noteOk = false;
+    var sparkOk = false;
+    var drawOk = false;
+    var planOk = false;
+    var memOk = false;
     String? noteText;
     String? noteFrom;
     DateTime? noteAt;
@@ -263,118 +275,139 @@ abstract final class Session {
     DateTime? memoryAt;
     String? memoryPath;
 
-    try {
-      final notes = await api.notes();
-      final theirs = notes.where((n) => !n.mine).toList();
-      if (theirs.isNotEmpty) {
-        noteText = theirs.first.body;
-        noteFrom = Couple.partnerName;
-        noteAt = theirs.first.createdAt;
-      }
-    } catch (_) {
-      // Leave the note out; the widget falls back to its placeholder.
-    }
-    try {
-      final spark = await api.sparkToday();
-      sparkQuestion = spark.prompt;
-      selfDone = spark.myAnswer != null;
-      partnerDone = spark.partnerAnswered;
-      sparkStatus = spark.partnerAnswer != null
-          ? 'Both answered.'
-          : selfDone
-          ? 'Waiting on ${Couple.partnerName}.'
-          : partnerDone
-          ? '${Couple.partnerName} answered.'
-          : 'Not answered yet.';
-      sparkState = spark.partnerAnswer != null
-          ? 'both'
-          : selfDone
-          ? 'waiting'
-          : partnerDone
-          ? 'yours'
-          : 'fresh';
-    } catch (_) {
-      // Same: no Spark line rather than a stale one.
-    }
-    try {
-      final drawings = await api.drawings();
-      final theirs = drawings.where((d) => !d.mine).toList();
-      if (theirs.isNotEmpty) {
-        final d = theirs.first;
-        final url = d.media?.downloadUrl;
-        if (url != null) {
-          canvasPath = await _saveImage(url, 'canvas_latest.png');
+    await Future.wait([
+      () async {
+        try {
+          final notes = await api.notes();
+          final theirs = notes.where((n) => !n.mine).toList();
+          if (theirs.isNotEmpty) {
+            noteText = theirs.first.body;
+            noteFrom = Couple.partnerName;
+            noteAt = theirs.first.createdAt;
+          }
+          noteOk = true;
+        } catch (_) {
+          // Keep the last published note.
         }
-        canvasCaption = d.caption;
-        canvasAt = d.createdAt;
-      }
-    } catch (_) {
-      // No drawing line.
-    }
-    try {
-      final plans = await api.plans(status: 'planned');
-      final now = DateTime.now();
-      final upcoming =
-          plans
-              .where((p) => p.startsAt != null && p.startsAt!.isAfter(now))
-              .toList()
-            ..sort((a, b) => a.startsAt!.compareTo(b.startsAt!));
-      if (upcoming.isNotEmpty) {
-        planTitle = upcoming.first.title;
-        planAt = upcoming.first.startsAt;
-      }
-    } catch (_) {
-      // No plan line.
-    }
-    try {
-      final memories = await api.memories();
-      if (memories.isNotEmpty) {
-        final m = memories.first;
-        memoryTitle = m.title;
-        memoryAt = DateTime.tryParse(m.happenedOn);
-        final url = m.media.isEmpty ? null : m.media.first.downloadUrl;
-        if (url != null) {
-          memoryPath = await _saveImage(url, 'memory_latest.jpg');
+      }(),
+      () async {
+        try {
+          final spark = await api.sparkToday();
+          sparkQuestion = spark.prompt;
+          selfDone = spark.myAnswer != null;
+          partnerDone = spark.partnerAnswered;
+          sparkStatus = spark.partnerAnswer != null
+              ? 'Both answered.'
+              : selfDone
+              ? 'Waiting on ${Couple.partnerName}.'
+              : partnerDone
+              ? '${Couple.partnerName} answered.'
+              : 'Not answered yet.';
+          sparkState = spark.partnerAnswer != null
+              ? 'both'
+              : selfDone
+              ? 'waiting'
+              : partnerDone
+              ? 'yours'
+              : 'fresh';
+          sparkOk = true;
+        } catch (_) {
+          // Keep the last Spark line.
         }
-      }
-    } catch (_) {
-      // No memory line.
-    }
+      }(),
+      () async {
+        try {
+          final drawings = await api.drawings();
+          final theirs = drawings.where((d) => !d.mine).toList();
+          if (theirs.isNotEmpty) {
+            final d = theirs.first;
+            final url = d.media?.downloadUrl;
+            if (url != null) {
+              canvasPath = await _saveImage(url, 'canvas_latest.png');
+            }
+            canvasCaption = d.caption;
+            canvasAt = d.createdAt;
+          }
+          drawOk = true;
+        } catch (_) {
+          // Keep the last drawing line.
+        }
+      }(),
+      () async {
+        try {
+          final plans = await api.plans(status: 'planned');
+          final now = DateTime.now();
+          final upcoming =
+              plans
+                  .where((p) => p.startsAt != null && p.startsAt!.isAfter(now))
+                  .toList()
+                ..sort((a, b) => a.startsAt!.compareTo(b.startsAt!));
+          if (upcoming.isNotEmpty) {
+            planTitle = upcoming.first.title;
+            planAt = upcoming.first.startsAt;
+          }
+          planOk = true;
+        } catch (_) {
+          // Keep the last plan line.
+        }
+      }(),
+      () async {
+        try {
+          final memories = await api.memories();
+          if (memories.isNotEmpty) {
+            final m = memories.first;
+            memoryTitle = m.title;
+            memoryAt = DateTime.tryParse(m.happenedOn);
+            final url = m.media.isEmpty ? null : m.media.first.downloadUrl;
+            if (url != null) {
+              memoryPath = await _saveImage(url, 'memory_latest.jpg');
+            }
+          }
+          memOk = true;
+        } catch (_) {
+          // Keep the last memory line.
+        }
+      }(),
+    ]);
 
     final distance = await LocationService.distanceKm();
 
     final since =
         Couple.sinceDate ??
-        DateTime.now().subtract(Duration(days: Couple.daysTogether - 1));
-
-    await WidgetBridge.publish(
-      WidgetSnapshot(
-        selfName: Couple.selfName,
-        partnerName: Couple.partnerName,
-        togetherSince: since,
-        streakDays: Couple.streak,
-        streakSelfDone: selfDone,
-        streakPartnerDone: partnerDone,
-        hideText: hideText,
-        noteText: noteText,
-        noteFrom: noteFrom,
-        noteAt: noteAt,
-        sparkQuestion: sparkQuestion,
-        sparkStatus: sparkStatus,
-        sparkState: sparkState,
-        canvasImagePath: canvasPath,
-        canvasCaption: canvasCaption,
-        canvasFrom: Couple.partnerName,
-        canvasAt: canvasAt,
-        nextPlanTitle: planTitle,
-        nextPlanAt: planAt,
-        distanceKm: distance,
-        partnerSeenAt: Couple.partnerLastSeen,
-        memoryTitle: memoryTitle,
-        memoryAt: memoryAt,
-        memoryImagePath: memoryPath,
-      ),
+        (Couple.daysTogether > 0
+            ? DateTime.now().subtract(Duration(days: Couple.daysTogether - 1))
+            : DateTime.now());
+    final prev = _lastWidgets;
+    final snapshot = WidgetSnapshot(
+      selfName: Couple.selfName,
+      partnerName: Couple.partnerName,
+      togetherSince: since,
+      streakDays: Couple.streak,
+      streakSelfDone: sparkOk ? selfDone : (prev?.streakSelfDone ?? false),
+      streakPartnerDone: sparkOk
+          ? partnerDone
+          : (prev?.streakPartnerDone ?? false),
+      hideText: hideText,
+      noteText: noteOk ? noteText : prev?.noteText,
+      noteFrom: noteOk ? noteFrom : prev?.noteFrom,
+      noteAt: noteOk ? noteAt : prev?.noteAt,
+      sparkQuestion: sparkOk ? sparkQuestion : prev?.sparkQuestion,
+      sparkStatus: sparkOk ? sparkStatus : prev?.sparkStatus,
+      sparkState: sparkOk ? sparkState : prev?.sparkState,
+      canvasImagePath: drawOk ? canvasPath : prev?.canvasImagePath,
+      canvasCaption: drawOk ? canvasCaption : prev?.canvasCaption,
+      canvasFrom: drawOk ? Couple.partnerName : prev?.canvasFrom,
+      canvasAt: drawOk ? canvasAt : prev?.canvasAt,
+      nextPlanTitle: planOk ? planTitle : prev?.nextPlanTitle,
+      nextPlanAt: planOk ? planAt : prev?.nextPlanAt,
+      distanceKm: distance,
+      partnerSeenAt: Couple.partnerLastSeen,
+      memoryTitle: memOk ? memoryTitle : prev?.memoryTitle,
+      memoryAt: memOk ? memoryAt : prev?.memoryAt,
+      memoryImagePath: memOk ? memoryPath : prev?.memoryImagePath,
     );
+    _lastWidgets = snapshot;
+    await WidgetBridge.publish(snapshot);
   }
 
   /// Sign out of this session and leave nothing of the couple on the home
@@ -401,6 +434,7 @@ abstract final class Session {
       // The next publish or launch clears the widget data again.
     }
     Couple.reset();
+    _lastWidgets = null;
     eco.clear();
     Live.stop();
     GameLink.closeAll();

@@ -1208,7 +1208,7 @@ class _HabitatPainter extends CustomPainter {
       final a =
           math.sin(k * math.pi).clamp(0.0, 1.0).toDouble() *
           (dark ? 0.26 : 0.20);
-      final color = i.isEven ? Nest.tangerine : Nest.cobalt;
+      final color = i.isEven ? Nest.tangerineBase : Nest.cobalt;
       canvas.save();
       canvas.translate(x, y);
       canvas.rotate(k * 2.4 + i * 0.8);
@@ -1291,13 +1291,13 @@ class _HabitatPainter extends CustomPainter {
           ..color = Nest.n0.withValues(alpha: a),
       );
     }
-    _wave(canvas, size, 0.86, 5, 0.0, Nest.n0.withValues(alpha: 0.45));
+    _wave(canvas, size, 0.86, 5, t * 1.6, Nest.n0.withValues(alpha: 0.45));
     _wave(
       canvas,
       size,
       0.93,
       6,
-      1.8,
+      1.8 + t * 1.6,
       const Color(0xFF9DB9F5).withValues(alpha: 0.5),
     );
   }

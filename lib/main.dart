@@ -165,8 +165,11 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     // The partner may have answered, sent a note or booked a plan meanwhile.
     // While away, push is the wake-up; the socket is for an open app.
     if (state == AppLifecycleState.resumed) {
-      Live.start();
-      unawaited(Session.refresh());
+      // A fresh socket asks for a quiet refresh on 'connected'; only refresh
+      // directly when no socket started or one was already running.
+      final wasRunning = Live.running;
+      final started = Live.start();
+      if (wasRunning || !started) unawaited(Session.refresh());
     } else if (state == AppLifecycleState.paused) {
       Live.stop();
     }

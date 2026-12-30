@@ -1986,6 +1986,9 @@ class BirdhouseApi {
   Timer? _ping;
   int _holds = 0; // open listeners: the canvas and a linked game share one
   bool _socketClosed = true;
+  // Bumped on every open and release so an old loop can never touch the
+  // socket of a newer one.
+  int _wsGen = 0;
 
   /// Partner events on one socket: presence, canvas_snapshot, stroke, text,
   /// clear, and `game` for a linked game. Every caller holds the socket
@@ -2001,7 +2004,8 @@ class BirdhouseApi {
     _holds++;
     if (_socketClosed) {
       _socketClosed = false;
-      unawaited(_wsLoop(controller));
+      final gen = ++_wsGen;
+      unawaited(_wsLoop(controller, gen));
     }
     return controller.stream;
   }
@@ -2011,6 +2015,7 @@ class BirdhouseApi {
     if (_holds == 0) return;
     _holds--;
     if (_holds > 0) return;
+    _wsGen++;
     _socketClosed = true;
     _ping?.cancel();
     _socket?.sink.close();
@@ -2027,18 +2032,25 @@ class BirdhouseApi {
 
   Future<void> _wsLoop(
     StreamController<Map<String, dynamic>> controller,
+    int gen,
   ) async {
     var refreshed = false;
-    while (!_socketClosed) {
+    while (!_socketClosed && gen == _wsGen) {
+      IOWebSocketChannel? channel;
       try {
         _access ??= await _storage.read(key: 'access_token');
+        if (gen != _wsGen) break;
         final wsUri = _uri('/v1/ws')
             .replace(scheme: _uri('/v1/ws').scheme == 'https' ? 'wss' : 'ws');
-        final channel = IOWebSocketChannel.connect(
+        channel = IOWebSocketChannel.connect(
           wsUri,
           headers: {'authorization': 'Bearer $_access'},
         );
-        await channel.ready;
+        await channel.ready.timeout(const Duration(seconds: 10));
+        if (gen != _wsGen) {
+          await channel.sink.close();
+          break;
+        }
         _socket = channel;
         refreshed = false;
         // Listeners that keep state catch up on what they missed while
@@ -2046,14 +2058,16 @@ class BirdhouseApi {
         controller.add({'type': 'connected'});
         _ping?.cancel();
         _ping = Timer.periodic(const Duration(seconds: 60), (_) {
-          _socket?.sink.add(jsonEncode({'type': 'ping'}));
+          if (gen == _wsGen) _socket?.sink.add(jsonEncode({'type': 'ping'}));
         });
         await for (final raw in channel.stream) {
-          if (_socketClosed) break;
+          if (_socketClosed || gen != _wsGen) break;
           final msg = jsonDecode(raw as String) as Map<String, dynamic>;
           if (msg['type'] != 'pong') controller.add(msg);
         }
       } catch (_) {
+        unawaited(channel?.sink.close());
+        if (gen != _wsGen) break;
         if (!_socketClosed && !refreshed) {
           refreshed = true;
           try {
@@ -2064,9 +2078,10 @@ class BirdhouseApi {
           }
         }
       }
-      _ping?.cancel();
-      _socket = null;
-      if (!_socketClosed) {
+      if (gen == _wsGen) {
+        _ping?.cancel();
+        _ping = null;
+        _socket = null;
         controller.add({'type': 'presence', 'partner_online': false});
         await Future<void>.delayed(const Duration(seconds: 3));
       }

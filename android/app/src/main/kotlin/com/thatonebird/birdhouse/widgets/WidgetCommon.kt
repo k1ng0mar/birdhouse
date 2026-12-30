@@ -43,6 +43,7 @@ import es.antonborri.home_widget.actionStartActivity
 import java.io.File
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 // Nest tokens (lib/theme.dart). Widgets are fixed-colour brand cards in both
 // system themes; colour marks who acted.
@@ -106,9 +107,9 @@ data class WidgetData(
     val daysTogether: Int
         get() {
             if (togetherSinceMs <= 0L) return 0
-            val start = startOfDayMs(togetherSinceMs)
-            val today = startOfDayMs(System.currentTimeMillis())
-            val diffDays = (today - start) / MILLIS_PER_DAY
+            // Calendar days, not 24 h blocks: DST changes do not shift it.
+            val diffDays =
+                localDayNumber(System.currentTimeMillis()) - localDayNumber(togetherSinceMs)
             return (diffDays + 1).toInt().coerceAtLeast(1)
         }
 
@@ -236,14 +237,18 @@ internal fun streakGoal(days: Int): Goal {
     return Goal("to $next days", progress)
 }
 
-internal fun startOfDayMs(ms: Long): Long {
-    val cal = Calendar.getInstance()
-    cal.timeInMillis = ms
-    cal.set(Calendar.HOUR_OF_DAY, 0)
-    cal.set(Calendar.MINUTE, 0)
-    cal.set(Calendar.SECOND, 0)
-    cal.set(Calendar.MILLISECOND, 0)
-    return cal.timeInMillis
+/** Local calendar date as a whole-day number (DST-safe: a day is a date). */
+internal fun localDayNumber(ms: Long): Long {
+    val local = Calendar.getInstance().apply { timeInMillis = ms }
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(
+            local.get(Calendar.YEAR),
+            local.get(Calendar.MONTH),
+            local.get(Calendar.DAY_OF_MONTH),
+        )
+    }
+    return utc.timeInMillis / WidgetData.MILLIS_PER_DAY
 }
 
 /** "just now", "22 min ago", "3 h ago", "yesterday", "4 days ago". */
@@ -262,9 +267,7 @@ internal fun relativeTime(atMs: Long): String {
 /** "in 3 days" / "tomorrow" / "today" / "passed"; blank when no plan. */
 internal fun daysUntil(atMs: Long): String {
     if (atMs <= 0L) return ""
-    val start = startOfDayMs(atMs)
-    val today = startOfDayMs(System.currentTimeMillis())
-    val days = ((start - today) / WidgetData.MILLIS_PER_DAY).toInt()
+    val days = (localDayNumber(atMs) - localDayNumber(System.currentTimeMillis())).toInt()
     return when {
         days > 1 -> "in $days days"
         days == 1 -> "tomorrow"
@@ -295,16 +298,18 @@ internal fun formatDistance(km: Double): String {
     return String.format(Locale.US, "%,.0f km", km)
 }
 
+/** Longest edge of any widget bitmap; larger images risk RemoteViews Binder limits. */
+private const val MAX_WIDGET_BITMAP_PX = 512
+
 /** Decode a PNG/JPEG from app-private storage, capped for RemoteViews. */
 internal fun loadCanvasBitmap(path: String): Bitmap? {
     if (path.isBlank() || !File(path).isFile) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 1024 || bounds.outHeight / (sample * 2) >= 1024) {
-        sample *= 2
-    }
+    while (maxDim / sample > MAX_WIDGET_BITMAP_PX) sample *= 2
     return BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 

@@ -597,7 +597,7 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                   ),
                 ),
                 const SizedBox(width: 3),
-                _miniDot(Nest.tangerine, 5),
+                _miniDot(Nest.tangerineBase, 5),
               ],
             ),
             const SizedBox(height: 4),

@@ -206,7 +206,9 @@ class CanvasWidget : BirdhouseWidget("canvas") {
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
         val from = data.canvasFrom.ifBlank { data.partnerName }
-        val bitmap = loadCanvasBitmap(data.canvasImagePath)
+        // Only one bitmap per RemoteViews tree: a photo card skips the
+        // doodle image rather than sending both and exceeding the limit.
+        val bitmap = if (data.photoBacked) null else loadCanvasBitmap(data.canvasImagePath)
         WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoBitmap) {
             Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
                 AvatarDot(from, data.fg(Nest.ink), data.pillInk(Nest.paper), size = 18.dp)
@@ -227,15 +229,17 @@ class CanvasWidget : BirdhouseWidget("canvas") {
                 )
             } else {
                 Spacer(GlanceModifier.defaultWeight())
-                Text(
-                    "Nothing drawn yet.",
-                    style = TextStyle(
-                        color = ColorProvider(data.fg(Nest.ink)),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    maxLines = 2,
-                )
+                if (!data.photoBacked) {
+                    Text(
+                        "Nothing drawn yet.",
+                        style = TextStyle(
+                            color = ColorProvider(data.fg(Nest.ink)),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        maxLines = 2,
+                    )
+                }
             }
             Spacer(GlanceModifier.height(4.dp))
             // The drawing stays; its caption is text, so hide-text hides it.

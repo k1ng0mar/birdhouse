@@ -62,7 +62,32 @@ class _PlansPageState extends State<PlansPage> {
     if (api.configured) _load();
   }
 
+  bool _loading = false;
+  bool _loadAgain = false;
+
   Future<void> _load() async {
+    if (_loading) {
+      _loadAgain = true;
+      return;
+    }
+    _loading = true;
+    try {
+      await Future.wait([
+        _loadPlans(),
+        _loadBucket(),
+        _loadMemories(),
+        _loadDeck(),
+      ]);
+    } finally {
+      _loading = false;
+    }
+    if (_loadAgain) {
+      _loadAgain = false;
+      if (mounted) unawaited(_load());
+    }
+  }
+
+  Future<void> _loadPlans() async {
     try {
       final plans = await api.plans();
       if (mounted) {
@@ -79,18 +104,27 @@ class _PlansPageState extends State<PlansPage> {
         );
       }
     }
+  }
+
+  Future<void> _loadBucket() async {
     try {
       final bucket = await api.bucket();
       if (mounted) setState(() => _bucket = bucket);
     } catch (_) {
       // Leave the section empty rather than faking entries.
     }
+  }
+
+  Future<void> _loadMemories() async {
     try {
       final memories = await api.memories();
       if (mounted) setState(() => _memories = memories);
     } catch (_) {
       // Same.
     }
+  }
+
+  Future<void> _loadDeck() async {
     try {
       final deck = await api.ideas();
       if (mounted) setState(() => _deck = deck);

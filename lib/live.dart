@@ -42,9 +42,12 @@ abstract final class Live {
 
   static bool get running => _sub != null;
 
-  static void start() {
-    if (_sub != null || !api.configured || !Couple.paired) return;
+  /// Returns true when it opened a new socket; a fresh socket asks for a
+  /// quiet refresh on 'connected'.
+  static bool start() {
+    if (_sub != null || !api.configured || !Couple.paired) return false;
     _sub = api.wsEvents().listen(_onEvent);
+    return true;
   }
 
   static void stop() {

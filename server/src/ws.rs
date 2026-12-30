@@ -77,8 +77,22 @@ async fn handle(socket: WebSocket, state: AppState, auth: AuthUser, couple_id: U
                             break; // flooding: drop the connection
                         }
                         msg_times.push(now);
-                        if let Some(env) = accept_client_msg(&state, &auth, couple_id, &text).await {
-                            let _ = room.send(env);
+                        if let Some(action) = accept_client_msg(&state, &auth, couple_id, &text).await {
+                            match action {
+                                ClientMsg::Relay(env) => {
+                                    let _ = room.send(env);
+                                }
+                                ClientMsg::Pong => {
+                                    let pong = json!({ "type": "pong", "from": auth.user_id });
+                                    if sender
+                                        .send(Message::Text(pong.to_string().into()))
+                                        .await
+                                        .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
                         }
                     }
                     Some(Ok(Message::Ping(payload))) => {
@@ -120,7 +134,14 @@ async fn handle(socket: WebSocket, state: AppState, auth: AuthUser, couple_id: U
     }
 }
 
-/// Validate and persist a client message; returns the envelope to relay.
+/// What one client message asks the connection to do.
+enum ClientMsg {
+    Relay(WsEnvelope),
+    /// Reply to this socket only; the room never sees a pong.
+    Pong,
+}
+
+/// Validate and persist a client message; returns what to do with it.
 /// Unknown types and oversized payloads are dropped, never relayed.
 /// Any couple_id in the payload is ignored: the room is the session's.
 async fn accept_client_msg(
@@ -128,7 +149,7 @@ async fn accept_client_msg(
     auth: &AuthUser,
     couple_id: Uuid,
     text: &str,
-) -> Option<WsEnvelope> {
+) -> Option<ClientMsg> {
     if text.len() > MAX_MSG_BYTES {
         return None;
     }
@@ -137,6 +158,15 @@ async fn accept_client_msg(
     match kind {
         "stroke" | "text" | "clear" => {
             let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
+            // A clear replaces the doodle: drop what came before so the
+            // table does not grow forever and a reconnect replays only
+            // strokes drawn after the clear.
+            if kind == "clear" {
+                let _ = sqlx::query("DELETE FROM canvas_events WHERE couple_id=$1")
+                    .bind(couple_id)
+                    .execute(&state.pool)
+                    .await;
+            }
             let _ = sqlx::query(
                 "INSERT INTO canvas_events (id, couple_id, author_id, kind, payload, day)
                  VALUES ($1,$2,$3,$4,$5,$6)",
@@ -149,14 +179,14 @@ async fn accept_client_msg(
             .bind(auth.today(&state.config))
             .execute(&state.pool)
             .await;
-            Some(WsEnvelope {
+            Some(ClientMsg::Relay(WsEnvelope {
                 from: auth.user_id,
                 msg: json!({
                     "type": kind,
                     "from": auth.user_id,
                     "payload": payload,
                 }),
-            })
+            }))
         }
         // Live games (table tennis, sling puck, ...): relayed to the
         // partner in the session's room, never persisted. Turn-based
@@ -165,19 +195,16 @@ async fn accept_client_msg(
         // cannot reach another couple (audit H4).
         "game" => {
             let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
-            Some(WsEnvelope {
+            Some(ClientMsg::Relay(WsEnvelope {
                 from: auth.user_id,
                 msg: json!({
                     "type": "game",
                     "from": auth.user_id,
                     "payload": payload,
                 }),
-            })
+            }))
         }
-        "ping" => Some(WsEnvelope {
-            from: auth.user_id,
-            msg: json!({ "type": "pong", "from": auth.user_id }),
-        }),
+        "ping" => Some(ClientMsg::Pong),
         _ => None,
     }
 }
@@ -186,7 +213,12 @@ async fn recent_canvas(state: &AppState, couple_id: Uuid) -> ApiResult<Vec<Value
     let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
         "SELECT author_id, kind, payload FROM (
              SELECT author_id, kind, payload, created_at FROM canvas_events
-             WHERE couple_id=$1 ORDER BY created_at DESC LIMIT 200
+             WHERE couple_id=$1
+               AND created_at >= COALESCE(
+                   (SELECT max(created_at) FROM canvas_events
+                    WHERE couple_id=$1 AND kind = 'clear'),
+                   '-infinity'::timestamptz)
+             ORDER BY created_at DESC LIMIT 200
          ) recent ORDER BY created_at ASC",
     )
     .bind(couple_id)
