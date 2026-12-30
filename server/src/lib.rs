@@ -475,6 +475,34 @@ pub async fn issue_session(
     })
 }
 
+/// Visitor IP from proxy headers, when TRUST_PROXY=1. CF-Connecting-IP
+/// wins: Cloudflare overwrites it at the edge, so the client cannot pick
+/// it, while the first X-Forwarded-For value is client-controlled (a
+/// rotated header walked past every per-IP rate limit in the audit).
+fn proxy_ip(headers: &axum::http::HeaderMap) -> Option<String> {
+    if let Some(cf) = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+    {
+        let cf = cf.trim();
+        if !cf.is_empty() {
+            return Some(cf.to_string());
+        }
+    }
+    let first = headers
+        .get("x-forwarded-for")?
+        .to_str()
+        .ok()?
+        .split(',')
+        .next()?
+        .trim();
+    if first.is_empty() {
+        None
+    } else {
+        Some(first.to_string())
+    }
+}
+
 /// Client IP for rate limiting. X-Forwarded-For is honoured only when
 /// TRUST_PROXY=1 (Caddy on the same box); otherwise it is spoofable.
 pub fn client_ip(
@@ -483,13 +511,59 @@ pub fn client_ip(
     addr: std::net::SocketAddr,
 ) -> String {
     if state.config.trust_proxy {
-        if let Some(xff) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-        {
-            return xff.trim().to_string();
+        if let Some(ip) = proxy_ip(headers) {
+            return ip;
         }
     }
     addr.ip().to_string()
+}
+
+#[cfg(test)]
+mod proxy_ip_tests {
+    use super::proxy_ip;
+    use axum::http::HeaderMap;
+
+    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                axum::http::HeaderValue::from_str(v).unwrap(),
+            );
+        }
+        h
+    }
+
+    // The audit: 24 logins with a rotated X-Forwarded-For walked past the
+    // per-IP limit because the first XFF value is client-controlled.
+    #[test]
+    fn cf_connecting_ip_beats_a_spoofed_xff() {
+        let h = headers(&[
+            ("cf-connecting-ip", "198.51.100.7"),
+            ("x-forwarded-for", "6.6.6.1, 6.6.6.2"),
+        ]);
+        assert_eq!(proxy_ip(&h).as_deref(), Some("198.51.100.7"));
+    }
+
+    #[test]
+    fn xff_first_value_when_no_cf_header() {
+        let h = headers(&[("x-forwarded-for", "203.0.113.9, 10.0.0.1")]);
+        assert_eq!(proxy_ip(&h).as_deref(), Some("203.0.113.9"));
+    }
+
+    #[test]
+    fn empty_cf_header_falls_through_to_xff() {
+        let h = headers(&[
+            ("cf-connecting-ip", "  "),
+            ("x-forwarded-for", "203.0.113.9"),
+        ]);
+        assert_eq!(proxy_ip(&h).as_deref(), Some("203.0.113.9"));
+    }
+
+    #[test]
+    fn no_headers_means_no_proxy_ip() {
+        assert_eq!(proxy_ip(&HeaderMap::new()), None);
+        let h = headers(&[("x-forwarded-for", " , ")]);
+        assert_eq!(proxy_ip(&h), None);
+    }
 }
