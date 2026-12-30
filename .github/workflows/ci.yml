@@ -84,7 +84,13 @@ jobs:
       # of the repo and CI.
       - name: Compile and R8 the release
         working-directory: android
+        env:
+          # Ships inside every APK anyway; kept out of the repo, not out
+          # of CI. Materialised here because the google-services plugin
+          # hard-fails without the file.
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
           keytool -genkeypair -keystore ci-keystore.jks -storepass cipass \
             -keypass cipass -alias ci -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=Birdhouse CI, O=Birdhouse, C=NG"
