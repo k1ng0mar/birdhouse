@@ -78,8 +78,15 @@ jobs:
         run: flutter test
 
       # Kotlin and R8 breakage never reaches the download link this way:
-      # analyze and test alone compile no Android code. R8 runs, signing
-      # does not: the release keystore stays out of the repo and CI.
+      # analyze and test alone compile no Android code. The keystore here
+      # is throwaway: it satisfies the signing guard's config check, this
+      # build's output is never uploaded, and the real keystore stays out
+      # of the repo and CI.
       - name: Compile and R8 the release
         working-directory: android
-        run: ./gradlew :app:minifyReleaseWithR8
+        run: |
+          keytool -genkeypair -keystore ci-keystore.jks -storepass cipass \
+            -keypass cipass -alias ci -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Birdhouse CI, O=Birdhouse, C=NG"
+          printf 'storePassword=cipass\nkeyPassword=cipass\nkeyAlias=ci\nstoreFile=ci-keystore.jks\n' > key.properties
+          ./gradlew :app:minifyReleaseWithR8
