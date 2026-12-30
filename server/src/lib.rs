@@ -194,6 +194,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/me", get(handlers::me).delete(handlers::delete_me))
         .route("/v1/me/timezone", put(handlers::set_timezone))
         .route("/v1/me/anniversary", put(handlers::set_anniversary))
+        .route("/v1/me/first-run", put(handlers::first_run))
+        .route("/v1/me/character", put(handlers::set_character))
         .route("/v1/pairing/create", post(handlers::pairing_create))
         .route("/v1/pairing/join", post(handlers::pairing_join))
         .route("/v1/pairing/regenerate", post(handlers::pairing_regenerate))

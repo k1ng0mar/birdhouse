@@ -37,9 +37,9 @@ async fn partner_of(
     state: &AppState,
     couple_id: Uuid,
     me: Uuid,
-) -> ApiResult<Option<(Uuid, String, bool, Option<DateTime<Utc>>)>> {
-    let row: Option<(Uuid, String, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT u.id, u.username, m.active, m.last_seen_at FROM couple_members m
+) -> ApiResult<Option<(Uuid, String, bool, Option<DateTime<Utc>>, Option<String>)>> {
+    let row: Option<(Uuid, String, bool, Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+        "SELECT u.id, u.username, m.active, m.last_seen_at, u.character FROM couple_members m
          JOIN users u ON u.id = m.user_id
          WHERE m.couple_id = $1 AND m.user_id <> $2",
     )
@@ -435,27 +435,34 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
         .execute(&state.pool)
         .await?;
     }
-    let (partner, streak, together_since, anniversary) = match auth.house_id {
+    let (character, pending_house): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT character, house_name FROM users WHERE id=$1")
+            .bind(auth.user_id)
+            .fetch_one(&state.pool)
+            .await?;
+    let (partner, streak, together_since, anniversary, house_name) = match auth.house_id {
         Some(couple_id) => {
             let p = partner_of(&state, couple_id, auth.user_id).await?;
             let s = load_streak(&state, couple_id).await?;
             // Day one: the settable anniversary, or the day the house was
             // made when none is set. Postgres answers in its own (UTC) date.
-            let dates: Option<(NaiveDate, Option<NaiveDate>)> = sqlx::query_as(
-                "SELECT coalesce(anniversary, created_at::date), anniversary
+            let dates: Option<(NaiveDate, Option<NaiveDate>, Option<String>)> = sqlx::query_as(
+                "SELECT coalesce(anniversary, created_at::date), anniversary, house_name
                  FROM couples WHERE id = $1",
             )
             .bind(couple_id)
             .fetch_optional(&state.pool)
             .await?;
-            let (since, anniversary) = dates.unwrap_or((Utc::now().date_naive(), None));
-            let partner = p.map(|(_, name, active, last_seen)| {
+            let (since, anniversary, house_name) =
+                dates.unwrap_or((Utc::now().date_naive(), None, None));
+            let partner = p.map(|(_, name, active, last_seen, character)| {
                 let online = last_seen.is_some_and(|t| (Utc::now() - t).num_seconds() <= 120);
                 json!({
                     "username": name,
                     "active": active,
                     "last_seen_at": last_seen,
                     "online": online,
+                    "character": character,
                 })
             });
             (
@@ -463,9 +470,10 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
                 Some(streak_json(&s, auth.today(&state.config))),
                 Some(since),
                 anniversary,
+                house_name.or(pending_house),
             )
         }
-        None => (None, None, None, None),
+        None => (None, None, None, None, pending_house),
     };
     let today = auth.today(&state.config);
     Ok(Json(json!({
@@ -473,6 +481,8 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
         "username": auth.username,
         "paired": auth.couple_id.is_some(),
         "disconnected": auth.house_id.is_some() && auth.couple_id.is_none(),
+        "character": character,
+        "house_name": house_name,
         "partner": partner,
         "timezone": auth.timezone,
         "partner_timezone": auth.partner_timezone,
@@ -483,6 +493,94 @@ pub async fn me(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json
         "days_together": together_since.map(|d| (today - d).num_days().max(0) + 1),
         "streak": streak,
     })))
+}
+
+/// Characters a partner can pick in the first-run flow. The ids are stored
+/// in users.character and drawn by the app's character catalog.
+const CHARACTERS: [&str; 4] = ["robin", "sparrow", "owl", "swan"];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstRunBody {
+    pub character: String,
+    #[serde(default)]
+    pub house_name: Option<String>,
+    #[serde(default)]
+    pub surprise: Option<String>,
+}
+
+/// Guided first-run setup: pick a character, name the house and leave one
+/// surprise. The surprise is held on the account and sent as a love note
+/// when the two accounts pair (see pairing_join).
+pub async fn first_run(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<FirstRunBody>,
+) -> ApiResult<Json<Value>> {
+    if auth.couple_id.is_some() {
+        return Err(ApiError::conflict("already_paired"));
+    }
+    let character = body.character.trim().to_lowercase();
+    if !CHARACTERS.contains(&character.as_str()) {
+        return Err(ApiError::bad_request("invalid_bird"));
+    }
+    let house_name = body
+        .house_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if house_name
+        .as_deref()
+        .is_some_and(|s| s.chars().count() > 40)
+    {
+        return Err(ApiError::bad_request("invalid_house_name"));
+    }
+    let surprise = body
+        .surprise
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if surprise.as_deref().is_some_and(|s| s.chars().count() > 500) {
+        return Err(ApiError::bad_request("invalid_surprise"));
+    }
+    sqlx::query("UPDATE users SET character=$2, house_name=$3, first_surprise=$4 WHERE id=$1")
+        .bind(auth.user_id)
+        .bind(&character)
+        .bind(&house_name)
+        .bind(&surprise)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(json!({
+        "character": character,
+        "house_name": house_name,
+        "surprise": surprise.is_some(),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CharacterBody {
+    pub character: String,
+}
+
+/// Change the character shown on Home and Profile. Allowed at any time,
+/// paired or not; the partner sees the new pick on the next refresh.
+pub async fn set_character(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<CharacterBody>,
+) -> ApiResult<Json<Value>> {
+    let character = body.character.trim().to_lowercase();
+    if !CHARACTERS.contains(&character.as_str()) {
+        return Err(ApiError::bad_request("invalid_bird"));
+    }
+    sqlx::query("UPDATE users SET character=$2 WHERE id=$1")
+        .bind(auth.user_id)
+        .bind(&character)
+        .execute(&state.pool)
+        .await?;
+    if let Some(couple_id) = auth.couple_id {
+        state.notify_partner(couple_id, auth.user_id, "character", character.clone());
+    }
+    Ok(Json(json!({ "character": character })))
 }
 
 #[derive(Deserialize)]
@@ -668,9 +766,17 @@ pub async fn pairing_create(
         return Err(ApiError::conflict("already_has_house"));
     }
     let couple_id = Uuid::new_v4();
+    // The house name chosen in first-run rides on the account until the
+    // house exists; the creator's name lives on the new house from here.
+    let pending_house: Option<String> =
+        sqlx::query_scalar("SELECT house_name FROM users WHERE id=$1")
+            .bind(auth.user_id)
+            .fetch_one(&state.pool)
+            .await?;
     let mut tx = state.pool.begin().await?;
-    sqlx::query("INSERT INTO couples (id) VALUES ($1)")
+    sqlx::query("INSERT INTO couples (id, house_name) VALUES ($1,$2)")
         .bind(couple_id)
+        .bind(&pending_house)
         .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO couple_members (couple_id, user_id, active) VALUES ($1,$2,true)")
@@ -797,6 +903,43 @@ pub async fn pairing_join(
         .bind(couple_id)
         .execute(&mut *tx)
         .await?;
+    // A house named by the joining partner is used when the creator left it
+    // blank. A name already on the house stays.
+    let joining_house: Option<String> =
+        sqlx::query_scalar("SELECT house_name FROM users WHERE id=$1")
+            .bind(auth.user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    sqlx::query("UPDATE couples SET house_name = COALESCE(house_name, $2) WHERE id=$1")
+        .bind(couple_id)
+        .bind(&joining_house)
+        .execute(&mut *tx)
+        .await?;
+    // Deliver the first-run surprises of both partners as love notes, once
+    // the two accounts share the house. A pending surprise is cleared after
+    // it lands so a later re-pair does not send it again.
+    let pending: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT u.id, u.first_surprise FROM users u
+         JOIN couple_members m ON m.user_id = u.id
+         WHERE m.couple_id = $1 AND u.first_surprise IS NOT NULL
+           AND btrim(u.first_surprise) <> ''",
+    )
+    .bind(couple_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (author_id, body) in pending {
+        sqlx::query("INSERT INTO love_notes (id, couple_id, author_id, body) VALUES ($1,$2,$3,$4)")
+            .bind(Uuid::new_v4())
+            .bind(couple_id)
+            .bind(author_id)
+            .bind(&body)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE users SET first_surprise=NULL WHERE id=$1")
+            .bind(author_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     state.notify_partner(couple_id, auth.user_id, "pairing", couple_id.to_string());
     Ok(Json(json!({ "paired": true })))

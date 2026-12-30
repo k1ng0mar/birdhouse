@@ -64,7 +64,8 @@ deletes an account and is refused with `409 unlink_first` while the caller
 still has a house.
 
 House core: `GET|DELETE /v1/me`, `PUT /v1/me/timezone`,
-`PUT /v1/me/anniversary`, `GET|POST /v1/spark/today`, `GET /v1/quizzes`,
+`PUT /v1/me/anniversary`, `PUT /v1/me/first-run`, `PUT /v1/me/character`,
+`GET|POST /v1/spark/today`, `GET /v1/quizzes`,
 `GET|POST /v1/quizzes/{id}`,
 `GET /v1/streak`, `POST /v1/streak/repair`,
 `POST|DELETE /v1/push/register`, `GET /v1/ws`, `GET /health`.
@@ -73,7 +74,17 @@ timezones; `/v1/me` also carries `together_since` (the anniversary, or the
 house's creation date while none is set), `anniversary` (the raw value,
 null when unset), `days_together` (inclusive, same couple day), and the
 partner's `last_seen_at` plus `online` (seen within two minutes; `/v1/me`
-stamps the caller's own last seen).
+stamps the caller's own last seen). `/v1/me` also returns `character`
+(`robin`, `sparrow`, `owl` or `swan`), the partner's `character`, and
+`house_name`.
+
+First-run: `PUT /v1/me/first-run` (body: `character`, optional
+`house_name` up to 40 chars, optional `surprise` up to 500 chars) is for
+an unpaired account. The character and house name go on `/v1/me`; the
+house name fills a blank house on pair. A saved `surprise` is held on the
+account and delivered as a love note from that partner when pairing
+succeeds, then cleared, so it is sent only once. `PUT /v1/me/character`
+(body: `character`) changes the pick at any time.
 
 Sealed answers: a partner's Spark/quiz answer is not serialised at all
 until both are in. Quiz results include an in-sync percentage.
