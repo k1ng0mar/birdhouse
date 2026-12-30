@@ -14,15 +14,18 @@ import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.ContentScale
+import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import java.util.Locale
 
 // The nine single-purpose widgets. The combined one is MegaWidget.kt; shared
 // layout, data and styling are in WidgetCommon.kt.
@@ -35,19 +38,31 @@ class DaysTogetherWidget : BirdhouseWidget("days-together") {
     @Composable
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
-        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoStyle) {
+        val days = data.daysTogether
+        val goal = dayGoal(days)
+        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoBitmap) {
             WidgetLabel("${data.selfName} + ${data.partnerName}", data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
             Text(
-                "${data.daysTogether}",
+                "$days",
                 style = TextStyle(
                     color = ColorProvider(data.fg(Nest.ink)),
-                    fontSize = 56.sp,
+                    fontSize = 46.sp,
                     fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 1,
             )
             WidgetSub("days together", data.fg(Nest.mutedOnLight))
+            if (goal != null) {
+                Spacer(GlanceModifier.height(6.dp))
+                ProgressBar(
+                    goal.progress,
+                    data.fg(Nest.ink).copy(alpha = 0.14f),
+                    data.accent(Nest.cobalt),
+                )
+                Spacer(GlanceModifier.height(3.dp))
+                WidgetSub(goal.label, data.fg(Nest.ink))
+            }
         }
     }
 }
@@ -64,7 +79,7 @@ class UsStreakWidget : BirdhouseWidget("us-streak") {
         // copy: a missed day is a freeze/repair, never a scolding.
         val sub = when {
             data.streakSelfDone && data.streakPartnerDone ->
-                "Both showed up today. Keep it alive."
+                "Both showed up today."
             data.streakPartnerDone ->
                 "${data.partnerName} showed up. Your turn."
             data.streakSelfDone ->
@@ -74,19 +89,64 @@ class UsStreakWidget : BirdhouseWidget("us-streak") {
             else ->
                 "Start today, together."
         }
-        WidgetShell(data.background(Nest.citron), { openApp(context) }, data.photoStyle) {
+        val goal = streakGoal(data.streakDays)
+        val cardBg = data.background(Nest.citron)
+        // The two of you, as two dots next to the number: filled once
+        // each has shown up today. Fall back to the card's own ink when
+        // the chosen card is the dot's own brand colour.
+        val selfDone = when (cardBg) {
+            Nest.cobalt, Nest.cobaltDeep -> data.fg(Nest.ink)
+            else -> Nest.cobalt
+        }
+        val partnerDone = when (cardBg) {
+            Nest.tangerine, Nest.tangerineDeep -> data.fg(Nest.ink)
+            else -> Nest.tangerine
+        }
+        val pending = data.fg(Nest.ink).copy(alpha = 0.18f)
+        WidgetShell(data.background(Nest.citron), { openApp(context) }, data.photoBitmap) {
             WidgetLabel("Us streak", data.fg(Nest.ink))
             Spacer(GlanceModifier.defaultWeight())
-            Text(
-                "${data.streakDays}",
-                style = TextStyle(
-                    color = ColorProvider(data.fg(Nest.ink)),
-                    fontSize = 56.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                maxLines = 1,
-            )
-            WidgetSub("days in a row", data.fg(Nest.ink))
+            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                Text(
+                    "${data.streakDays}",
+                    style = TextStyle(
+                        color = ColorProvider(data.fg(Nest.ink)),
+                        fontSize = 46.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                Spacer(GlanceModifier.width(8.dp))
+                Column {
+                    Dot(if (data.streakSelfDone) selfDone else pending, 9.dp)
+                    Spacer(GlanceModifier.height(4.dp))
+                    Dot(if (data.streakPartnerDone) partnerDone else pending, 9.dp)
+                }
+            }
+            Spacer(GlanceModifier.height(6.dp))
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                Box(modifier = GlanceModifier.defaultWeight()) {
+                    ProgressBar(
+                        goal.progress,
+                        data.fg(Nest.ink).copy(alpha = 0.16f),
+                        data.accent(Nest.tangerine),
+                    )
+                }
+                Spacer(GlanceModifier.width(8.dp))
+                Text(
+                    goal.label,
+                    style = TextStyle(
+                        color = ColorProvider(data.fg(Nest.ink)),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+            }
+            Spacer(GlanceModifier.height(6.dp))
             WidgetSub(sub, data.fg(Nest.ink))
         }
     }
@@ -101,8 +161,19 @@ class LoveNoteWidget : BirdhouseWidget("love-note") {
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
         val from = data.noteFrom.ifBlank { data.partnerName }
-        WidgetShell(data.background(Nest.tangerine), { openApp(context) }, data.photoStyle) {
-            WidgetLabel("Note from $from", data.fg(Nest.ink))
+        WidgetShell(data.background(Nest.tangerine), { openApp(context) }, data.photoBitmap) {
+            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                AvatarDot(
+                    from,
+                    data.fg(Nest.ink),
+                    data.pillInk(Nest.tangerine),
+                    size = 18.dp,
+                )
+                Spacer(GlanceModifier.width(6.dp))
+                Box(modifier = GlanceModifier.defaultWeight()) {
+                    WidgetLabel("Note from $from", data.fg(Nest.ink))
+                }
+            }
             Spacer(GlanceModifier.defaultWeight())
             // Hide-text setting (audit M3): anyone holding the phone sees
             // that a note exists, never what it says.
@@ -136,8 +207,14 @@ class CanvasWidget : BirdhouseWidget("canvas") {
         if (!data.paired) return SetupPlaceholder(context, this)
         val from = data.canvasFrom.ifBlank { data.partnerName }
         val bitmap = loadCanvasBitmap(data.canvasImagePath)
-        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoStyle) {
-            WidgetLabel("$from drew", data.fg(Nest.mutedOnLight))
+        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoBitmap) {
+            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                AvatarDot(from, data.fg(Nest.ink), data.pillInk(Nest.paper), size = 18.dp)
+                Spacer(GlanceModifier.width(6.dp))
+                Box(modifier = GlanceModifier.defaultWeight()) {
+                    WidgetLabel("$from drew", data.fg(Nest.mutedOnLight))
+                }
+            }
             Spacer(GlanceModifier.height(8.dp))
             if (bitmap != null) {
                 Image(
@@ -182,8 +259,26 @@ class DailySparkWidget : BirdhouseWidget("daily-spark") {
     @Composable
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
-        WidgetShell(data.background(Nest.cobalt), { openApp(context) }, data.photoStyle) {
-            WidgetLabel("Daily Spark", data.fg(Nest.paper))
+        val state = data.sparkState
+        val known = state.isNotBlank() && state != "none"
+        val selfDone = state == "waiting" || state == "both"
+        val partnerDone = state == "yours" || state == "both"
+        val fg = data.fg(Nest.paper)
+        WidgetShell(data.background(Nest.cobalt), { openApp(context) }, data.photoBitmap) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                Box(modifier = GlanceModifier.defaultWeight()) {
+                    WidgetLabel("Daily Spark", fg)
+                }
+                // Two small answer dots: full once each of you has answered.
+                if (known) {
+                    Dot(if (selfDone) fg else fg.copy(alpha = 0.28f), 7.dp)
+                    Spacer(GlanceModifier.width(4.dp))
+                    Dot(if (partnerDone) fg else fg.copy(alpha = 0.28f), 7.dp)
+                }
+            }
             Spacer(GlanceModifier.defaultWeight())
             val body = when {
                 data.hideText -> "Today's Spark is waiting."
@@ -193,7 +288,7 @@ class DailySparkWidget : BirdhouseWidget("daily-spark") {
             Text(
                 body,
                 style = TextStyle(
-                    color = ColorProvider(data.fg(Nest.paper)),
+                    color = ColorProvider(fg),
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                 ),
@@ -202,11 +297,11 @@ class DailySparkWidget : BirdhouseWidget("daily-spark") {
             Spacer(GlanceModifier.height(8.dp))
             // The status is the card's call to action, so it gets pill
             // emphasis instead of trailing small print. The sentence itself
-            // is composed Dart-side ("Your turn." / "Both answered. Open it.").
+            // is composed Dart-side ("Your turn." / "Both answered.").
             if (data.sparkStatus.isNotBlank()) {
                 Box(
                     modifier = GlanceModifier
-                        .background(data.fg(Nest.paper))
+                        .background(fg)
                         .cornerRadius(999.dp)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 ) {
@@ -216,7 +311,7 @@ class DailySparkWidget : BirdhouseWidget("daily-spark") {
                             // Invert against the card's effective background,
                             // not ink/paper literals: on a light Widget Studio
                             // card the pill is ink with paper text.
-                            color = ColorProvider(data.background(Nest.cobalt)),
+                            color = ColorProvider(data.pillInk(Nest.cobalt)),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                         ),
@@ -240,20 +335,29 @@ class PlansCountdownWidget : BirdhouseWidget("plans-countdown") {
     @Composable
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
-        WidgetShell(data.background(Nest.paper), { openApp(context, "plans-countdown") }, data.photoStyle) {
+        val until = daysUntil(data.nextPlanAtMs)
+        val soon = until == "today" || until == "tomorrow"
+        WidgetShell(data.background(Nest.paper), { openApp(context, "plans-countdown") }, data.photoBitmap) {
             WidgetLabel("Next plan", data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
             Text(
                 if (data.nextPlanTitle.isBlank()) "No plan yet" else data.nextPlanTitle,
                 style = TextStyle(
                     color = ColorProvider(data.fg(Nest.ink)),
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 ),
-                maxLines = 3,
+                maxLines = 2,
             )
             Spacer(GlanceModifier.height(6.dp))
-            WidgetSub(daysUntil(data.nextPlanAtMs), data.fg(Nest.mutedOnLight))
+            if (data.nextPlanAtMs > 0L) {
+                WidgetSub(
+                    planLine(data.nextPlanAtMs),
+                    if (soon) data.accent(Nest.cobalt) else data.fg(Nest.mutedOnLight),
+                )
+            } else {
+                WidgetSub("Tap to add one", data.fg(Nest.mutedOnLight))
+            }
         }
     }
 }
@@ -269,18 +373,46 @@ class LiveDistanceWidget : BirdhouseWidget("live-distance") {
         // Reading order: who, then how far, then the live bit. The raw
         // number is the hero because "4,602 km" overflows a 2x2 card even
         // at 36sp; the unit lives in the status line instead.
+        val online = seenRecently(data.partnerSeenAtMs) && !data.hideText && data.distanceKm >= 0
         val sub = when {
             data.distanceKm < 0 -> "Sharing is off"
-            data.partnerSeenAtMs <= 0L -> "km away · no last seen yet"
-            data.hideText -> "km away · ${data.partnerName} saw it"
-            else -> "km away · ${data.partnerName} seen ${relativeTime(data.partnerSeenAtMs)}"
+            data.partnerSeenAtMs <= 0L -> "km apart"
+            data.hideText -> "km apart"
+            else -> "km apart · ${relativeTime(data.partnerSeenAtMs)}"
         }
-        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoStyle) {
+        val cardBg = data.background(Nest.paper)
+        // Two dots for the two of you, joined by the distance line.
+        val selfDot = when (cardBg) {
+            Nest.cobalt, Nest.cobaltDeep -> data.fg(Nest.ink)
+            else -> Nest.cobalt
+        }
+        val partnerDot = when (cardBg) {
+            Nest.tangerine, Nest.tangerineDeep -> data.fg(Nest.ink)
+            else -> Nest.tangerine
+        }
+        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoBitmap) {
             WidgetLabel(data.partnerName, data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                Dot(selfDot, 9.dp)
+                Spacer(GlanceModifier.width(6.dp))
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .height(2.dp)
+                        .background(data.fg(Nest.ink).copy(alpha = 0.22f))
+                        .cornerRadius(999.dp),
+                ) { }
+                Spacer(GlanceModifier.width(6.dp))
+                Dot(partnerDot, 9.dp)
+            }
+            Spacer(GlanceModifier.height(6.dp))
             Text(
                 if (data.distanceKm < 0) "Off"
-                else String.format(java.util.Locale.US, "%,.0f", data.distanceKm),
+                else String.format(Locale.US, "%,.0f", data.distanceKm),
                 style = TextStyle(
                     color = ColorProvider(data.fg(Nest.ink)),
                     fontSize = 34.sp,
@@ -288,7 +420,18 @@ class LiveDistanceWidget : BirdhouseWidget("live-distance") {
                 ),
                 maxLines = 1,
             )
-            WidgetSub(sub, data.fg(Nest.mutedOnLight))
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                if (online) {
+                    Dot(Nest.green, 7.dp)
+                    Spacer(GlanceModifier.width(5.dp))
+                }
+                Box(modifier = GlanceModifier.defaultWeight()) {
+                    WidgetSub(sub, data.fg(Nest.mutedOnLight))
+                }
+            }
         }
     }
 }
@@ -302,32 +445,43 @@ class MemoriesWidget : BirdhouseWidget("memories") {
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
         val photo = loadCanvasBitmap(data.memoryPath)
-        WidgetShell(data.background(Nest.paper), { openApp(context, "memories") }, data.photoStyle) {
-            WidgetLabel("Latest memory", data.fg(Nest.mutedOnLight))
-            Spacer(GlanceModifier.height(8.dp))
-            if (photo != null) {
-                Image(
-                    provider = ImageProvider(photo),
-                    contentDescription = "Memory photo",
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .height(96.dp),
-                    contentScale = ContentScale.Crop,
+        val title = if (data.hideText) "A memory is saved." else
+            data.memoryTitle.ifBlank { "No memory yet" }
+        val whenText = relativeTime(data.memoryAtMs)
+        // With a photo the memory itself becomes the card, full-bleed behind
+        // a scrim, instead of a postage stamp inside the card.
+        if (photo != null) {
+            PhotoShell(photo, { openApp(context, "memories") }) {
+                WidgetLabel("Latest memory", Nest.paper.copy(alpha = 0.85f))
+                Spacer(GlanceModifier.defaultWeight())
+                Text(
+                    title,
+                    style = TextStyle(
+                        color = ColorProvider(Nest.paper),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 3,
                 )
+                Spacer(GlanceModifier.height(4.dp))
+                WidgetSub(whenText, Nest.paper.copy(alpha = 0.85f))
             }
+            return
+        }
+        WidgetShell(data.background(Nest.paper), { openApp(context, "memories") }, data.photoBitmap) {
+            WidgetLabel("Latest memory", data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
             Text(
-                if (data.hideText) "A memory is saved." else
-                    data.memoryTitle.ifBlank { "No memory yet" },
+                title,
                 style = TextStyle(
                     color = ColorProvider(data.fg(Nest.ink)),
-                    fontSize = 20.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 ),
-                maxLines = 2,
+                maxLines = 3,
             )
             Spacer(GlanceModifier.height(4.dp))
-            WidgetSub(relativeTime(data.memoryAtMs), data.fg(Nest.mutedOnLight))
+            WidgetSub(whenText, data.fg(Nest.mutedOnLight))
         }
     }
 }
@@ -343,19 +497,19 @@ class DaysCompactWidget : BirdhouseWidget("days-compact") {
         WidgetShell(
             data.background(Nest.paper),
             { openApp(context) },
-            data.photoStyle,
+            data.photoBitmap,
             padding = 10.dp,
         ) {
             Box(
                 modifier = GlanceModifier.fillMaxSize(),
                 contentAlignment = Alignment.Center,
             ) {
-                Column {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         "${data.daysTogether}",
                         style = TextStyle(
                             color = ColorProvider(data.fg(Nest.ink)),
-                            fontSize = 34.sp,
+                            fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
                         ),
                         maxLines = 1,
@@ -363,9 +517,9 @@ class DaysCompactWidget : BirdhouseWidget("days-compact") {
                     Text(
                         "days",
                         style = TextStyle(
-                            color = ColorProvider(data.fg(Nest.mutedOnLight)),
+                            color = ColorProvider(data.accent(Nest.cobalt)),
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                         ),
                         maxLines = 1,
                     )

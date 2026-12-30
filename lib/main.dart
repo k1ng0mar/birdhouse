@@ -78,12 +78,16 @@ class BirdhouseShell extends StatefulWidget {
   /// Tab to open on, when a widget tap launched the app.
   final int initialTab;
 
+  /// Open the notes thread on launch, for a widget tap that targets a note.
+  final bool openNotesOnLaunch;
+
   /// Back to the sign-in screens; the gate owns that switch.
   final SignOut onSignOut;
 
   const BirdhouseShell({
     super.key,
     this.initialTab = 0,
+    this.openNotesOnLaunch = false,
     required this.onSignOut,
   });
 
@@ -137,6 +141,11 @@ class _BirdhouseShellState extends State<BirdhouseShell>
       PushService.onOpen = _openPush;
       unawaited(PushService.init());
       unawaited(PushService.registerToken());
+    }
+    if (widget.openNotesOnLaunch) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openNotes();
+      });
     }
   }
 
@@ -370,6 +379,7 @@ class _GateState extends State<_Gate> {
   _Phase _phase = _Phase.restoring;
   String _error = '';
   int _tab = 0;
+  bool _notesOnLaunch = false;
 
   /// True when a restored session exists but has no partner yet, so the
   /// session continues at the pair-up step rather than at sign in.
@@ -396,6 +406,7 @@ class _GateState extends State<_Gate> {
     setState(() {
       _phase = _Phase.auth;
       _pairingOnly = true;
+      _notesOnLaunch = false;
     });
   }
 
@@ -406,7 +417,7 @@ class _GateState extends State<_Gate> {
       if (mounted) setState(() => _phase = _Phase.auth);
       return;
     }
-    _tab = await _widgetTab();
+    await _readWidgetLaunch();
     if (!await api.hasSession) {
       if (mounted) setState(() => _phase = _Phase.auth);
       return;
@@ -440,12 +451,16 @@ class _GateState extends State<_Gate> {
     }
   }
 
-  Future<int> _widgetTab() async {
-    if (!_android) return 0;
+  Future<void> _readWidgetLaunch() async {
+    if (!_android) return;
     try {
-      return tabForWidget(await HomeWidget.initiallyLaunchedFromHomeWidget());
+      final uri = await HomeWidget.initiallyLaunchedFromHomeWidget();
+      _tab = tabForWidget(uri);
+      _notesOnLaunch =
+          uri?.host == 'widget' &&
+          uri?.pathSegments.firstOrNull == 'love-note';
     } catch (_) {
-      return 0;
+      // No widget tap: open on Home.
     }
   }
 
@@ -485,6 +500,7 @@ class _GateState extends State<_Gate> {
     setState(() {
       _phase = _Phase.auth;
       _pairingOnly = false;
+      _notesOnLaunch = false;
     });
   }
 
@@ -506,6 +522,7 @@ class _GateState extends State<_Gate> {
       ),
       _Phase.shell => BirdhouseShell(
         initialTab: _tab,
+        openNotesOnLaunch: _notesOnLaunch,
         onSignOut: ({everywhere = false}) =>
             unawaited(_signOut(everywhere: everywhere)),
       ),

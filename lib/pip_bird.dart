@@ -1872,6 +1872,31 @@ class _PipPainter extends CustomPainter {
     final burst = p.weightOf(_Fx.burst);
     if (burst > 0.01) _burst(canvas, burst, p.progressOf(_Fx.burst));
 
+    // A slow, warm halo in his brighter moods. It breathes with him and
+    // sits behind the body, so the room around him feels alive too.
+    final glow =
+        frame.mood(PipMood.happy) * 0.45 +
+        frame.mood(PipMood.full) * 1.0 +
+        frame.mood(PipMood.excited) * 0.8 +
+        frame.mood(PipMood.blushing) * 0.6 +
+        frame.mood(PipMood.levelUp) * 0.9;
+    if (glow > 0.01) {
+      final pulse = 0.9 + 0.1 * math.sin(frame.time * _tau * 0.4);
+      final c = Offset(100 + p.dx, 108 + p.dy);
+      final r = 96 * pulse;
+      canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              beak.withValues(alpha: 0.16 * glow),
+              beak.withValues(alpha: 0),
+            ],
+          ).createShader(Rect.fromCircle(center: c, radius: r)),
+      );
+    }
+
     // Ground shadow stays on the ground and shrinks as he leaves it.
     if (showShadow) {
       canvas.drawOval(

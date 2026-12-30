@@ -27,8 +27,13 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.ColumnScope
 import androidx.glance.layout.ContentScale
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
 import androidx.glance.layout.padding
+import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -48,6 +53,7 @@ internal object Nest {
     val cobalt = Color(0xFF2F55F5) // self
     val tangerine = Color(0xFFFF6A2B) // partner
     val citron = Color(0xFFF2DC1D) // streak only
+    val green = Color(0xFF14995A) // online / done
     // Paid Widget Studio looks (style ids 6-9): deep tokens with paper text.
     val n950 = Color(0xFF0C0C0E)
     val cobaltDeep = Color(0xFF1B37B0)
@@ -74,6 +80,7 @@ data class WidgetData(
     val noteAtMs: Long,
     val sparkQuestion: String,
     val sparkStatus: String,
+    val sparkState: String,
     val canvasImagePath: String,
     val canvasCaption: String,
     val canvasFrom: String,
@@ -89,6 +96,12 @@ data class WidgetData(
     val photoStyle: String,
     val hideText: Boolean,
 ) {
+    /** Decoded once per render and shared by the shell and the fg check. */
+    val photoBitmap: Bitmap? by lazy { loadCanvasBitmap(photoStyle) }
+
+    val photoBacked: Boolean
+        get() = photoBitmap != null
+
     /** Inclusive count: the day you got together is day 1. */
     val daysTogether: Int
         get() {
@@ -117,10 +130,23 @@ data class WidgetData(
     /** Card colour: the studio choice, or the widget's own when unset. */
     fun background(default: Color): Color = customBackground ?: default
 
-    /** Text colour that stays readable on the chosen card. */
+    /** Text colour that stays readable on the chosen card or photo. */
     fun fg(default: Color): Color = when {
+        photoBacked -> Nest.paper
         customBackground == null -> default
         bgStyle == 2 || bgStyle == 4 || bgStyle in 6..9 -> Nest.paper
+        else -> Nest.ink
+    }
+
+    /** Text colour for a pill filled with [fg] (an inverted chip). */
+    fun pillInk(cardDefault: Color): Color =
+        if (photoBacked) Nest.ink else background(cardDefault)
+
+    /** A colour that reads on the card: strength bar, accent text. */
+    fun accent(default: Color): Color = when {
+        photoBacked -> Nest.citron
+        customBackground == null -> default
+        bgStyle == 2 || bgStyle == 4 || bgStyle in 6..9 -> Nest.citron
         else -> Nest.ink
     }
 
@@ -150,6 +176,7 @@ data class WidgetData(
                 noteAtMs = long("bh_note_at_ms"),
                 sparkQuestion = string("bh_spark_question"),
                 sparkStatus = string("bh_spark_status"),
+                sparkState = string("bh_spark_state"),
                 canvasImagePath = string("bh_canvas_image_path"),
                 canvasCaption = string("bh_canvas_caption"),
                 canvasFrom = string("bh_canvas_from"),
@@ -167,6 +194,46 @@ data class WidgetData(
             )
         }
     }
+}
+
+/** One step on a count or streak goal (milestones turn the bar into a win). */
+internal data class Goal(val label: String, val progress: Float)
+
+private val DAY_MILESTONES = intArrayOf(7, 30, 50, 100, 200, 365, 500, 730, 1000)
+private val STREAK_MILESTONES = intArrayOf(3, 7, 14, 30, 60, 100, 200, 365, 500, 730, 1000)
+
+/** Days together toward the next round-number milestone. */
+internal fun dayGoal(days: Int): Goal? {
+    if (days <= 0) return null
+    if (days in DAY_MILESTONES) return Goal("$days days together!", 1f)
+    val next: Int
+    val prev: Int
+    if (days > DAY_MILESTONES.last()) {
+        next = ((days / 365) + 1) * 365
+        prev = next - 365
+    } else {
+        next = DAY_MILESTONES.first { it > days }
+        prev = DAY_MILESTONES.lastOrNull { it < next } ?: 0
+    }
+    val progress = ((days - prev).toFloat() / (next - prev)).coerceIn(0f, 1f)
+    return Goal("${next - days} days to $next", progress)
+}
+
+/** Current streak toward the next milestone. */
+internal fun streakGoal(days: Int): Goal {
+    val d = days.coerceAtLeast(0)
+    if (d > 0 && d in STREAK_MILESTONES) return Goal("$d in a row!", 1f)
+    val next: Int
+    val prev: Int
+    if (d < STREAK_MILESTONES.last()) {
+        next = STREAK_MILESTONES.first { it > d }
+        prev = STREAK_MILESTONES.lastOrNull { it < next } ?: 0
+    } else {
+        next = ((d / 365) + 1) * 365
+        prev = next - 365
+    }
+    val progress = ((d - prev).toFloat() / (next - prev)).coerceIn(0f, 1f)
+    return Goal("to $next days", progress)
 }
 
 internal fun startOfDayMs(ms: Long): Long {
@@ -205,6 +272,21 @@ internal fun daysUntil(atMs: Long): String {
         else -> "just passed"
     }
 }
+
+/** "Sat 14 Jun · in 3 days"; blank when no plan. */
+internal fun planLine(atMs: Long): String {
+    if (atMs <= 0L) return ""
+    val cal = Calendar.getInstance().apply { timeInMillis = atMs }
+    val dow = cal.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.SHORT, Locale.US) ?: ""
+    val mon = cal.getDisplayName(Calendar.MONTH, Calendar.SHORT, Locale.US) ?: ""
+    val date = "$dow ${cal.get(Calendar.DAY_OF_MONTH)} $mon".trim()
+    val until = daysUntil(atMs)
+    return if (until.isBlank()) date else "$date · $until"
+}
+
+/** True while the partner was seen recently enough to feel present. */
+internal fun seenRecently(atMs: Long): Boolean =
+    atMs > 0L && System.currentTimeMillis() - atMs < 5 * 60_000L
 
 /** "412 km", "1,204 km", "<1 km"; "—" when not sharing. */
 internal fun formatDistance(km: Double): String {
@@ -249,41 +331,61 @@ abstract class BirdhouseWidget(internal val kind: String) : GlanceAppWidget() {
         actionStartActivity<MainActivity>(context, Uri.parse("birdhouse://widget/$target"))
 }
 
-/** Rounded card shell shared by all widgets: photo background from Widget
- * Studio when set, otherwise the solid brand card colour. */
+/**
+ * Full-bleed photo card with a dark scrim, so overlaid paper text stays
+ * readable whatever the photo looks like.
+ */
 @Composable
-internal fun WidgetShell(
-    background: Color,
+internal fun PhotoShell(
+    photo: Bitmap,
     onClick: () -> Action,
-    photoPath: String = "",
     padding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val photo = if (photoPath.isBlank()) null else loadCanvasBitmap(photoPath)
-    if (photo != null) {
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .cornerRadius(26.dp)
+            .clickable(onClick())
+            .background(ImageProvider(photo), contentScale = ContentScale.Crop),
+    ) {
         Box(
             modifier = GlanceModifier
                 .fillMaxSize()
                 .cornerRadius(26.dp)
-                .clickable(onClick())
-                .background(ImageProvider(photo), contentScale = ContentScale.Crop),
+                .background(Color(0x990C0C0E)),
         ) {
             Column(
                 modifier = GlanceModifier.fillMaxSize().padding(padding),
                 content = content,
             )
         }
-    } else {
-        Box(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(background)
-                .cornerRadius(26.dp)
-                .clickable(onClick())
-                .padding(padding),
-        ) {
-            Column(modifier = GlanceModifier.fillMaxSize(), content = content)
-        }
+    }
+}
+
+/** Rounded card shell shared by all widgets: photo background from Widget
+ * Studio when set, otherwise the solid brand card colour. */
+@Composable
+internal fun WidgetShell(
+    background: Color,
+    onClick: () -> Action,
+    photo: Bitmap? = null,
+    padding: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (photo != null) {
+        PhotoShell(photo, onClick, padding, content)
+        return
+    }
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(background)
+            .cornerRadius(26.dp)
+            .clickable(onClick())
+            .padding(padding),
+    ) {
+        Column(modifier = GlanceModifier.fillMaxSize(), content = content)
     }
 }
 
@@ -313,6 +415,95 @@ internal fun WidgetSub(text: String, color: Color) {
         ),
         maxLines = 2,
     )
+}
+
+/** Tiny coloured circle: a person dot, a status dot, a progress head. */
+@Composable
+internal fun Dot(color: Color, size: Dp = 8.dp) {
+    Box(
+        modifier = GlanceModifier
+            .width(size)
+            .height(size)
+            .background(color)
+            .cornerRadius(999.dp),
+    ) { }
+}
+
+/** Initial in a coloured circle (18dp by default). */
+@Composable
+internal fun AvatarDot(label: String, background: Color, textColor: Color, size: Dp = 18.dp) {
+    val initial = label.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "•"
+    Box(
+        modifier = GlanceModifier
+            .width(size)
+            .height(size)
+            .background(background)
+            .cornerRadius(999.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            initial,
+            style = TextStyle(
+                color = ColorProvider(textColor),
+                fontSize = (size.value * 0.52f).sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+/** Rounded status/fact pill. */
+@Composable
+internal fun Pill(
+    label: String,
+    background: Color,
+    textColor: Color,
+    fontSize: Int = 13,
+) {
+    Box(
+        modifier = GlanceModifier
+            .background(background)
+            .cornerRadius(999.dp)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = TextStyle(
+                color = ColorProvider(textColor),
+                fontSize = fontSize.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+/** Slim rounded bar; fills the available width. */
+@Composable
+internal fun ProgressBar(progress: Float, track: Color, fill: Color, height: Dp = 5.dp) {
+    val p = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .height(height)
+            .background(track)
+            .cornerRadius(999.dp),
+    ) {
+        if (p > 0f) {
+            Row(modifier = GlanceModifier.fillMaxSize()) {
+                Box(
+                    modifier = GlanceModifier
+                        .defaultWeight(if (p >= 1f) 1f else p)
+                        .height(height)
+                        .background(fill)
+                        .cornerRadius(999.dp),
+                ) { }
+                if (p < 1f) Spacer(GlanceModifier.defaultWeight(1f - p))
+            }
+        }
+    }
 }
 
 /** Shown before pairing / first publish, instead of fake numbers. */

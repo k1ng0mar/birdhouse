@@ -32,31 +32,57 @@ class MegaWidget : BirdhouseWidget("mega") {
     override fun Content(context: Context, data: WidgetData) {
         if (!data.paired) return SetupPlaceholder(context, this)
         val noteFrom = data.noteFrom.ifBlank { data.partnerName }
-        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoStyle) {
+        // The primary action follows the day: answer the Spark while it is
+        // still yours, write a note once you have both answered.
+        val answerSpark = data.sparkState != "waiting" && data.sparkState != "both"
+        val primaryLabel = if (answerSpark) "Answer Spark" else "Send a note"
+        val primaryTarget = if (answerSpark) "daily-spark" else "love-note"
+        val cardBg = data.background(Nest.paper)
+        val selfBg = when (cardBg) {
+            Nest.cobalt, Nest.cobaltDeep -> data.fg(Nest.ink)
+            else -> Nest.cobalt
+        }
+        val selfFg = if (selfBg == Nest.cobalt) Nest.paper else data.pillInk(Nest.paper)
+        val partnerBg = when (cardBg) {
+            Nest.tangerine, Nest.tangerineDeep -> data.fg(Nest.ink)
+            else -> Nest.tangerine
+        }
+        val partnerFg = if (partnerBg == Nest.tangerine) Nest.ink else data.pillInk(Nest.paper)
+        WidgetShell(data.background(Nest.paper), { openApp(context) }, data.photoBitmap) {
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Vertical.Top,
             ) {
-                // defaultWeight on the inner column via a Box wrapper keeps
-                // the streak pill pinned to the top-right.
                 Box(modifier = GlanceModifier.defaultWeight()) {
                     Column {
-                        WidgetLabel(
-                            "${data.selfName} + ${data.partnerName}",
-                            data.fg(Nest.mutedOnLight),
-                        )
+                        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                            AvatarDot(data.selfName, selfBg, selfFg, 18.dp)
+                            Spacer(GlanceModifier.width(4.dp))
+                            AvatarDot(data.partnerName, partnerBg, partnerFg, 18.dp)
+                            Spacer(GlanceModifier.width(6.dp))
+                            Box(modifier = GlanceModifier.defaultWeight()) {
+                                WidgetLabel(
+                                    "${data.selfName} + ${data.partnerName}",
+                                    data.fg(Nest.mutedOnLight),
+                                )
+                            }
+                        }
                         Text(
                             "${data.daysTogether} days",
                             style = TextStyle(
                                 color = ColorProvider(data.fg(Nest.ink)),
-                                fontSize = 44.sp,
+                                fontSize = 42.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
                             maxLines = 1,
                         )
                     }
                 }
-                StreakPill(data.streakDays)
+                StreakPill(
+                    data.streakDays,
+                    data.streakSelfDone,
+                    data.streakPartnerDone,
+                )
             }
             Spacer(GlanceModifier.height(12.dp))
             // Hide-text honoured here too (audit M3).
@@ -69,13 +95,16 @@ class MegaWidget : BirdhouseWidget("mega") {
                 noteBody,
                 style = TextStyle(
                     color = ColorProvider(data.fg(Nest.ink)),
-                    fontSize = 22.sp,
+                    fontSize = 21.sp,
                     fontWeight = FontWeight.Bold,
                 ),
                 maxLines = 3,
             )
             Spacer(GlanceModifier.height(4.dp))
-            WidgetSub("Note from $noteFrom", data.fg(Nest.mutedOnLight))
+            val meta = listOf("Note from $noteFrom", relativeTime(data.noteAtMs))
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+            WidgetSub(meta, data.fg(Nest.mutedOnLight))
             Spacer(GlanceModifier.defaultWeight())
             // Facts, not actions: plan countdown and distance are read-only
             // pills (one-action rule). Both are opt-in data, so either can
@@ -86,11 +115,16 @@ class MegaWidget : BirdhouseWidget("mega") {
             }
             if (facts.isNotEmpty()) {
                 Row(modifier = GlanceModifier.fillMaxWidth()) {
-                    facts.forEach { fact ->
+                    facts.forEachIndexed { index, fact ->
+                        if (index > 0) Spacer(GlanceModifier.width(8.dp))
                         // 8% of the readable text colour over the card: a
                         // subtle chip in every theme, custom or default.
-                        FactPill(fact, data.fg(Nest.ink).copy(alpha = 0.08f), data.fg(Nest.ink))
-                        Spacer(GlanceModifier.width(8.dp))
+                        Pill(
+                            label = fact,
+                            background = data.fg(Nest.ink).copy(alpha = 0.08f),
+                            textColor = data.fg(Nest.ink),
+                            fontSize = 13,
+                        )
                     }
                 }
                 Spacer(GlanceModifier.height(8.dp))
@@ -99,10 +133,10 @@ class MegaWidget : BirdhouseWidget("mega") {
                 // One primary action: the thing that needs you today. Draw
                 // stays reachable as a quiet text link, never a second button.
                 ActionPill(
-                    label = "Answer Spark",
+                    label = primaryLabel,
                     background = data.fg(Nest.ink),
-                    textColor = data.background(Nest.paper),
-                    action = openApp(context, "daily-spark"),
+                    textColor = data.pillInk(Nest.paper),
+                    action = openApp(context, primaryTarget),
                     modifier = GlanceModifier.defaultWeight(),
                 )
                 Spacer(GlanceModifier.width(8.dp))
@@ -128,24 +162,31 @@ class MegaReceiver : HomeWidgetGlanceWidgetReceiver<MegaWidget>() {
 }
 
 @Composable
-private fun StreakPill(streakDays: Int) {
-    val label = if (streakDays == 1) "1 day streak" else "$streakDays day streak"
+private fun StreakPill(streakDays: Int, selfDone: Boolean, partnerDone: Boolean) {
+    val label = if (streakDays == 1) "1 day streak" else "$streakDays-day streak"
     Box(
         modifier = GlanceModifier
             .background(Nest.citron)
             .cornerRadius(999.dp)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = TextStyle(
-                color = ColorProvider(Nest.ink),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+            Text(
+                label,
+                style = TextStyle(
+                    color = ColorProvider(Nest.ink),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
+            Spacer(GlanceModifier.width(6.dp))
+            // The two of you, filled once each has shown up today.
+            Dot(if (selfDone) Nest.ink else Nest.ink.copy(alpha = 0.22f), 6.dp)
+            Spacer(GlanceModifier.width(3.dp))
+            Dot(if (partnerDone) Nest.ink else Nest.ink.copy(alpha = 0.22f), 6.dp)
+        }
     }
 }
 
@@ -171,28 +212,6 @@ private fun ActionPill(
                 color = ColorProvider(textColor),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-            ),
-            maxLines = 1,
-        )
-    }
-}
-
-/** Read-only fact chip (distance, plan countdown). Never a click target. */
-@Composable
-private fun FactPill(label: String, tint: Color, textColor: Color) {
-    Box(
-        modifier = GlanceModifier
-            .background(tint)
-            .cornerRadius(999.dp)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = TextStyle(
-                color = ColorProvider(textColor),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
             ),
             maxLines = 1,
         )

@@ -72,6 +72,7 @@ class WidgetSnapshot {
     this.noteAt,
     this.sparkQuestion,
     this.sparkStatus,
+    this.sparkState,
     this.canvasImagePath,
     this.canvasCaption,
     this.canvasFrom,
@@ -118,6 +119,11 @@ class WidgetSnapshot {
   /// Preformatted status line, e.g. "Your partner answered · your turn".
   final String? sparkStatus;
 
+  /// Who has answered today: "fresh" (neither yet), "yours" (partner
+  /// answered, you have not), "waiting" (you answered, partner has not) or
+  /// "both". The widgets use it to highlight the card that needs you.
+  final String? sparkState;
+
   /// Absolute path to a PNG of the partner's latest drawing in app-private
   /// storage. The file must outlive the publish call.
   final String? canvasImagePath;
@@ -149,7 +155,7 @@ class WidgetSnapshot {
 ///   bh_together_since_ms int (epoch ms), bh_streak_days int,
 ///   bh_streak_self_done bool, bh_streak_partner_done bool,
 ///   bh_note_text String, bh_note_from String, bh_note_at_ms int,
-///   bh_spark_question String, bh_spark_status String,
+///   bh_spark_question String, bh_spark_status String, bh_spark_state String,
 ///   bh_canvas_image_path String, bh_canvas_caption String,
 ///   bh_canvas_from String, bh_canvas_at_ms int,
 ///   bh_next_plan_title String, bh_next_plan_at_ms int,
@@ -211,6 +217,10 @@ abstract final class WidgetBridge {
       HomeWidget.saveWidgetData<String>(
         'bh_spark_status',
         snapshot.sparkStatus ?? '',
+      ),
+      HomeWidget.saveWidgetData<String>(
+        'bh_spark_state',
+        snapshot.sparkState ?? '',
       ),
       HomeWidget.saveWidgetData<String>(
         'bh_canvas_image_path',
@@ -293,6 +303,7 @@ abstract final class WidgetBridge {
         'bh_note_from',
         'bh_spark_question',
         'bh_spark_status',
+        'bh_spark_state',
         'bh_canvas_image_path',
         'bh_canvas_caption',
         'bh_canvas_from',

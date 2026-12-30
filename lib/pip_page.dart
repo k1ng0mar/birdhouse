@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
@@ -104,13 +105,19 @@ class _PipPageState extends State<PipPage> {
     _ => PipAccessory.none,
   };
 
-  bool get _night => eco.summary?.pipHabitat == 'hab:night';
+  String? get _habitat => eco.summary?.pipHabitat;
 
-  Color _habitatColor(FColors colors) => switch (eco.summary?.pipHabitat) {
-    'hab:night' => Nest.n950,
-    'hab:garden' => const Color(0xFFDDF5E8),
-    'hab:sea' => const Color(0xFFE5EBFF),
-    _ => colors.muted,
+  bool get _night => _habitat == 'hab:night';
+
+  /// The dot beside his mood: cool when he is content, warm when he wants
+  /// something, red when he huffs. Readable on both the day and night nests.
+  Color _moodTone(PipMood mood, {required bool night}) => switch (mood) {
+    PipMood.full => night ? Nest.citron : Nest.citronDeep,
+    PipMood.hungry || PipMood.excited || PipMood.levelUp =>
+      night ? Nest.tangerineDark : Nest.tangerineBase,
+    PipMood.angry => night ? Nest.redDark : Nest.red,
+    PipMood.sad || PipMood.sick || PipMood.sleepy => Nest.n400,
+    _ => night ? Nest.cobaltDark : Nest.cobalt,
   };
 
   /// One line, always in step with his face.
@@ -426,9 +433,25 @@ class _PipPageState extends State<PipPage> {
   @override
   Widget build(BuildContext context) {
     final colors = context.theme.colors;
+    final habitat = _habitat;
     final night = _night;
-    final stageText = night ? Nest.n0 : colors.foreground;
-    final stageMuted = night ? Nest.n300 : colors.mutedForeground;
+    final fixedScene = habitat == 'hab:garden' || habitat == 'hab:sea';
+    final stageText = night
+        ? Nest.n0
+        : fixedScene
+        ? Nest.n900
+        : colors.foreground;
+    final stageMuted = night
+        ? Nest.n300
+        : fixedScene
+        ? Nest.n600
+        : colors.mutedForeground;
+    final mood = _mood;
+    final pipLevel = eco.summary?.pip;
+    final chipBg = stageText.withValues(alpha: night ? 0.12 : 0.06);
+    final sceneDark =
+        night ||
+        (!fixedScene && Theme.of(context).brightness == Brightness.dark);
     final fedBy = [
       (
         'Daily Spark answered',
@@ -485,73 +508,177 @@ class _PipPageState extends State<PipPage> {
             ),
             const SizedBox(height: 20),
             Container(
-              // Extra room on top: he flies his loop above the bird box.
-              padding: const EdgeInsets.fromLTRB(20, 44, 20, 20),
-              decoration: BoxDecoration(
-                color: _habitatColor(colors),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Column(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(28)),
+              child: Stack(
                 children: [
-                  PipBird(
-                    size: 220,
-                    mood: _mood,
-                    accessory: _accessory,
-                    controller: _pip,
-                    onReact: _onTouch,
+                  Positioned.fill(
+                    child: _HabitatBackdrop(habitat: habitat, dark: sceneDark),
                   ),
-                  const SizedBox(height: 4),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 240),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.3),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    ),
-                    child: Text(
-                      line,
-                      key: ValueKey(line),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: Nest.ui(16, 21, FontWeight.w700, color: stageText),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'He is level $_level, and your streak is $days long.',
-                    textAlign: TextAlign.center,
-                    style: Nest.ui(15, 20, FontWeight.w500, color: stageMuted),
-                  ),
-                  const SizedBox(height: 16),
-                  // Belly in three segments, one per way he gets fed. They
-                  // fill in step with his face rather than jumping.
-                  Row(
-                    children: [
-                      for (var i = 0; i < 3; i++) ...[
-                        if (i > 0) const SizedBox(width: 6),
-                        Expanded(
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 340),
-                            curve: Curves.easeOutCubic,
-                            height: 8,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 18),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            _stageChip(
+                              icon: _habitatIcon(habitat),
+                              label: _habitatLabel(habitat),
+                              background: chipBg,
+                              foreground: stageText,
+                            ),
+                            const Spacer(),
+                            _stageChip(
+                              dot: _moodTone(mood, night: night),
+                              label: mood.label,
+                              background: chipBg,
+                              foreground: stageText,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        PipBird(
+                          size: 214,
+                          mood: mood,
+                          accessory: _accessory,
+                          controller: _pip,
+                          onReact: _onTouch,
+                        ),
+                        const SizedBox(height: 8),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 240),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) =>
+                              FadeTransition(
+                                opacity: animation,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0, 0.3),
+                                    end: Offset.zero,
+                                  ).animate(animation),
+                                  child: child,
+                                ),
+                              ),
+                          child: Container(
+                            key: ValueKey(line),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
                             decoration: BoxDecoration(
-                              color: i < fedCount
-                                  ? stageText
-                                  : (night ? Nest.n700 : colors.background),
-                              borderRadius: BorderRadius.circular(999),
+                              color: stageText.withValues(
+                                alpha: night ? 0.12 : 0.07,
+                              ),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(
+                                color: stageText.withValues(alpha: 0.10),
+                              ),
+                            ),
+                            child: Text(
+                              line,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: Nest.ui(
+                                15,
+                                20,
+                                FontWeight.w700,
+                                color: stageText,
+                              ),
                             ),
                           ),
                         ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Level $_level · $days streak',
+                          textAlign: TextAlign.center,
+                          style: Nest.ui(
+                            14,
+                            18,
+                            FontWeight.w700,
+                            color: stageText,
+                          ),
+                        ),
+                        if (pipLevel != null) ...[
+                          const SizedBox(height: 8),
+                          TweenAnimationBuilder<double>(
+                            tween: Tween<double>(
+                              begin: 0.0,
+                              end: pipLevel.progress,
+                            ),
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 520),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, value, _) => _xpBar(
+                              value,
+                              stageText,
+                              stageText.withValues(alpha: 0.14),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '${pipLevel.title} · ${pipLevel.intoLevel}'
+                            '/${pipLevel.xpForNext} XP',
+                            textAlign: TextAlign.center,
+                            style: Nest.ui(
+                              12,
+                              16,
+                              FontWeight.w600,
+                              color: stageMuted,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            Text(
+                              'Fed today',
+                              style: Nest.ui(
+                                12,
+                                16,
+                                FontWeight.w700,
+                                color: stageMuted,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '$fedCount of 3',
+                              style: Nest.ui(
+                                12,
+                                16,
+                                FontWeight.w700,
+                                color: stageText,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        // Belly in three segments, one per way he gets fed.
+                        // They fill in step with his face rather than jumping.
+                        Row(
+                          children: [
+                            for (var i = 0; i < 3; i++) ...[
+                              if (i > 0) const SizedBox(width: 6),
+                              Expanded(
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 340),
+                                  curve: Curves.easeOutCubic,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    color: i < fedCount
+                                        ? stageText
+                                        : stageText.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
-                    ],
+                    ),
                   ),
                 ],
               ),
@@ -786,13 +913,74 @@ class _PipPageState extends State<PipPage> {
     );
   }
 
+  Widget _stageChip({
+    IconData? icon,
+    Color? dot,
+    required String label,
+    required Color background,
+    required Color foreground,
+  }) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: foreground.withValues(alpha: 0.12)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) Icon(icon, size: 13, color: foreground),
+          if (dot != null)
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            ),
+          if (icon != null || dot != null) const SizedBox(width: 5),
+          Text(
+            label,
+            style: Nest.ui(11, 14, FontWeight.w700, color: foreground),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _xpBar(double progress, Color fill, Color track) {
+    final f = progress.clamp(0.0, 1.0).toDouble();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: SizedBox(
+        height: 6,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: track),
+            if (f > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: f,
+                  heightFactor: 1,
+                  child: ColoredBox(color: fill),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _trick(String label, FColors colors, VoidCallback onTap) {
     return Semantics(
       button: true,
       label: label,
-      child: GestureDetector(
+      child: Pressable(
         onTap: onTap,
-        behavior: HitTestBehavior.opaque,
+        dip: 0.94,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(
@@ -860,4 +1048,322 @@ Widget _backLink(BuildContext context, FColors colors) {
       ),
     ),
   );
+}
+
+String _habitatLabel(String? habitat) => switch (habitat) {
+  'hab:night' => 'Night nest',
+  'hab:garden' => 'Garden',
+  'hab:sea' => 'Sea',
+  _ => 'Nest',
+};
+
+IconData _habitatIcon(String? habitat) => switch (habitat) {
+  'hab:night' => Icons.nightlight_round,
+  'hab:garden' => Icons.eco,
+  'hab:sea' => Icons.waves,
+  _ => Icons.home,
+};
+
+/// A slowly moving scene behind Pip, matched to his habitat. Painted here so
+/// the bird stays the sharp subject while the room around him feels alive.
+class _HabitatBackdrop extends StatefulWidget {
+  final String? habitat;
+  final bool dark;
+  const _HabitatBackdrop({required this.habitat, required this.dark});
+
+  @override
+  State<_HabitatBackdrop> createState() => _HabitatBackdropState();
+}
+
+class _HabitatBackdropState extends State<_HabitatBackdrop>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _scene = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 18),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scene.stop();
+      _scene.value = 0.35;
+    } else if (!_scene.isAnimating) {
+      _scene.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scene.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _HabitatPainter(
+      habitat: widget.habitat,
+      dark: widget.dark,
+      animation: _scene,
+    ),
+  );
+}
+
+class _HabitatPainter extends CustomPainter {
+  final String? habitat;
+  final bool dark;
+  final Animation<double> animation;
+
+  _HabitatPainter({
+    required this.habitat,
+    required this.dark,
+    required this.animation,
+  }) : super(repaint: animation);
+
+  static const _tau = math.pi * 2;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final t = animation.value;
+    Color top;
+    Color bottom;
+    if (habitat == 'hab:night') {
+      top = const Color(0xFF0C0C18);
+      bottom = const Color(0xFF22244F);
+    } else if (habitat == 'hab:garden') {
+      top = const Color(0xFFEEFAF0);
+      bottom = const Color(0xFFC5E8D1);
+    } else if (habitat == 'hab:sea') {
+      top = const Color(0xFFEEF3FF);
+      bottom = const Color(0xFFC2D5FF);
+    } else if (dark) {
+      top = Nest.n800;
+      bottom = Nest.n900;
+    } else {
+      top = const Color(0xFFFCF6E8);
+      bottom = const Color(0xFFF1E3C5);
+    }
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [top, bottom],
+        ).createShader(rect),
+    );
+    if (habitat == 'hab:night') {
+      _night(canvas, size, t);
+    } else if (habitat == 'hab:garden') {
+      _garden(canvas, size, t);
+    } else if (habitat == 'hab:sea') {
+      _sea(canvas, size, t);
+    } else {
+      _nest(canvas, size, t);
+    }
+  }
+
+  void _glow(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    Color color,
+    double alpha,
+  ) {
+    if (alpha <= 0.001) return;
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            color.withValues(alpha: alpha),
+            color.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: radius)),
+    );
+  }
+
+  void _nest(Canvas canvas, Size size, double t) {
+    final w = size.width;
+    final h = size.height;
+    _glow(
+      canvas,
+      Offset(w * 0.16, h * 0.14),
+      w * 0.45,
+      Nest.citron,
+      dark ? 0.10 : 0.28,
+    );
+    canvas.drawOval(
+      Rect.fromLTRB(-w * 0.15, h * 0.86, w * 1.15, h * 1.45),
+      Paint()
+        ..color = (dark ? Nest.n950 : const Color(0xFFE6D3AE))
+            .withValues(alpha: 0.55),
+    );
+    for (var i = 0; i < 7; i++) {
+      final k = (t + i / 7) % 1;
+      final x = w * (0.06 + (i * 0.29) % 0.88) + math.sin(k * _tau + i) * 12;
+      final y = h * (1.06 - k * 0.95);
+      final a =
+          math.sin(k * math.pi).clamp(0.0, 1.0).toDouble() *
+          (dark ? 0.26 : 0.20);
+      final color = i.isEven ? Nest.tangerine : Nest.cobalt;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(k * 2.4 + i * 0.8);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: 5, height: 10),
+        Paint()..color = color.withValues(alpha: a),
+      );
+      canvas.restore();
+    }
+  }
+
+  void _garden(Canvas canvas, Size size, double t) {
+    final w = size.width;
+    final h = size.height;
+    _glow(canvas, Offset(w * 0.84, h * 0.16), 46, Nest.citron, 0.35);
+    canvas.drawCircle(
+      Offset(w * 0.84, h * 0.16),
+      17,
+      Paint()..color = Nest.citron.withValues(alpha: 0.9),
+    );
+    for (var i = 0; i < 3; i++) {
+      final x = (((i * 0.42 + t * 0.08) % 1.3) - 0.15) * w;
+      final y = h * (0.13 + (i % 2) * 0.10);
+      final paint = Paint()..color = Nest.n0.withValues(alpha: 0.55);
+      canvas.drawCircle(Offset(x, y), 13, paint);
+      canvas.drawCircle(Offset(x + 15, y + 4), 10, paint);
+      canvas.drawCircle(Offset(x - 14, y + 4), 9, paint);
+    }
+    for (var i = 0; i < 7; i++) {
+      final k = (t * 1.1 + i / 7) % 1;
+      final x = w * (0.04 + ((i * 0.17) % 0.92)) + math.sin(k * _tau + i) * 14;
+      final y = h * (0.10 + k * 0.78);
+      final a = math.sin(k * math.pi).clamp(0.0, 1.0).toDouble() * 0.35;
+      final color = i.isEven ? Nest.green : Nest.tangerineBase;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(k * 3 + i);
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset.zero, width: 5, height: 11),
+        Paint()..color = color.withValues(alpha: a),
+      );
+      canvas.restore();
+    }
+    final grass = Paint()
+      ..color = Nest.green.withValues(alpha: 0.30)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    for (double x = 6; x < w; x += 16) {
+      final sway = math.sin(t * _tau + x * 0.05) * 4;
+      canvas.drawPath(
+        Path()
+          ..moveTo(x, h)
+          ..quadraticBezierTo(x + sway * 0.3, h - 9, x + sway, h - 16),
+        grass,
+      );
+    }
+  }
+
+  void _sea(Canvas canvas, Size size, double t) {
+    final w = size.width;
+    final h = size.height;
+    for (var i = 0; i < 12; i++) {
+      final k = (t * 1.3 + i / 12) % 1;
+      final x = w * ((i * 0.137 + 0.07) % 1) + math.sin(k * _tau * 2 + i) * 9;
+      final y = h * (1.05 - k);
+      final r = 2.0 + (i % 4) * 1.2;
+      final a = (1 - k * 0.4) * 0.55;
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()..color = Nest.n0.withValues(alpha: a * 0.35),
+      );
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..color = Nest.n0.withValues(alpha: a),
+      );
+    }
+    _wave(canvas, size, 0.86, 5, 0.0, Nest.n0.withValues(alpha: 0.45));
+    _wave(
+      canvas,
+      size,
+      0.93,
+      6,
+      1.8,
+      const Color(0xFF9DB9F5).withValues(alpha: 0.5),
+    );
+  }
+
+  void _wave(
+    Canvas canvas,
+    Size size,
+    double base,
+    double amp,
+    double phase,
+    Color color,
+  ) {
+    final h = size.height;
+    final w = size.width;
+    final y = h * base;
+    final path = Path()
+      ..moveTo(0, h)
+      ..lineTo(0, y);
+    for (double x = 0; x <= w; x += 4) {
+      path.lineTo(x, y + math.sin((x / w) * _tau * 1.4 + phase) * amp);
+    }
+    path
+      ..lineTo(w, h)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  void _night(Canvas canvas, Size size, double t) {
+    final w = size.width;
+    final h = size.height;
+    for (var i = 0; i < 26; i++) {
+      final x = w * ((i * 0.37 + 0.07) % 1);
+      final y = h * ((i * 0.23 + 0.04) % 0.7);
+      final tw = 0.5 + 0.5 * math.sin(t * _tau * 2 + i * 1.9);
+      final r = 0.8 + (i % 3) * 0.5;
+      canvas.drawCircle(
+        Offset(x, y),
+        r,
+        Paint()..color = Nest.n0.withValues(alpha: 0.25 + 0.5 * tw),
+      );
+    }
+    final c = Offset(w * 0.83, h * 0.16);
+    _glow(canvas, c, 42, Nest.citron, 0.18);
+    final moon = Path.combine(
+      PathOperation.difference,
+      Path()..addOval(Rect.fromCircle(center: c, radius: 17)),
+      Path()..addOval(Rect.fromCircle(center: c + const Offset(7, -5), radius: 15)),
+    );
+    canvas.drawPath(
+      moon,
+      Paint()..color = Nest.citron.withValues(alpha: 0.92),
+    );
+    final hill = Path()
+      ..moveTo(0, h)
+      ..lineTo(0, h * 0.88)
+      ..quadraticBezierTo(w * 0.25, h * 0.80, w * 0.52, h * 0.88)
+      ..quadraticBezierTo(w * 0.78, h * 0.95, w, h * 0.84)
+      ..lineTo(w, h)
+      ..close();
+    canvas.drawPath(
+      hill,
+      Paint()..color = const Color(0xFF2E3160).withValues(alpha: 0.75),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HabitatPainter old) =>
+      old.habitat != habitat || old.dark != dark;
 }

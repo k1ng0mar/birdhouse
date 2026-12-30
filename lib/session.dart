@@ -251,6 +251,7 @@ abstract final class Session {
     DateTime? noteAt;
     String? sparkQuestion;
     String? sparkStatus;
+    var sparkState = 'none';
     var selfDone = false;
     var partnerDone = false;
     String? canvasPath;
@@ -279,12 +280,19 @@ abstract final class Session {
       selfDone = spark.myAnswer != null;
       partnerDone = spark.partnerAnswered;
       sparkStatus = spark.partnerAnswer != null
-          ? 'Both answered. Open it.'
+          ? 'Both answered.'
           : selfDone
           ? 'Waiting on ${Couple.partnerName}.'
           : partnerDone
-          ? '${Couple.partnerName} answered. Your turn.'
-          : 'Not answered yet';
+          ? '${Couple.partnerName} answered.'
+          : 'Not answered yet.';
+      sparkState = spark.partnerAnswer != null
+          ? 'both'
+          : selfDone
+          ? 'waiting'
+          : partnerDone
+          ? 'yours'
+          : 'fresh';
     } catch (_) {
       // Same: no Spark line rather than a stale one.
     }
@@ -353,6 +361,7 @@ abstract final class Session {
         noteAt: noteAt,
         sparkQuestion: sparkQuestion,
         sparkStatus: sparkStatus,
+        sparkState: sparkState,
         canvasImagePath: canvasPath,
         canvasCaption: canvasCaption,
         canvasFrom: Couple.partnerName,
