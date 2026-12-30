@@ -76,3 +76,8 @@ jobs:
 
       - name: Tests
         run: flutter test
+
+      # Kotlin and R8 breakage never reaches the download link this way:
+      # analyze and test alone compile no Android code.
+      - name: Build APK
+        run: flutter build apk --release --dart-define=BIRDHOUSE_SERVER=https://api.thatonebird.site
