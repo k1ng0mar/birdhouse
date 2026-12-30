@@ -273,14 +273,33 @@ media endpoints answer 503, and no `AI_BASE_URL` means new-idea requests
 answer 503 while the deck keeps its own ideas. Startup logs say which
 are enabled.
 
+## Deploy and rollback
+
+Deploy from the checkout compose runs from: `cd server && docker compose
+up -d --build` on a clean tree. Migrations compile into the binary and run
+on boot, so code and schema ship together; when a release adds a migration
+file, run `sudo /usr/local/bin/birdhouse-backup` first, so a failed migrate
+does not lose everything written since the 03:17 nightly.
+
+Rollback: check out the last good commit in that checkout and build again.
+Schema is expand-only: never edit an applied migration (checksum mismatch
+refuses to start), roll back with a new migration instead.
+
+Backups: root crontab runs `birdhouse-backup` nightly at 03:17 — pg_dump,
+gzip, age-encrypted into the R2 backup bucket with a 30-day lifecycle, so
+a compromised box cannot delete old copies. Restore was tested 2026-12-30:
+a fresh dump restored into a scratch database with every table's row count
+matching the live database exactly. The age private key lives off the box;
+decrypting a backup needs it.
+
 ## Run locally
 
 Needs Postgres. `DATABASE_URL=postgres://... cargo run` applies
 migrations on boot and binds `BIND_ADDR` (default `127.0.0.1:8080`).
-No test suite, with one exception:
-`tests/economy.rs` runs against a real Postgres (command in the root
-README). Otherwise verify by running the real service and walking the
-deploy checklist.
+Tests: the unit tests in `src/` plus `tests/economy.rs`, which needs a
+real Postgres (`TEST_DATABASE_URL`, command in the root README); CI runs
+both on every push. Otherwise verify by running the real service and
+walking the deploy checklist.
 
 ## Not built yet (deliberate)
 
