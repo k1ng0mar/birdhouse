@@ -78,6 +78,8 @@ jobs:
         run: flutter test
 
       # Kotlin and R8 breakage never reaches the download link this way:
-      # analyze and test alone compile no Android code.
-      - name: Build APK
-        run: flutter build apk --release --dart-define=BIRDHOUSE_SERVER=https://api.thatonebird.site
+      # analyze and test alone compile no Android code. R8 runs, signing
+      # does not: the release keystore stays out of the repo and CI.
+      - name: Compile and R8 the release
+        working-directory: android
+        run: ./gradlew :app:minifyReleaseWithR8
