@@ -44,6 +44,7 @@ import java.io.File
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 // Nest tokens (lib/theme.dart). Widgets are fixed-colour brand cards in both
 // system themes; colour marks who acted.
@@ -485,10 +486,14 @@ internal fun Pill(
     }
 }
 
-/** Slim rounded bar; fills the available width. */
+/** Slim bar toward the next milestone. Glance has no fractional width,
+ * so the ratio is carried by equal-weight segments instead: Glance takes
+ * no arguments on defaultWeight, a plain weight split is all it offers. */
 @Composable
 internal fun ProgressBar(progress: Float, track: Color, fill: Color, height: Dp = 5.dp) {
     val p = progress.coerceIn(0f, 1f)
+    val segments = 24
+    val filled = (p * segments).roundToInt()
     Box(
         modifier = GlanceModifier
             .fillMaxWidth()
@@ -496,16 +501,20 @@ internal fun ProgressBar(progress: Float, track: Color, fill: Color, height: Dp 
             .background(track)
             .cornerRadius(999.dp),
     ) {
-        if (p > 0f) {
-            Row(modifier = GlanceModifier.fillMaxSize()) {
-                Box(
-                    modifier = GlanceModifier
-                        .defaultWeight(if (p >= 1f) 1f else p)
-                        .height(height)
-                        .background(fill)
-                        .cornerRadius(999.dp),
-                ) { }
-                if (p < 1f) Spacer(GlanceModifier.defaultWeight(1f - p))
+        Row(modifier = GlanceModifier.fillMaxSize()) {
+            for (i in 0 until segments) {
+                if (i < filled) {
+                    Box(
+                        modifier = GlanceModifier
+                            .defaultWeight()
+                            .height(height)
+                            .background(fill)
+                            .cornerRadius(999.dp),
+                    ) { }
+                } else {
+                    Spacer(GlanceModifier.defaultWeight())
+                }
+                if (i < segments - 1) Spacer(GlanceModifier.width(1.dp))
             }
         }
     }
