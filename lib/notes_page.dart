@@ -115,7 +115,7 @@ class _NotesPageState extends State<NotesPage> {
     final ok = await confirmSheet(
       context,
       title: 'Delete this note?',
-      body: 'It goes for both of you, and from the widget.',
+      body: 'It goes for both of you, and from the widget. This cannot be undone.',
       confirm: 'Delete',
       destructive: true,
     );

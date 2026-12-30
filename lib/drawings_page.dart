@@ -67,7 +67,7 @@ class _DrawingsPageState extends State<DrawingsPage> {
     final ok = await confirmSheet(
       context,
       title: 'Delete this drawing?',
-      body: 'It goes for both of you.',
+      body: 'It goes for both of you. This cannot be undone.',
       confirm: 'Delete',
       destructive: true,
     );

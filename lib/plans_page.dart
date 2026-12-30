@@ -330,7 +330,7 @@ class _PlansPageState extends State<PlansPage> {
     final ok = await confirmSheet(
       context,
       title: 'Delete this memory?',
-      body: 'The entry goes for both of you.',
+      body: 'The entry goes for both of you. This cannot be undone.',
       confirm: 'Delete',
       destructive: true,
     );
