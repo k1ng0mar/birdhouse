@@ -62,7 +62,7 @@ class AuthFlow extends StatefulWidget {
   State<AuthFlow> createState() => _AuthFlowState();
 }
 
-enum _Step { signIn, create, recovery, pairing, recover }
+enum _Step { signIn, create, recovery, firstRun, pairing, recover }
 
 class _AuthFlowState extends State<AuthFlow> {
   late _Step _step = widget.startAtPairing ? _Step.pairing : _Step.signIn;
@@ -203,6 +203,36 @@ class _AuthFlowState extends State<AuthFlow> {
     }
   }
 
+  Future<void> _saveFirstRun(
+    String character,
+    String? houseName,
+    String? surprise,
+  ) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await api.setFirstRun(
+        character: character,
+        houseName: houseName,
+        surprise: surprise,
+      );
+      if (!mounted) return;
+      setState(() {
+        _error = null;
+        _step = _Step.pairing;
+      });
+      await _loadInviteCode();
+    } catch (e) {
+      Feel.play(Sfx.error);
+      if (mounted) setState(() => _error = _message(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _pair(String code) async {
     if (_busy) return;
     setState(() {
@@ -277,10 +307,19 @@ class _AuthFlowState extends State<AuthFlow> {
         username: _username,
         recoveryCode: _recoveryCode,
         onBack: () => setState(() => _step = _Step.create),
-        onContinue: () {
-          setState(() => _step = _Step.pairing);
-          if (api.configured) _loadInviteCode();
-        },
+        onContinue: () => setState(() {
+          _error = null;
+          _step = _Step.firstRun;
+        }),
+      ),
+      _Step.firstRun => FirstRunFlow(
+        busy: _busy,
+        errorText: _error,
+        onBack: () => setState(() {
+          _error = null;
+          _step = _Step.recovery;
+        }),
+        onDone: _saveFirstRun,
       ),
       _Step.pairing => PairingInvitePage(
         inviteCode: _inviteCode,
@@ -953,6 +992,351 @@ class _RecoveryCodePageState extends State<RecoveryCodePage> {
         const SizedBox(height: 14),
         Text(
           'You can make a new code later in Profile, while signed in.',
+          textAlign: TextAlign.center,
+          style: Nest.ui(
+            14,
+            19,
+            FontWeight.w500,
+            color: colors.mutedForeground,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// First-run guide for a new account: pick a character, name the house and
+/// leave one surprise for the partner. Each step keeps the house style and
+/// can go back. The parent saves the choices and then opens the existing
+/// pairing step; sign-in and pairing rules do not change.
+class FirstRunFlow extends StatefulWidget {
+  /// Saves the choices, then moves the parent to the pairing step.
+  final Future<void> Function(
+    String character,
+    String? houseName,
+    String? surprise,
+  )
+  onDone;
+  final VoidCallback onBack;
+  final bool busy;
+  final String? errorText;
+
+  const FirstRunFlow({
+    super.key,
+    required this.onDone,
+    required this.onBack,
+    this.busy = false,
+    this.errorText,
+  });
+
+  @override
+  State<FirstRunFlow> createState() => _FirstRunFlowState();
+}
+
+class _FirstRunFlowState extends State<FirstRunFlow> {
+  int _step = 0;
+  String? _character;
+  late final _house = TextEditingController(text: 'Our house');
+  final _surprise = TextEditingController();
+
+  @override
+  void dispose() {
+    _house.dispose();
+    _surprise.dispose();
+    super.dispose();
+  }
+
+  void _next() {
+    if (widget.busy) return;
+    Feel.play(Sfx.tap);
+    setState(() => _step++);
+  }
+
+  void _back() {
+    if (widget.busy) return;
+    setState(() => _step--);
+  }
+
+  String get _stepLabel => switch (_step) {
+    0 => 'Your character',
+    1 => 'Your house',
+    _ => 'First surprise',
+  };
+
+  void _finish({required bool withSurprise}) {
+    final pick = _character;
+    if (pick == null || widget.busy) return;
+    final house = _house.text.trim();
+    final note = withSurprise ? _surprise.text.trim() : '';
+    widget.onDone(pick, house.isEmpty ? null : house, note.isEmpty ? null : note);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_step == 0) return _characterStep(context);
+    if (_step == 1) return _houseStep(context);
+    return _surpriseStep(context);
+  }
+
+  Widget _characterStep(BuildContext context) {
+    final colors = context.theme.colors;
+    final picked = characterById(_character);
+    return _Page(
+      children: [
+        _BackLink('Recovery code', onTap: widget.onBack),
+        _Steps(step: 1, label: _stepLabel),
+        const SizedBox(height: 24),
+        const _Headline('Pick your\ncharacter'),
+        const SizedBox(height: 8),
+        const _Sub(
+          'This is you in the house. Your partner picks their own.'
+        ),
+        const SizedBox(height: 22),
+        for (final c in characters) ...[
+          Semantics(
+            button: true,
+            selected: _character == c.id,
+            label: '${c.name}, ${c.blurb}',
+            child: InkWell(
+              onTap: () {
+                Feel.play(Sfx.toggle);
+                setState(() => _character = c.id);
+              },
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _character == c.id
+                      ? c.color.withValues(alpha: 0.14)
+                      : colors.muted,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: _character == c.id ? c.color : colors.border,
+                    width: 2,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    CharacterAvatar(
+                      character: c.id,
+                      initial: c.name[0],
+                      color: Nest.partnerA(context),
+                      size: 48,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            c.name,
+                            style: Nest.ui(
+                              17,
+                              22,
+                              FontWeight.w700,
+                              color: colors.foreground,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            c.blurb,
+                            style: Nest.ui(
+                              14,
+                              19,
+                              FontWeight.w500,
+                              color: colors.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_character == c.id)
+                      Icon(Icons.check, color: c.color, size: 24),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        const SizedBox(height: 8),
+        const _NoteCard(
+          icon: Icons.people_outline,
+          title: 'Two characters, one house',
+          body:
+              'You can change this later. Your partner sees your pick on Home.',
+        ),
+        const Spacer(),
+        const SizedBox(height: 16),
+        _Button(
+          label: 'Continue',
+          onTap: _character == null ? null : _next,
+        ),
+        if (picked == null) ...[
+          const SizedBox(height: 10),
+          Center(
+            child: Text(
+              'Pick one of the four to continue.',
+              style: Nest.ui(
+                14,
+                19,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _houseStep(BuildContext context) {
+    final colors = context.theme.colors;
+    final picked = characterById(_character);
+    return _Page(
+      children: [
+        _BackLink('Character', onTap: _back),
+        _Steps(step: 2, label: _stepLabel),
+        const SizedBox(height: 24),
+        const _Headline('Set up\nyour house'),
+        const SizedBox(height: 8),
+        const _Sub(
+          'Give your shared house a name. It shows on Home once you are paired.'
+        ),
+        const SizedBox(height: 22),
+        _Field(
+          label: 'House name',
+          controller: _house,
+          hint: 'Our house',
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 16),
+        if (picked != null)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: colors.muted,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Row(
+              children: [
+                CharacterAvatar(
+                  character: picked.id,
+                  initial: picked.name[0],
+                  color: Nest.partnerA(context),
+                  size: 44,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Your partner sees you as ${picked.name}.',
+                    style: Nest.ui(
+                      15,
+                      21,
+                      FontWeight.w600,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
+        const _NoteCard(
+          icon: Icons.home_outlined,
+          title: 'A name you both see',
+          body:
+              'You can keep the default, or use a nickname only the two of you know.',
+        ),
+        const Spacer(),
+        const SizedBox(height: 16),
+        _Button(
+          label: 'Continue',
+          onTap: _house.text.trim().isEmpty ? null : _next,
+        ),
+      ],
+    );
+  }
+
+  Widget _surpriseStep(BuildContext context) {
+    final colors = context.theme.colors;
+    return _Page(
+      children: [
+        _BackLink('House', onTap: _back),
+        _Steps(step: 3, label: _stepLabel),
+        const SizedBox(height: 24),
+        const _Headline('Prepare a\nsurprise'),
+        const SizedBox(height: 8),
+        const _Sub(
+          'Write a short note for your partner. It stays sealed until you pair, '
+          'then it arrives as your first love note.'
+        ),
+        const SizedBox(height: 22),
+        const _FieldLabel('Your note'),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _surprise,
+          maxLines: 4,
+          maxLength: 500,
+          textCapitalization: TextCapitalization.sentences,
+          style: Nest.ui(16, 22, FontWeight.w500, color: colors.foreground),
+          decoration: InputDecoration(
+            hintText: 'Something you want them to read first.',
+            hintStyle: Nest.ui(
+              16,
+              22,
+              FontWeight.w500,
+              color: colors.mutedForeground,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 15,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: colors.border, width: 1.5),
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: colors.border, width: 1.5),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: Nest.partnerA(context), width: 2),
+            ),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+        const SizedBox(height: 6),
+        const _NoteCard(
+          icon: Icons.mark_email_unread_outlined,
+          title: 'Sealed until you pair',
+          body:
+              'Your partner gets it the moment your house joins. You can skip '
+              'this and send a note later.',
+        ),
+        if (widget.errorText != null) ...[
+          const SizedBox(height: 14),
+          _ErrorText(widget.errorText!),
+        ],
+        const Spacer(),
+        const SizedBox(height: 16),
+        _Button(
+          label: widget.busy ? 'Saving…' : 'Finish setup',
+          onTap: widget.busy || _surprise.text.trim().isEmpty
+              ? null
+              : () => _finish(withSurprise: true),
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: _Link(
+            'Skip for now',
+            onTap: widget.busy ? () {} : () => _finish(withSurprise: false),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          'Next you will pair your phones.',
           textAlign: TextAlign.center,
           style: Nest.ui(
             14,

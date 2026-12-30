@@ -60,6 +60,117 @@ class InitialAvatar extends StatelessWidget {
   }
 }
 
+/// One of the four characters a partner can pick in first-run. The [id] is
+/// stored by the server (users.character), so keep the list in step with
+/// server/src/handlers.rs.
+class BirdhouseCharacter {
+  final String id;
+  final String name;
+  final String blurb;
+  final IconData icon;
+  final Color color;
+
+  const BirdhouseCharacter(
+    this.id,
+    this.name,
+    this.blurb,
+    this.icon,
+    this.color,
+  );
+}
+
+const characters = <BirdhouseCharacter>[
+  BirdhouseCharacter(
+    'robin',
+    'Robin',
+    'Bright and early',
+    Icons.flutter_dash,
+    Color(0xFFE4572E),
+  ),
+  BirdhouseCharacter(
+    'sparrow',
+    'Sparrow',
+    'Small and steady',
+    Icons.emoji_nature,
+    Color(0xFFC28A1E),
+  ),
+  BirdhouseCharacter(
+    'owl',
+    'Owl',
+    'Up late with you',
+    Icons.nightlight_round,
+    Color(0xFF6C63A8),
+  ),
+  BirdhouseCharacter(
+    'swan',
+    'Swan',
+    'Calm on the water',
+    Icons.water,
+    Color(0xFF3E8E9E),
+  ),
+];
+
+BirdhouseCharacter? characterById(String? id) {
+  for (final c in characters) {
+    if (c.id == id) return c;
+  }
+  return null;
+}
+
+/// The character a partner picked, or the initial circle when there is none
+/// (an account set up before first-run, or a server without the pick).
+class CharacterAvatar extends StatelessWidget {
+  final String? character;
+  final String initial;
+  final Color color;
+  final Color? textColor;
+  final double size;
+  final bool ring;
+  final double ringWidth;
+
+  const CharacterAvatar({
+    super.key,
+    this.character,
+    required this.initial,
+    required this.color,
+    this.textColor,
+    this.size = 40,
+    this.ring = false,
+    this.ringWidth = 2.5,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final picked = characterById(character);
+    if (picked == null) {
+      return InitialAvatar(
+        initial: initial,
+        color: color,
+        textColor: textColor,
+        size: size,
+        ring: ring,
+        ringWidth: ringWidth,
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: picked.color,
+        shape: BoxShape.circle,
+        border: ring
+            ? Border.all(
+                color: context.theme.colors.background,
+                width: ringWidth,
+              )
+            : null,
+      ),
+      alignment: Alignment.center,
+      child: Icon(picked.icon, size: size * 0.5, color: Nest.n0),
+    );
+  }
+}
+
 /// A short message in the house style (ui_kit.dart): one place builds it, so every
 /// screen shows the same thing.
 void showToast(BuildContext context, String message) =>

@@ -120,6 +120,111 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (on) await _loadDistance();
   }
 
+  Future<void> _editCharacter() async {
+    final picked = await showAppSheet<String>(
+      context,
+      builder: (context) {
+        final colors = context.theme.colors;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SheetHeader(
+                'Your character',
+                body: 'This is what your partner sees on Home and Profile.',
+              ),
+              const SizedBox(height: 18),
+              for (final c in characters) ...[
+                Semantics(
+                  button: true,
+                  selected: Couple.selfCharacter == c.id,
+                  label: '${c.name}, ${c.blurb}',
+                  child: InkWell(
+                    onTap: () => Navigator.of(context).pop(c.id),
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: Couple.selfCharacter == c.id
+                            ? c.color.withValues(alpha: 0.14)
+                            : colors.muted,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Couple.selfCharacter == c.id
+                              ? c.color
+                              : colors.border,
+                          width: 2,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          CharacterAvatar(
+                            character: c.id,
+                            initial: c.name[0],
+                            color: Nest.partnerA(context),
+                            size: 44,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  c.name,
+                                  style: Nest.ui(
+                                    16,
+                                    21,
+                                    FontWeight.w700,
+                                    color: colors.foreground,
+                                  ),
+                                ),
+                                Text(
+                                  c.blurb,
+                                  style: Nest.ui(
+                                    14,
+                                    19,
+                                    FontWeight.w500,
+                                    color: colors.mutedForeground,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (Couple.selfCharacter == c.id)
+                            Icon(Icons.check, color: c.color, size: 22),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              AppButton(
+                'Close',
+                primary: false,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || picked == Couple.selfCharacter) return;
+    try {
+      await api.setCharacter(picked);
+      Couple.selfCharacter = picked;
+      Session.revision.value++;
+      if (mounted) {
+        setState(() {});
+        _toast('Character changed.');
+      }
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
+  }
+
   Future<void> _editAnniversary() async {
     if (!api.configured || !Couple.paired) {
       _toast('Pair up first to set your anniversary.');
@@ -450,7 +555,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               height: 72,
               child: Stack(
                 children: [
-                  InitialAvatar(
+                  CharacterAvatar(
+                    character: Couple.selfCharacter,
                     initial: initialOf(Couple.selfName),
                     color: Nest.partnerA(context),
                     textColor: Nest.n0,
@@ -460,7 +566,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   ),
                   Positioned(
                     left: 50,
-                    child: InitialAvatar(
+                    child: CharacterAvatar(
+                      character: Couple.partnerCharacter,
                       initial: initialOf(Couple.partnerName),
                       color: Nest.partnerB(context),
                       textColor: Nest.n900,
@@ -514,7 +621,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             ),
             child: Row(
               children: [
-                InitialAvatar(
+                CharacterAvatar(
+                  character: Couple.partnerCharacter,
                   initial: initialOf(Couple.partnerName),
                   color: Nest.partnerB(context),
                   textColor: Nest.n900,
@@ -600,6 +708,19 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               await Session.setHideText(value);
               if (mounted) setState(() {});
             },
+          ),
+        ),
+        _Row(
+          label: 'Character',
+          onTap: configured ? _editCharacter : null,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Value(
+                characterById(Couple.selfCharacter)?.name ?? 'Not picked',
+              ),
+              const _Chevron(),
+            ],
           ),
         ),
         _Row(

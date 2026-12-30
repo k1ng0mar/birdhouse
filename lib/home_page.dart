@@ -198,18 +198,42 @@ class _HomePageState extends State<HomePage> {
         children: [
           Row(
             children: [
-              const Wordmark(size: 26),
-              const Spacer(),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Wordmark(size: 26),
+                    if (Couple.houseName != null &&
+                        Couple.houseName!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        Couple.houseName!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Nest.ui(
+                          13,
+                          17,
+                          FontWeight.w600,
+                          color: colors.mutedForeground,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
               const _CoinPill(),
               const SizedBox(width: 10),
-              InitialAvatar(
+              CharacterAvatar(
+                character: Couple.selfCharacter,
                 initial: initialOf(Couple.selfName),
                 color: Nest.partnerA(context),
                 ring: true,
               ),
               Transform.translate(
                 offset: const Offset(-10, 0),
-                child: InitialAvatar(
+                child: CharacterAvatar(
+                  character: Couple.partnerCharacter,
                   initial: initialOf(Couple.partnerName),
                   color: Nest.partnerB(context),
                   ring: true,

@@ -69,6 +69,9 @@ class ApiException implements Exception {
     'move_too_large' => 'That move is too big to send.',
     'invalid_fleet' => 'Each ship needs a straight, non-overlapping placement.',
     'invalid_character' => 'Pick a character from the board.',
+    'invalid_bird' => 'Pick one of the characters.',
+    'invalid_house_name' => 'Use a house name of 40 characters or less.',
+    'invalid_surprise' => 'Keep the surprise under 500 characters.',
     'invalid_question' => 'Choose a trait question from the board.',
     'invalid_guess' => 'Pick a character from the board.',
     'already_fired' => 'You already fired at that square.',
@@ -108,6 +111,13 @@ class Me {
   final bool partnerOnline;
   final DateTime? partnerLastSeen;
 
+  /// First-run character pick ("robin", "sparrow", "owl", "swan"), if any.
+  final String? character;
+  final String? partnerCharacter;
+
+  /// Shared house name, once named in first-run.
+  final String? houseName;
+
   /// The day one the couple sees (settable anniversary, or the day the
   /// house was made while none is set), as the server's yyyy-mm-dd.
   final String? togetherSince;
@@ -134,6 +144,9 @@ class Me {
     this.partnerUsername, {
     this.partnerOnline = false,
     this.partnerLastSeen,
+    this.character,
+    this.partnerCharacter,
+    this.houseName,
     this.togetherSince,
     this.anniversary,
     this.daysTogether,
@@ -1289,6 +1302,9 @@ class BirdhouseApi {
       j['paired'] as bool? ?? false,
       j['disconnected'] as bool? ?? false,
       partner?['username'] as String?,
+      character: j['character'] as String?,
+      partnerCharacter: partner?['character'] as String?,
+      houseName: j['house_name'] as String?,
       partnerOnline: partner?['online'] as bool? ?? false,
       partnerLastSeen: DateTime.tryParse(
         partner?['last_seen_at'] as String? ?? '',
@@ -1309,6 +1325,26 @@ class BirdhouseApi {
   /// Sets or clears the couple's anniversary (yyyy-mm-dd, or null).
   Future<void> setAnniversary(String? date) =>
       _call('PUT', '/v1/me/anniversary', body: {'date': date});
+
+  /// Changes the character shown for this account at any time.
+  Future<void> setCharacter(String character) =>
+      _call('PUT', '/v1/me/character', body: {'character': character});
+
+  /// Saves the first-run choices: character, house name and first surprise.
+  /// The surprise is delivered as a love note when the accounts pair.
+  Future<void> setFirstRun({
+    required String character,
+    String? houseName,
+    String? surprise,
+  }) => _call(
+    'PUT',
+    '/v1/me/first-run',
+    body: {
+      'character': character,
+      'house_name': houseName,
+      'surprise': surprise,
+    },
+  );
 
   /// Forgot password: recovery code gives a new password and a new code.
   /// Returns the fresh recovery code; tokens are stored, so the caller is

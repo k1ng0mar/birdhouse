@@ -34,6 +34,14 @@ abstract final class Couple {
   // read, so real pairs never see stand-in values.
   static String selfName = '';
   static String partnerName = '';
+
+  /// First-run character picks ("robin", "sparrow", "owl", "swan"), or
+  /// null for an account set up before the guided flow.
+  static String? selfCharacter;
+  static String? partnerCharacter;
+
+  /// Shared house name from first-run, if one was chosen.
+  static String? houseName;
   static int daysTogether = 0;
   static String togetherSince = '';
 
@@ -69,6 +77,9 @@ abstract final class Couple {
     partnerName = me.partnerUsername == null
         ? 'Partner'
         : display(me.partnerUsername!);
+    selfCharacter = me.character;
+    partnerCharacter = me.partnerCharacter;
+    houseName = me.houseName;
     streak = me.streak;
     freezes = me.freezes;
     partnerOnline = me.partnerOnline;
@@ -91,6 +102,9 @@ abstract final class Couple {
     paired = false;
     selfName = '';
     partnerName = '';
+    selfCharacter = null;
+    partnerCharacter = null;
+    houseName = null;
     daysTogether = 0;
     togetherSince = '';
     sinceDate = null;
