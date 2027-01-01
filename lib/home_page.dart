@@ -41,6 +41,8 @@ class _HomePageState extends State<HomePage> {
   String? _sparkError;
   // Spec 1c: guarded card loads never fail silently.
   String? _loadError;
+  // Freshness caption for NestSyncBar; set at the end of each load round.
+  DateTime? _lastUpdated;
   List<LoveNote>? _notes;
   List<Drawing>? _drawings;
   Plan? _plan;
@@ -97,7 +99,12 @@ class _HomePageState extends State<HomePage> {
       _guard(_loadYourTurn),
       if (Seasonal.inSeason()) Advent.load(),
     ]);
-    if (mounted) setState(() => _loaded = true);
+    if (mounted) {
+      setState(() {
+        _loaded = true;
+        _lastUpdated = DateTime.now();
+      });
+    }
   }
 
   /// A failed load leaves that card empty rather than inventing content —
@@ -284,6 +291,13 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
           const SizedBox(height: 12),
+          // Freshness caption only for now; the offline variant wires when a
+          // real connectivity signal exists (never imply one we cannot prove).
+          NestSyncBar(
+            offline: false,
+            lastUpdated: _lastUpdated,
+            margin: const EdgeInsets.only(bottom: 12),
+          ),
           if (_loadError != null) ...[
             NestErrorRow(
               message: 'Some things could not load. $_loadError',

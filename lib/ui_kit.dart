@@ -366,6 +366,76 @@ Future<bool> confirmSheet(
   return ok ?? false;
 }
 
+/// Compact sync/freshness chrome (spec phase 2/3 primitive). States how
+/// fresh the data is and, when the caller reports offline, says so honestly
+/// (R-3): "Offline. Nothing is sent until you reconnect." Stale data is
+/// labelled, never presented as live. The caller owns connectivity state;
+/// this widget never implies a connection it cannot prove.
+class NestSyncBar extends StatelessWidget {
+  final bool offline;
+  final DateTime? lastUpdated;
+  final String offlineMessage;
+  final EdgeInsetsGeometry margin;
+
+  const NestSyncBar({
+    super.key,
+    required this.offline,
+    this.lastUpdated,
+    this.offlineMessage = 'Offline. Nothing is sent until you reconnect.',
+    this.margin = EdgeInsets.zero,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    if (!offline && lastUpdated == null) return const SizedBox.shrink();
+    final ago = lastUpdated == null ? null : _formatAgo(lastUpdated!);
+    final text = offline
+        ? '$offlineMessage${ago == null ? '' : ' Last updated $ago.'}'
+        : 'Last updated $ago.';
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: offline ? colors.muted : Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          if (offline)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Icon(
+                Icons.cloud_off_outlined,
+                size: 16,
+                color: colors.mutedForeground,
+              ),
+            ),
+          Expanded(
+            child: Text(
+              text,
+              style: Nest.ui(
+                13,
+                18,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _formatAgo(DateTime then) {
+  final d = DateTime.now().difference(then);
+  if (d.inSeconds < 45) return 'just now';
+  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+  if (d.inHours < 24) return '${d.inHours}h ago';
+  return '${d.inDays}d ago';
+}
+
 /// One calm inline load-error row with a 48dp retry (spec phase 2 core
 /// primitive). Names the failed action and gives the next step; load
 /// failures are never toast-only or silent. Every surface shares this one
