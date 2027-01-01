@@ -46,6 +46,7 @@ class ApiException implements Exception {
     'unauthorized' => 'That username and password do not match.',
     'invalid_date' => 'Pick a date that is today or earlier.',
     'invalid_timezone' => 'That timezone was not recognised.',
+    'invite_expired' => 'This invite has expired. Ask for a new one.',
     'repair_not_ready' =>
       'To repair the streak: both Sparks answered and one shared thing today.',
     'invalid_media' => 'That file did not upload. Try again.',

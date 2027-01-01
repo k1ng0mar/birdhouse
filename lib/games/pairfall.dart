@@ -187,6 +187,9 @@ class _PairfallState extends State<PairfallPage> {
       'score': _score,
       'lines': _lines,
       'over': _over,
+      // Pause rides in the shared state as well as the live relay, so a
+      // reconnect mid-pause keeps it (R-27) and a rematch starts unpaused.
+      'paused': _paused,
       'lastEvent': _lastEvent,
     };
   }
@@ -214,6 +217,9 @@ class _PairfallState extends State<PairfallPage> {
     _lines = (s['lines'] as num?)?.toInt() ?? 0;
     _lastEvent = s['lastEvent'] as String?;
     _over = s['over'] as bool? ?? false;
+    // The shared pause survives a reconnect; a state with no pause field
+    // (an older game) leaves the local one alone.
+    _paused = s['paused'] as bool? ?? _paused;
     _resigned = false;
     // A resignation ends the game with the stack still live in the state.
     if (link.status == 'finished' && !_over) {
@@ -650,6 +656,9 @@ class _PairfallState extends State<PairfallPage> {
                   // Synced pause: the partner applies the same state, so
                   // the fall stops (or resumes) on both screens together.
                   _link?.sendLive({'pause': _paused});
+                  // And the pause is saved into the shared state, so a
+                  // reconnect mid-pause keeps it on both phones (R-27).
+                  unawaited(_link?.saveState(_wire()));
                 },
               ),
             ],

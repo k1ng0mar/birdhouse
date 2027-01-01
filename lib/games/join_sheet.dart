@@ -75,6 +75,11 @@ class _JoinBodyState extends State<_JoinBody> {
                 'This invite has expired or is not for your house. '
                 'Ask ${Couple.partnerName} to send a new one.';
             _retryable = false;
+          case 'invite_expired':
+            _error =
+                'This invite has expired. Ask ${Couple.partnerName} '
+                'to send a new one.';
+            _retryable = false;
           case 'invalid_state':
             _error =
                 'This invite is no longer open. It may already be joined '

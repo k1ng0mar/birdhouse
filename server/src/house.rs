@@ -1393,6 +1393,10 @@ pub async fn games_accept(
         |r| {
             if r.2 != "invited" || r.3 == me {
                 Err(invalid_state())
+            } else if r.9 < chrono::Utc::now() - chrono::Duration::days(7) {
+                // Invite expiry semantics: a week-old invite must not join
+                // a house later; the inviter sends a fresh one instead.
+                Err(ApiError::conflict("invite_expired"))
             } else {
                 Ok(())
             }
