@@ -36,14 +36,19 @@ class _Stroke {
   final Color color;
   final double width;
   final _Tool tool;
-  const _Stroke(this.points, this.color, this.width, this.tool);
+  final String id; // stable item id for op-based undo (spec R-25)
+  final bool mine;
+  const _Stroke(this.points, this.color, this.width, this.tool,
+      {required this.id, this.mine = true});
 }
 
 class _TextItem {
   Offset at; // normalised, top-left
   final String text;
   final Color color;
-  _TextItem(this.at, this.text, this.color);
+  final String id;
+  final bool mine;
+  _TextItem(this.at, this.text, this.color, {required this.id, this.mine = true});
 }
 
 class _DrawPageState extends State<DrawPage> {
@@ -75,20 +80,31 @@ class _DrawPageState extends State<DrawPage> {
       case 'canvas_snapshot':
         setState(() {
           _items.clear();
+          _undone.clear();
           for (final e in (msg['events'] as List? ?? [])) {
-            _applyRemote(e as Map<String, dynamic>);
+            final m = e as Map<String, dynamic>;
+            // Snapshot events carry a per-recipient "mine" flag (R-25).
+            _applyRemote(m, mine: m['mine'] == true);
           }
         });
-      case 'stroke' || 'text' || 'clear':
-        setState(() => _applyRemote(msg));
+      case 'stroke' || 'text' || 'clear' || 'undo':
+        // Live relays never echo the sender (ws.rs), so these are the
+        // partner's events; 'undo' removes by item id inside _applyRemote.
+        setState(() => _applyRemote(msg, mine: false));
     }
   }
 
-  void _applyRemote(Map<String, dynamic> msg) {
+  void _applyRemote(Map<String, dynamic> msg, {bool mine = false}) {
     final payload = msg['payload'] as Map<String, dynamic>? ?? {};
     switch (msg['type']) {
       case 'clear':
         _items.clear();
+        _undone.clear();
+      case 'undo':
+        // Op-based undo relayed from the partner (spec R-25).
+        final id = payload['item_id'] as String? ?? '';
+        _items.removeWhere((e) => _itemId(e) == id);
+        _undone.removeWhere((e) => _itemId(e) == id);
       case 'stroke':
         final points = [
           for (final pt in (payload['points'] as List? ?? []))
@@ -104,6 +120,8 @@ class _DrawPageState extends State<DrawPage> {
               (t) => t.name == payload['tool'],
               orElse: () => _Tool.marker,
             ),
+            id: payload['item_id'] as String? ?? '',
+            mine: mine,
           ),
         );
       case 'text':
@@ -113,6 +131,8 @@ class _DrawPageState extends State<DrawPage> {
             Offset((at[0] as num).toDouble(), (at[1] as num).toDouble()),
             payload['text'] as String? ?? '',
             Color(payload['color'] as int? ?? Nest.cobalt.toARGB32()),
+            id: payload['item_id'] as String? ?? '',
+            mine: mine,
           ),
         );
     }
@@ -132,6 +152,7 @@ class _DrawPageState extends State<DrawPage> {
       'color': stroke.color.toARGB32(),
       'width': stroke.width,
       'tool': stroke.tool.name,
+      'item_id': stroke.id,
     };
   }
 
@@ -139,6 +160,7 @@ class _DrawPageState extends State<DrawPage> {
     'at': [item.at.dx, item.at.dy],
     'text': item.text,
     'color': item.color.toARGB32(),
+    'item_id': item.id,
   };
 
   void _sendItem(Object item) {
@@ -149,8 +171,20 @@ class _DrawPageState extends State<DrawPage> {
     if (item is _TextItem) api.sendCanvas('text', _textPayload(item));
   }
 
-  /// Undo/redo have no server op: clear and replay what remains, so the
-  /// partner and the stored snapshot match this canvas.
+  static int _itemSeq = 0;
+
+  String _newItemId() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${_itemSeq++}';
+
+  String _itemId(Object item) =>
+      item is _Stroke ? item.id : (item as _TextItem).id;
+
+  bool _isMine(Object item) =>
+      item is _Stroke ? item.mine : (item as _TextItem).mine;
+
+  /// Legacy fallback for pre-id items only (builds before op-based undo,
+  /// spec R-25): clear and replay what remains. Undo/redo of id'd items use
+  /// the undo op / re-send instead, so authorship is never re-stamped.
   void _resyncAll() {
     if (!api.configured) return;
     api.sendCanvas('clear', {});
@@ -185,7 +219,7 @@ class _DrawPageState extends State<DrawPage> {
     final p = Offset(local.dx / size.width, local.dy / size.height);
     setState(() {
       _undone.clear();
-      _items.add(_Stroke([p], _color, _width, _tool));
+      _items.add(_Stroke([p], _color, _width, _tool, id: _newItemId()));
     });
   }
 
@@ -219,7 +253,7 @@ class _DrawPageState extends State<DrawPage> {
       maxLength: 60,
     );
     if (text == null || text.trim().isEmpty || !mounted) return;
-    final item = _TextItem(at, text.trim(), _color);
+    final item = _TextItem(at, text.trim(), _color, id: _newItemId());
     setState(() {
       _undone.clear();
       _items.add(item);
@@ -227,21 +261,34 @@ class _DrawPageState extends State<DrawPage> {
     _sendItem(item);
   }
 
-  /// Per-author undo (spec R-15) lands with the server contract: canvas
-  /// events already carry "from" (author uuid) and MediaItem uses a
-  /// per-recipient "mine" flag — add the same "mine" to canvas event JSON,
-  /// then undo removes only my own items (live + snapshot replay).
-  /// Until that server change ships, undo removes the last item.
+  /// Per-author undo (spec R-15/R-25): remove my own last item and send the
+  /// undo op — the server deletes only my own event (author-scoped DELETE),
+  /// so my partner's strokes can never be erased by me. Items from builds
+  /// before item ids fall back to the legacy clear+replay path.
   void _undo() {
-    if (_items.isEmpty) return;
-    setState(() => _undone.add(_items.removeLast()));
-    _resyncAll();
+    final i = _items.lastIndexWhere(_isMine);
+    if (i < 0) return;
+    final item = _items[i];
+    setState(() => _undone.add(_items.removeAt(i)));
+    final id = _itemId(item);
+    if (id.isEmpty) {
+      _resyncAll();
+      return;
+    }
+    api.sendCanvas('undo', {'item_id': id});
   }
 
+  /// Redo re-sends the item with its original id — no clear+replay, so
+  /// authorship is preserved for both partners.
   void _redo() {
     if (_undone.isEmpty) return;
-    setState(() => _items.add(_undone.removeLast()));
-    _resyncAll();
+    final item = _undone.removeLast();
+    setState(() => _items.add(item));
+    if (_itemId(item).isEmpty) {
+      _resyncAll();
+      return;
+    }
+    _sendItem(item);
   }
 
   void _toast(String message) => showToast(context, message);
@@ -480,7 +527,7 @@ class _DrawPageState extends State<DrawPage> {
         ),
         _barAction('Clear', () => unawaited(_clear()), _items.isNotEmpty),
         const SizedBox(width: 18),
-        _barAction('Undo', _undo, _items.isNotEmpty),
+        _barAction('Undo', _undo, _items.any(_isMine)),
         const SizedBox(width: 18),
         _barAction('Redo', _redo, _undone.isNotEmpty),
       ],

@@ -55,7 +55,7 @@ async fn handle(socket: WebSocket, state: AppState, auth: AuthUser, couple_id: U
                 .into(),
         ))
         .await;
-    if let Ok(events) = recent_canvas(&state, couple_id).await {
+    if let Ok(events) = recent_canvas(&state, couple_id, auth.user_id).await {
         let _ = sender
             .send(Message::Text(
                 json!({ "type": "canvas_snapshot", "events": events })
@@ -188,6 +188,32 @@ async fn accept_client_msg(
                 }),
             }))
         }
+        // Op-based undo (spec R-25): delete one item, and only this
+        // author's — the server enforces per-author undo, so a client
+        // cannot erase its partner's strokes even if it tried. The item id
+        // travels inside the JSONB payload, so no schema change is needed.
+        "undo" => {
+            let payload = value.get("payload").cloned().unwrap_or_else(|| json!({}));
+            if let Some(item_id) = payload.get("item_id").and_then(|v| v.as_str()) {
+                let _ = sqlx::query(
+                    "DELETE FROM canvas_events
+                     WHERE couple_id=$1 AND author_id=$2 AND payload->>'item_id'=$3",
+                )
+                .bind(couple_id)
+                .bind(auth.user_id)
+                .bind(item_id)
+                .execute(&state.pool)
+                .await;
+            }
+            Some(ClientMsg::Relay(WsEnvelope {
+                from: auth.user_id,
+                msg: json!({
+                    "type": "undo",
+                    "from": auth.user_id,
+                    "payload": payload,
+                }),
+            }))
+        }
         // Live games (table tennis, sling puck, ...): relayed to the
         // partner in the session's room, never persisted. Turn-based
         // state lives in the games endpoints; this is the fast path.
@@ -209,7 +235,7 @@ async fn accept_client_msg(
     }
 }
 
-async fn recent_canvas(state: &AppState, couple_id: Uuid) -> ApiResult<Vec<Value>> {
+async fn recent_canvas(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Vec<Value>> {
     let rows: Vec<(Uuid, String, Value)> = sqlx::query_as(
         "SELECT author_id, kind, payload FROM (
              SELECT author_id, kind, payload, created_at FROM canvas_events
@@ -227,6 +253,8 @@ async fn recent_canvas(state: &AppState, couple_id: Uuid) -> ApiResult<Vec<Value
     .map_err(ApiError::from)?;
     Ok(rows
         .into_iter()
-        .map(|(author, kind, payload)| json!({ "type": kind, "from": author, "payload": payload }))
+        .map(|(author, kind, payload)| {
+            json!({ "type": kind, "from": author, "mine": author == me, "payload": payload })
+        })
         .collect())
 }
