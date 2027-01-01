@@ -54,12 +54,16 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     Session.revision.addListener(_reload);
+    // Offline honesty: connectivity changes relabel stale data and refresh
+    // on reconnect (spec "offline honesty, end-to-end").
+    api.online.addListener(_reload);
     if (api.configured) _load();
   }
 
   @override
   void dispose() {
     Session.revision.removeListener(_reload);
+    api.online.removeListener(_reload);
     super.dispose();
   }
 
@@ -291,14 +295,16 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
           const SizedBox(height: 12),
-          // Freshness caption only for now; the offline variant wires when a
-          // real connectivity signal exists (never imply one we cannot prove).
+          // Offline honesty: driven by the real connectivity signal
+          // (api.online), only where server contact is expected.
           NestSyncBar(
-            offline: false,
+            offline: api.configured && Couple.paired && !api.online.value,
             lastUpdated: _lastUpdated,
             margin: const EdgeInsets.only(bottom: 12),
           ),
-          if (_loadError != null) ...[
+          // While offline the sync bar explains the outage; the error row is
+          // for real errors while connected (no duplicate messaging).
+          if (_loadError != null && api.online.value) ...[
             NestErrorRow(
               message: 'Some things could not load. $_loadError',
               onRetry: () => unawaited(_load()),

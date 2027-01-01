@@ -31,6 +31,9 @@ class _NotesPageState extends State<NotesPage> {
   List<LoveNote>? _notes; // oldest first
   String? _error;
   bool _sending = false;
+  // Offline honesty: a composed note that has not reached the server is
+  // labelled "Not sent" until it does.
+  bool _notSent = false;
   StreamSubscription<LiveChange>? _live;
 
   @override
@@ -38,10 +41,12 @@ class _NotesPageState extends State<NotesPage> {
     super.initState();
     _load();
     _live = Live.watch({'notes'}, (_) => _load(fromPartner: true));
+    api.online.addListener(_onOnline);
   }
 
   @override
   void dispose() {
+    api.online.removeListener(_onOnline);
     _live?.cancel();
     _controller.dispose();
     _scroll.dispose();
@@ -93,17 +98,19 @@ class _NotesPageState extends State<NotesPage> {
         setState(() {
           _notes = [...?_notes, note];
           _error = null;
+          _notSent = false;
         });
       }
       unawaited(Session.publishWidgets());
     } catch (e) {
       Feel.play(Sfx.error);
       if (mounted) {
-        setState(
-          () => _error = e is ApiException
+        setState(() {
+          _error = e is ApiException
               ? e.message
-              : 'Could not send the note.',
-        );
+              : 'Could not send the note.';
+          _notSent = true;
+        });
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -292,6 +299,21 @@ class _NotesPageState extends State<NotesPage> {
     );
   }
 
+  void _onOnline() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _showNotSent {
+    if (_controller.text.trim().isEmpty) return false;
+    if (_notSent) return true;
+    return api.configured && !api.online.value;
+  }
+
+  String get _notSentText =>
+      api.configured && !api.online.value
+          ? 'Not sent — offline. Nothing is sent until you reconnect.'
+          : 'Not sent. Tap send to try again.';
+
   Widget _composer(FColors colors, String partner) {
     final canSend =
         api.configured && !_sending && _controller.text.trim().isNotEmpty;
@@ -301,14 +323,33 @@ class _NotesPageState extends State<NotesPage> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
-            child: AppTextField(
-              controller: _controller,
-              hint: 'A note for $partner',
-              maxLength: 2000,
-              maxLines: 5,
-              minLines: 1,
-              keyboard: TextInputType.multiline,
-              onChanged: (_) => setState(() {}),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppTextField(
+                  controller: _controller,
+                  hint: 'A note for $partner',
+                  maxLength: 2000,
+                  maxLines: 5,
+                  minLines: 1,
+                  keyboard: TextInputType.multiline,
+                  onChanged: (_) => setState(() {}),
+                ),
+                if (_showNotSent)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, left: 4),
+                    child: Text(
+                      _notSentText,
+                      style: Nest.ui(
+                        13,
+                        18,
+                        FontWeight.w600,
+                        color: colors.mutedForeground,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(width: 10),

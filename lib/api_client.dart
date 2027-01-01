@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/io.dart';
@@ -1235,7 +1236,10 @@ class BirdhouseApi {
     final json = res.body.isEmpty
         ? <String, dynamic>{}
         : jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode >= 200 && res.statusCode < 300) return json;
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      online.value = true; // a 2xx is proof the server is reachable
+      return json;
+    }
     if (auth && res.statusCode == 401 && !retried) {
       await _refresh();
       return _call(method, path, body: body, auth: auth, retried: true);
@@ -2017,6 +2021,12 @@ class BirdhouseApi {
 
   // --- WebSocket: canvas strokes, presence and game events ---
 
+  /// Real connectivity signal (spec "offline honesty, end-to-end"): true
+  /// when the app can currently reach the house server. Set by the socket
+  /// loop (connect/drop) and by HTTP 2xx outcomes — never guessed, so
+  /// screens can label stale data instead of implying liveness.
+  final ValueNotifier<bool> online = ValueNotifier(false);
+
   IOWebSocketChannel? _socket;
   StreamController<Map<String, dynamic>>? _events;
   Timer? _ping;
@@ -2056,6 +2066,7 @@ class BirdhouseApi {
     _ping?.cancel();
     _socket?.sink.close();
     _socket = null;
+    online.value = false;
   }
 
   /// Sends one message on the open socket. The server relays `game`
@@ -2088,6 +2099,7 @@ class BirdhouseApi {
           break;
         }
         _socket = channel;
+        online.value = true;
         refreshed = false;
         // Listeners that keep state catch up on what they missed while
         // the socket was down.
@@ -2102,6 +2114,7 @@ class BirdhouseApi {
           if (msg['type'] != 'pong') controller.add(msg);
         }
       } catch (_) {
+        online.value = false;
         unawaited(channel?.sink.close());
         if (gen != _wsGen) break;
         if (!_socketClosed && !refreshed) {
@@ -2118,6 +2131,7 @@ class BirdhouseApi {
         _ping?.cancel();
         _ping = null;
         _socket = null;
+        online.value = false;
         controller.add({'type': 'presence', 'partner_online': false});
         await Future<void>.delayed(const Duration(seconds: 3));
       }
