@@ -7,6 +7,7 @@ import '../api_client.dart';
 import '../quiz_pages.dart';
 import '../session.dart';
 import '../theme.dart';
+import '../ui_kit.dart';
 import '../widgets.dart';
 import 'battleship.dart';
 import 'block_bloom.dart';
@@ -525,50 +526,10 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
             child: Column(
               children: [
                 if (_listError != null) ...[
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-                    decoration: BoxDecoration(
-                      color: colors.muted,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Invites could not load. $_listError',
-                            style: Nest.ui(
-                              14,
-                              19,
-                              FontWeight.w600,
-                              color: colors.foreground,
-                            ),
-                          ),
-                        ),
-                        Semantics(
-                          button: true,
-                          label: 'Retry loading invites',
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => unawaited(_refresh()),
-                            child: SizedBox(
-                              width: 48,
-                              height: 48,
-                              child: Center(
-                                child: Text(
-                                  'Retry',
-                                  style: Nest.ui(
-                                    15,
-                                    20,
-                                    FontWeight.w700,
-                                    color: colors.foreground,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                  NestErrorRow(
+                    message: 'Invites could not load. $_listError',
+                    onRetry: () => unawaited(_refresh()),
+                    semanticsLabel: 'Retry loading invites',
                   ),
                   const SizedBox(height: 12),
                 ],

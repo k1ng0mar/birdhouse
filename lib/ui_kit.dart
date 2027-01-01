@@ -366,6 +366,78 @@ Future<bool> confirmSheet(
   return ok ?? false;
 }
 
+/// One calm inline load-error row with a 48dp retry (spec phase 2 core
+/// primitive). Names the failed action and gives the next step; load
+/// failures are never toast-only or silent. Every surface shares this one
+/// pattern instead of hand-rolling its own error row.
+class NestErrorRow extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  final String retryLabel;
+  final String semanticsLabel;
+  final EdgeInsetsGeometry margin;
+
+  const NestErrorRow({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.retryLabel = 'Retry',
+    this.semanticsLabel = 'Retry loading',
+    this.margin = EdgeInsets.zero,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: colors.muted,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              message,
+              style: Nest.ui(
+                14,
+                19,
+                FontWeight.w600,
+                color: colors.foreground,
+              ),
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: semanticsLabel,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onRetry,
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: Text(
+                    retryLabel,
+                    style: Nest.ui(
+                      15,
+                      20,
+                      FontWeight.w700,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Asks for one piece of text. Returns the trimmed text, or null when the
 /// sheet was dismissed. [allowEmpty] lets an empty answer through.
 Future<String?> promptSheet(

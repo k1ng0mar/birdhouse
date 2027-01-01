@@ -285,51 +285,10 @@ class _HomePageState extends State<HomePage> {
           ],
           const SizedBox(height: 12),
           if (_loadError != null) ...[
-            Container(
+            NestErrorRow(
+              message: 'Some things could not load. $_loadError',
+              onRetry: () => unawaited(_load()),
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-              decoration: BoxDecoration(
-                color: colors.muted,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Some things could not load. $_loadError',
-                      style: Nest.ui(
-                        14,
-                        19,
-                        FontWeight.w600,
-                        color: colors.foreground,
-                      ),
-                    ),
-                  ),
-                  Semantics(
-                    button: true,
-                    label: 'Retry loading',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => unawaited(_load()),
-                      child: SizedBox(
-                        width: 48,
-                        height: 48,
-                        child: Center(
-                          child: Text(
-                            'Retry',
-                            style: Nest.ui(
-                              15,
-                              20,
-                              FontWeight.w700,
-                              color: colors.foreground,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ],
           _DaysCard(colors: colors),
