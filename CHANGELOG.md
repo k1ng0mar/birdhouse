@@ -5,6 +5,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2027-01-01
+
+### App
+
+- Pairfall is simultaneous on two phones: both pieces fall at once, locks
+  commit without turns, and concurrent locks rebase instead of clobbering.
+- Create tab: Notes and Saved drawings segmented, canvas pushed, and one
+  Leave Something sheet from Home and Create.
+- Pairing invites work as QR codes and `birdhouse://pair/` links as well
+  as typed codes; scanning fills the code, never auto-joins.
+- Presence and status loop: canonical status pills, labels that clear on
+  the partner's live writes, loading skeletons instead of blank cards.
+- Join sheet with distinct invite failure states; MatchSheet on
+  server-confirmed matches; the date-idea deck goes read-only offline.
+- Offline honesty end to end: real connectivity signal, driven offline
+  banner, Not sent draft labels.
+- Rendered-UI audit fixes: nav bar overflow, label wrapping at large font
+  scales, MatchSheet title cap, QR layout crash in debug.
+
+### Server
+
+- Pause persists in shared game state across reconnects; game invites
+  expire 7 days after creation.
+- Structured auth-event audit log: register, login, refresh theft
+  detection, pairing, account deletion.
+
 ## [1.0.0] - 2026-12-21
 
 First release. Everything below ships; nothing here is planned.
