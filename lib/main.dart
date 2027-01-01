@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
 import 'package:forui/forui.dart';
 import 'package:home_widget/home_widget.dart';
@@ -15,6 +16,7 @@ import 'games/games_page.dart';
 import 'home_page.dart';
 import 'live.dart';
 import 'notes_page.dart';
+import 'pair_link.dart';
 import 'plans_page.dart';
 import 'profile_page.dart';
 import 'push.dart';
@@ -387,18 +389,44 @@ class _GateState extends State<_Gate> {
   /// True when a restored session exists but has no partner yet, so the
   /// session continues at the pair-up step rather than at sign in.
   bool _pairingOnly = false;
+  // A pair link (birdhouse://pair/<code>) opened before or during auth:
+  // prefilled on the pairing step, never auto-joined.
+  final _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSub;
+  String? _pairCodeFromLink;
 
   @override
   void initState() {
     super.initState();
     Session.revision.addListener(_onRevision);
+    unawaited(_initPairLinks());
     unawaited(_start());
   }
 
   @override
   void dispose() {
     Session.revision.removeListener(_onRevision);
+    _linkSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _initPairLinks() async {
+    try {
+      final initial = await _appLinks.getInitialLink();
+      if (initial != null) _handlePairLink(initial);
+      _linkSub = _appLinks.uriLinkStream.listen(_handlePairLink);
+    } catch (_) {
+      // No link support on this platform: typed codes still work.
+    }
+  }
+
+  void _handlePairLink(Uri uri) {
+    final code = parsePairLink(uri.toString());
+    if (code == null || !mounted) return;
+    // Already in a house: the invite cannot apply, and nothing here
+    // claims otherwise. Signed-out users keep the code through sign-in.
+    if (_phase == _Phase.shell) return;
+    setState(() => _pairCodeFromLink = code);
   }
 
   void _onRevision() {
@@ -531,6 +559,7 @@ class _GateState extends State<_Gate> {
       ),
       _Phase.auth => AuthFlow(
         startAtPairing: _pairingOnly,
+        initialPairCode: _pairCodeFromLink,
         onComplete: () => unawaited(_enterShell()),
       ),
     };

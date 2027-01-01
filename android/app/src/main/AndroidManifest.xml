@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- Android 13+: asked when the Notifications toggle is switched on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Camera only for scanning a partner's invite QR (lib/pair_link.dart),
+         asked in context when the scanner opens. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
     <application
         android:label="Birdhouse"
         android:name="${applicationName}"
@@ -48,6 +51,16 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="birdhouse" android:host="widget"/>
+            </intent-filter>
+            <!-- Pairing invite links: birdhouse://pair/<code>, from the
+                 share sheet or a QR scan on another phone. BROWSABLE so a
+                 link tapped in another app opens Birdhouse; the code is
+                 prefilled on the pair step and never auto-joined. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="birdhouse" android:host="pair"/>
             </intent-filter>
         </activity>
         <!-- Home-screen widgets (Jetpack Glance, data via home_widget).

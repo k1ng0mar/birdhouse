@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'api_client.dart';
 import 'app_config.dart';
 import 'feel.dart';
+import 'pair_link.dart';
 import 'theme.dart';
 import 'ui_kit.dart';
 import 'widgets.dart';
@@ -48,6 +49,10 @@ class AuthFlow extends StatefulWidget {
   /// Return the new invite code; the old one is inert from that moment.
   final FutureOr<String?> Function()? onRegenerateInviteCode;
 
+  /// An invite code opened from a pair link or QR before this flow
+  /// started; prefilled on the pairing step, never auto-joined.
+  final String? initialPairCode;
+
   const AuthFlow({
     super.key,
     required this.onComplete,
@@ -56,6 +61,7 @@ class AuthFlow extends StatefulWidget {
     this.onCreateAccount,
     this.checkUsernameAvailability,
     this.onRegenerateInviteCode,
+    this.initialPairCode,
   });
 
   @override
@@ -322,6 +328,7 @@ class _AuthFlowState extends State<AuthFlow> {
       _Step.pairing => PairingInvitePage(
         inviteCode: _inviteCode,
         errorText: _error,
+        initialPartnerCode: widget.initialPairCode,
         backLabel: widget.startAtPairing ? 'Sign in' : 'Recovery code',
         onBack: () => setState(() {
           _error = null;
@@ -1356,6 +1363,9 @@ class PairingInvitePage extends StatefulWidget {
   final VoidCallback? onBack;
   final VoidCallback? onSkip;
 
+  /// A code opened from a pair link or QR: prefilled, never auto-joined.
+  final String? initialPartnerCode;
+
   /// Share-sheet hook; receives the current code. Null copies it instead.
   final void Function(String inviteCode)? onShareCode;
 
@@ -1376,6 +1386,7 @@ class PairingInvitePage extends StatefulWidget {
     this.onShareCode,
     this.onRegenerateCode,
     this.errorText,
+    this.initialPartnerCode,
     this.backLabel = 'Recovery code',
   });
 
@@ -1386,16 +1397,31 @@ class PairingInvitePage extends StatefulWidget {
 class _PairingInvitePageState extends State<PairingInvitePage> {
   late String _inviteCode = widget.inviteCode;
 
+  final _partnerCode = TextEditingController();
+  final _partnerFocus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialPartnerCode;
+    if (initial != null && initial.isNotEmpty) {
+      _partnerCode.text = initial;
+    }
+  }
+
   @override
   void didUpdateWidget(PairingInvitePage old) {
     super.didUpdateWidget(old);
     if (widget.inviteCode != old.inviteCode && widget.inviteCode.isNotEmpty) {
       _inviteCode = widget.inviteCode;
     }
+    final initial = widget.initialPartnerCode;
+    if (initial != null &&
+        initial.isNotEmpty &&
+        initial != old.initialPartnerCode) {
+      _partnerCode.text = initial;
+    }
   }
-
-  final _partnerCode = TextEditingController();
-  final _partnerFocus = FocusNode();
 
   @override
   void dispose() {
@@ -1414,14 +1440,17 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
       widget.onShareCode!(_inviteCode);
       return;
     }
-    // Share sheet; the code is the whole invite (single use, 24h).
-    await SharePlus.instance.share(
-      ShareParams(
-        text:
-            'Join my Birdhouse house. Open Birdhouse, sign in, and enter this '
-            'invite code: $_inviteCode',
-      ),
-    );
+    // Share sheet: the pair link plus the code as a fallback. The code is
+    // the whole invite (single use, 24h); the link only carries it.
+    await sharePairInvite(_inviteCode);
+  }
+
+  /// Scan the partner's invite QR: fills the code field, never joins.
+  Future<void> _scan() async {
+    final code = await scanPairCode(context);
+    if (code == null || !mounted) return;
+    setState(() => _partnerCode.text = code);
+    _snack(context, 'Code filled in. Tap Pair our house to join.');
   }
 
   Future<void> _regenerate() async {
@@ -1492,6 +1521,22 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
           ],
         ),
         const SizedBox(height: 16),
+        if (_inviteCode.isNotEmpty) ...[
+          Center(child: PairQrView(code: _inviteCode)),
+          const SizedBox(height: 10),
+          Text(
+            'Your partner can scan this with Birdhouse, or open the '
+            'shared link. It carries the same code.',
+            textAlign: TextAlign.center,
+            style: Nest.ui(
+              13,
+              18,
+              FontWeight.w500,
+              color: colors.mutedForeground,
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         _Button(label: 'Share invite code', onTap: _share),
         const SizedBox(height: 24),
         Row(
@@ -1513,7 +1558,12 @@ class _PairingInvitePageState extends State<PairingInvitePage> {
           ],
         ),
         const SizedBox(height: 18),
-        const _FieldLabel("Your partner's code"),
+        Row(
+          children: [
+            const Expanded(child: _FieldLabel("Your partner's code")),
+            _Link('Scan QR', size: 14, onTap: _scan),
+          ],
+        ),
         const SizedBox(height: 12),
         Stack(
           children: [
@@ -1831,6 +1881,11 @@ class _Page extends StatelessWidget {
           builder: (context, constraints) => SingleChildScrollView(
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              // IntrinsicHeight stays: pages with flex children need a
+              // bounded height inside the scroll view. Descendants that
+              // contain a LayoutBuilder (the invite QR) must short-circuit
+              // intrinsic queries behind tight constraints — see
+              // PairQrView in lib/pair_link.dart.
               child: IntrinsicHeight(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),

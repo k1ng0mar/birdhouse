@@ -154,7 +154,10 @@ class _SheetFrameState extends State<_SheetFrame> {
 class SheetHeader extends StatelessWidget {
   final String title;
   final String? body;
-  const SheetHeader(this.title, {super.key, this.body});
+  // Caps a long title (a 200-character idea name must not fill the sheet).
+  final int? titleMaxLines;
+
+  const SheetHeader(this.title, {super.key, this.body, this.titleMaxLines});
 
   @override
   Widget build(BuildContext context) {
@@ -164,6 +167,10 @@ class SheetHeader extends StatelessWidget {
       children: [
         Text(
           title,
+          maxLines: titleMaxLines,
+          overflow: titleMaxLines == null
+              ? TextOverflow.clip
+              : TextOverflow.ellipsis,
           style: Nest.display(
             24,
             28,
@@ -1217,7 +1224,7 @@ class NestNavBar extends StatelessWidget {
             duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
                 ? Duration.zero
                 : NestMotion.fast,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
             decoration: BoxDecoration(
               color: selected ? colors.muted : Colors.transparent,
               borderRadius: BorderRadius.circular(NestRadii.pill),
@@ -1227,15 +1234,20 @@ class NestNavBar extends StatelessWidget {
               children: [
                 Icon(
                   d.icon,
-                  size: 24,
+                  size: 22,
                   color: selected
                       ? colors.foreground
                       : colors.mutedForeground,
                 ),
                 if (selected) ...[
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     d.label,
+                    // One line, always: a wrapped label (large accessibility
+                    // font scales) would overflow the 64dp bar.
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    softWrap: false,
                     style: Nest.ui(
                       11,
                       14,

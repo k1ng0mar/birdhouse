@@ -20,6 +20,9 @@ Future<MatchAction?> showMatchSheet(BuildContext context, String title) {
           SheetHeader(
             'You both liked "$title"',
             body: 'On your shared bucket list.',
+            // Idea titles run to 200 characters; the sentence stays whole
+            // but never fills the sheet.
+            titleMaxLines: 3,
           ),
           const SizedBox(height: 20),
           AppButton(
