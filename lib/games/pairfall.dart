@@ -100,7 +100,16 @@ class _PairfallState extends State<PairfallPage> {
   /// phone sees the same fall instead of a frozen spawn.
   void _onPartnerPiece(Map<String, dynamic> live) {
     final link = _link;
-    if (!mounted || link == null || link.myTurn || _over) return;
+    if (!mounted || link == null || _over) return;
+    // Synced pause (spec): either phone pauses both. Handled before the
+    // myTurn guard so the placer's gravity also stops when the watcher
+    // pauses; the banner copy already reads correctly on both phones.
+    final pause = live['pause'];
+    if (pause is bool) {
+      setState(() => _paused = pause);
+      return;
+    }
+    if (link.myTurn) return;
     final piece = live['piece'];
     if (piece is! List) return;
     final cells = [
@@ -519,6 +528,9 @@ class _PairfallState extends State<PairfallPage> {
                   if (_over) return;
                   Feel.play(Sfx.toggle);
                   setState(() => _paused = !_paused);
+                  // Synced pause: the partner applies the same state, so
+                  // the fall stops (or resumes) on both screens together.
+                  _link?.sendLive({'pause': _paused});
                 },
               ),
             ],
