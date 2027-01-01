@@ -1182,11 +1182,17 @@ pub async fn games_create(
     }
     let game_state = body.state.clone().unwrap_or_else(|| json!({}));
     check_json_size(&game_state, MAX_STATE_BYTES, "state_too_large")?;
-    let first_turn = match body.first_turn.as_deref() {
-        None | Some("me") => auth.user_id,
-        Some("partner") => partner_id(&state, couple_id, auth.user_id)
-            .await?
-            .ok_or_else(|| ApiError::bad_request("no_partner"))?,
+    // "none" (spec R-28): co-op games without strict alternation — both
+    // partners may move concurrently (Pairfall simultaneous). current_turn
+    // stays NULL and games_turn skips the turn check for NULL.
+    let first_turn: Option<Uuid> = match body.first_turn.as_deref() {
+        None | Some("me") => Some(auth.user_id),
+        Some("partner") => Some(
+            partner_id(&state, couple_id, auth.user_id)
+                .await?
+                .ok_or_else(|| ApiError::bad_request("no_partner"))?,
+        ),
+        Some("none") => None,
         Some(_) => return Err(ApiError::bad_request("invalid_first_turn")),
     };
     let id = Uuid::new_v4();
