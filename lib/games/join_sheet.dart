@@ -2,6 +2,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api_client.dart';
+import '../copy/copy.dart';
 import '../session.dart';
 import '../theme.dart';
 import '../ui_kit.dart';
@@ -68,7 +69,7 @@ class _JoinBodyState extends State<_JoinBody> {
         // not_found, invalid_state, offline; anything else stays generic.
         switch (e.code) {
           case 'offline':
-            _error = 'Offline. Nothing is sent until you reconnect.';
+            _error = Copy.offlineMessage;
             _retryable = true;
           case 'not_found':
             _error =

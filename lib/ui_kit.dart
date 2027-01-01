@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'copy/copy.dart';
 import 'feel.dart';
 import 'theme.dart';
 
@@ -381,7 +382,7 @@ class NestSyncBar extends StatelessWidget {
     super.key,
     required this.offline,
     this.lastUpdated,
-    this.offlineMessage = 'Offline. Nothing is sent until you reconnect.',
+    this.offlineMessage = Copy.offlineMessage,
     this.margin = EdgeInsets.zero,
   });
 
@@ -990,7 +991,7 @@ class StatusPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: fillColor,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(NestRadii.pill),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1108,7 +1109,7 @@ class NestSkeleton extends StatelessWidget {
     super.key,
     required this.width,
     required this.height,
-    this.radius = 8,
+    this.radius = NestRadii.block,
     this.color,
     this.semanticsLabel = 'Loading',
   });
@@ -1172,8 +1173,8 @@ class NestNavBar extends StatelessWidget {
         child: GestureDetector(
           onTap: onExpand,
           child: Container(
-            width: 54,
-            height: 54,
+            width: NestTargets.navTucked,
+            height: NestTargets.navTucked,
             decoration: BoxDecoration(
               color: colors.foreground,
               shape: BoxShape.circle,
@@ -1186,7 +1187,7 @@ class NestNavBar extends StatelessWidget {
     final colors = context.theme.colors;
     final bottom = MediaQuery.of(context).viewPadding.bottom;
     return Container(
-      height: 64 + bottom,
+      height: NestTargets.navBar + bottom,
       padding: EdgeInsets.only(bottom: bottom),
       decoration: BoxDecoration(
         color: colors.background,
@@ -1215,11 +1216,11 @@ class NestNavBar extends StatelessWidget {
           child: AnimatedContainer(
             duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
                 ? Duration.zero
-                : const Duration(milliseconds: 200),
+                : NestMotion.fast,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
             decoration: BoxDecoration(
               color: selected ? colors.muted : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(NestRadii.pill),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1274,7 +1275,7 @@ class NestSegmented extends StatelessWidget {
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: colors.muted,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: BorderRadius.circular(NestRadii.pill),
       ),
       child: Row(
         children: [
@@ -1291,13 +1292,13 @@ class NestSegmented extends StatelessWidget {
                     duration:
                         (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
                         ? Duration.zero
-                        : const Duration(milliseconds: 200),
+                        : NestMotion.fast,
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     decoration: BoxDecoration(
                       color: i == index
                           ? colors.background
                           : Colors.transparent,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(NestRadii.pill),
                     ),
                     child: Center(
                       child: Text(

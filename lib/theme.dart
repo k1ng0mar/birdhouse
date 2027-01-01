@@ -133,3 +133,28 @@ abstract final class Nest {
     color: color,
   );
 }
+
+/// Metric tokens (design-system contract): the numbers every screen
+/// shares, named once. Additive — nothing existing is renamed.
+abstract final class NestTargets {
+  /// The smallest touch target anywhere in the app (WCAG 2.5.8).
+  static const minTouch = 48.0;
+
+  /// The docked navigation bar's height, without the system inset.
+  static const navBar = 64.0;
+
+  /// The tucked navigation circle.
+  static const navTucked = 54.0;
+}
+
+abstract final class NestRadii {
+  static const pill = 999.0;
+  static const card = 24.0;
+  static const block = 8.0;
+}
+
+abstract final class NestMotion {
+  static const fast = Duration(milliseconds: 200);
+  static const settle = Duration(milliseconds: 350);
+  static const tuck = Duration(milliseconds: 280);
+}

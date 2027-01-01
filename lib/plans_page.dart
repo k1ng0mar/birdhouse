@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
 import 'api_client.dart';
+import 'copy/copy.dart';
 import 'feel.dart';
 import 'format.dart';
 import 'match_sheet.dart';
@@ -726,7 +727,7 @@ class _PlansPageState extends State<PlansPage> {
                 ? 'Swipe right to like, left to pass. An idea you both like '
                       'goes on your bucket list by itself.'
                 : linked && !api.online.value
-                ? 'Offline. Nothing is sent until you reconnect.'
+                ? Copy.offlineMessage
                 : configured
                 ? 'Ideas for two people in different places. Pair up to '
                       'like them with your partner.'

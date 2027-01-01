@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api_client.dart';
+import 'copy/copy.dart';
 import 'feel.dart';
 import 'format.dart';
 import 'live.dart';
@@ -317,8 +318,8 @@ class _NotesPageState extends State<NotesPage> {
 
   String get _notSentText =>
       api.configured && !api.online.value
-          ? 'Not sent — offline. Nothing is sent until you reconnect.'
-          : 'Not sent. Tap send to try again.';
+          ? Copy.notesComposerNotSentOffline
+          : Copy.notesComposerNotSentRetry;
 
   Widget _composer(FColors colors, String partner) {
     final canSend =

@@ -103,7 +103,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
   // the direction of travel while the bar stays the anchor.
   late final AnimationController _tabAnim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 350),
+    duration: NestMotion.settle,
     value: 1,
   );
   late final CurvedAnimation _tabCurve = CurvedAnimation(
@@ -275,7 +275,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
                     tween: Tween(end: _navTucked ? 0.0 : 1.0),
                     duration: MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
-                        : const Duration(milliseconds: 280),
+                        : NestMotion.tuck,
                     curve: Curves.easeOutCubic,
                     builder: (context, t, child) => ClipRect(
                       child: Align(
@@ -335,7 +335,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
       child: AnimatedSlide(
         duration: reduce
             ? Duration.zero
-            : const Duration(milliseconds: 280),
+            : NestMotion.tuck,
         curve: Curves.easeOutCubic,
         offset: _navTucked ? Offset.zero : const Offset(0, 1.4),
         child: AnimatedOpacity(
