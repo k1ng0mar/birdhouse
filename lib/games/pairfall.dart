@@ -48,6 +48,19 @@ class _PairfallState extends State<PairfallPage> {
   List<(int, int)> _piece = const [];
   int _px = 0;
   int _py = 0;
+  // Simultaneous (D1): the partner's active piece, drawn from their live
+  // frames; mine (_piece) stays local and authoritative on this phone.
+  List<(int, int)> _partnerPiece = const [];
+  int _partnerPx = 0;
+  int _partnerPy = 0;
+  DateTime? _partnerFrameAt;
+  // A lock this phone applied but the server has not confirmed yet, and
+  // the commit bookkeeping that keeps a partner's sync from erasing it.
+  List<(int, int)> _lockCells = const [];
+  bool _lockUnconfirmed = false;
+  String? _lockText;
+  bool _committing = false;
+  bool _pendingAdopt = false;
   int _player = 0;
   int _starter = 0;
   int _score = 0;
@@ -96,20 +109,19 @@ class _PairfallState extends State<PairfallPage> {
     link.onLive = _onPartnerPiece;
   }
 
-  /// The placer's falling piece, streamed while it moves so the watching
-  /// phone sees the same fall instead of a frozen spawn.
+  /// The partner's falling piece, streamed while it moves so both phones
+  /// see both pieces fall (D1). Read as data: a frame outside the well is
+  /// ignored rather than trusted.
   void _onPartnerPiece(Map<String, dynamic> live) {
     final link = _link;
     if (!mounted || link == null || _over) return;
-    // Synced pause (spec): either phone pauses both. Handled before the
-    // myTurn guard so the placer's gravity also stops when the watcher
-    // pauses; the banner copy already reads correctly on both phones.
+    // Synced pause (D6): either phone pauses both, handled before any
+    // piece handling so the fall stops on both screens together.
     final pause = live['pause'];
     if (pause is bool) {
       setState(() => _paused = pause);
       return;
     }
-    if (link.myTurn) return;
     final piece = live['piece'];
     if (piece is! List) return;
     final cells = [
@@ -117,23 +129,24 @@ class _PairfallState extends State<PairfallPage> {
         if (p is List && p.length >= 2)
           ((p[0] as num).toInt(), (p[1] as num).toInt()),
     ];
-    final px = (live['px'] as num?)?.toInt() ?? _px;
-    final py = (live['py'] as num?)?.toInt() ?? _py;
+    final px = (live['px'] as num?)?.toInt() ?? _partnerPx;
+    final py = (live['py'] as num?)?.toInt() ?? _partnerPy;
     // Read as data: a frame that would sit outside the well is ignored.
     final inside = cells.every(
       (c) => px + c.$2 >= 0 && px + c.$2 < _cols && py + c.$1 < _rows,
     );
     if (cells.isEmpty || !inside) return;
     setState(() {
-      _piece = cells;
-      _px = px;
-      _py = py;
+      _partnerPiece = cells;
+      _partnerPx = px;
+      _partnerPy = py;
+      _partnerFrameAt = DateTime.now();
     });
   }
 
   void _streamPiece() {
     final link = _link;
-    if (link == null || !link.myTurn || _over) return;
+    if (link == null || !link.active || _over) return;
     link.sendLive({
       'piece': [
         for (final (r, c) in _piece) [r, c],
@@ -145,6 +158,12 @@ class _PairfallState extends State<PairfallPage> {
 
   void _onLink() {
     if (!mounted) return;
+    // A state adoption mid-commit would read a half-merged board; defer
+    // it until the commit (and any conflict rebase) has settled.
+    if (_committing) {
+      _pendingAdopt = true;
+      return;
+    }
     setState(_load);
   }
 
@@ -172,7 +191,10 @@ class _PairfallState extends State<PairfallPage> {
     };
   }
 
-  /// Redraws from the server's state, in this phone's colours.
+  /// Redraws from the server's state, in this phone's colours. In the
+  /// simultaneous model the server owns the locked grid, the score and
+  /// the result; active pieces are ephemeral, so a sync never takes my
+  /// piece away — it is re-validated against the new grid instead.
   void _load() {
     final link = _link;
     if (link == null) return;
@@ -187,22 +209,6 @@ class _PairfallState extends State<PairfallPage> {
         return v < 0 ? -1 : f(v);
       });
     });
-    final piece = (s['piece'] as List?) ?? const [];
-    _piece = [
-      for (final p in piece)
-        if (p is List && p.length >= 2)
-          ((p[0] as num).toInt(), (p[1] as num).toInt()),
-    ];
-    _px = (s['px'] as num?)?.toInt() ?? 0;
-    _py = (s['py'] as num?)?.toInt() ?? 0;
-    // A partner's state is read as data: a piece outside the well would
-    // index past the grid the first time it locks, so it respawns instead.
-    final placed =
-        _piece.isNotEmpty &&
-        _piece.every((c) => _px + c.$2 >= 0 && _px + c.$2 < _cols) &&
-        _piece.every((c) => _py + c.$1 < _rows);
-    if (!placed) _spawn();
-    _player = f((s['player'] as num?)?.toInt() ?? 0);
     _starter = f((s['starter'] as num?)?.toInt() ?? 0);
     _score = (s['score'] as num?)?.toInt() ?? 0;
     _lines = (s['lines'] as num?)?.toInt() ?? 0;
@@ -214,6 +220,17 @@ class _PairfallState extends State<PairfallPage> {
       _over = true;
       _resigned = true;
     }
+    // My piece keeps falling; one the new grid has caught respawns over
+    // the current stack (reconnect semantics). The partner's piece is
+    // redrawn from their frames; drop one the new grid has overtaken.
+    if (_piece.isEmpty || _collides(_piece, _px, _py)) _spawn();
+    if (_partnerPiece.isNotEmpty &&
+        _collides(_partnerPiece, _partnerPx, _partnerPy)) {
+      _partnerPiece = const [];
+    }
+    // A spawn collision ends the shared game (D5): finish it so both
+    // phones show the same result.
+    if (_over && link.active) unawaited(link.finish('draw', _wire()));
   }
 
   void _fresh() {
@@ -229,7 +246,8 @@ class _PairfallState extends State<PairfallPage> {
     if (link == null) return;
     _fresh();
     try {
-      await link.rematch(_wire());
+      // Simultaneous: no first turn, either phone may commit a lock.
+      await link.rematch(_wire(), firstTurn: 'none');
       if (mounted) Navigator.of(context).maybePop();
     } on ApiException catch (e) {
       _say(e.message);
@@ -241,7 +259,11 @@ class _PairfallState extends State<PairfallPage> {
     if (_link != null) return;
     _fresh();
     try {
-      final created = await GameLink.host(_kind, _wire());
+      final created = await GameLink.host(
+        _kind,
+        _wire(),
+        firstTurn: 'none',
+      );
       if (!mounted) {
         created.close();
         return;
@@ -259,15 +281,76 @@ class _PairfallState extends State<PairfallPage> {
     if (mounted) showToast(context, message);
   }
 
-  /// One placement is one turn: the well after the lock goes to the partner.
-  void _dispatch() {
+  /// One lock is one commit with no turn passing (next_turn 'none'). The
+  /// server serialises concurrent locks from the two phones by version; a
+  /// conflict re-bases my cells onto the partner's newer grid and retries
+  /// (D3/D4), so both phones converge on the same shared stack.
+  Future<void> _dispatch() async {
     final link = _link;
     if (link == null) return;
-    final wire = _wire();
     if (_over) {
-      unawaited(link.finish('draw', wire));
+      unawaited(link.finish('draw', _wire()));
+      return;
+    }
+    _committing = true;
+    try {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final version = link.version;
+        final ok = await link.move(
+          _lockText ?? _lastEvent ?? 'Placed a piece.',
+          _wire(),
+          nextTurn: 'none',
+        );
+        if (ok) {
+          _lockUnconfirmed = false;
+          _lockCells = const [];
+          return;
+        }
+        if (!mounted) return;
+        if (link.version != version) {
+          // A concurrent lock landed ahead of mine: the newer grid is
+          // adopted, then my unconfirmed cells are re-applied on top.
+          _load();
+          _rebaseLock();
+        }
+      }
+      // Honest failure: the placement could not be saved after retries.
+      _lockUnconfirmed = false;
+      _lockCells = const [];
+      _load();
+      _say('Could not save that placement. The board resynced.');
+    } finally {
+      _committing = false;
+      if (_pendingAdopt && mounted) {
+        _pendingAdopt = false;
+        setState(_load);
+      }
+    }
+  }
+
+  /// Re-applies my unconfirmed lock onto the just-adopted server grid:
+  /// cells land where still empty, and line clears and score are
+  /// recomputed from the adopted state so both phones converge.
+  void _rebaseLock() {
+    if (!_lockUnconfirmed) return;
+    for (final (r, c) in _lockCells) {
+      if (r >= 0 && r < _rows && c >= 0 && c < _cols && _grid[r][c] < 0) {
+        _grid[r][c] = 0;
+      }
+    }
+    final full = [
+      for (var r = 0; r < _rows; r++)
+        if (_grid[r].every((cell) => cell >= 0)) r,
+    ];
+    if (full.isNotEmpty) {
+      for (final r in full.reversed) {
+        _grid.removeAt(r);
+        _grid.insert(0, List.filled(_cols, -1));
+      }
+      _score += _linePoints[full.length];
+      _lines += full.length;
     } else {
-      unawaited(link.move(_lastEvent ?? 'Placed a piece.', wire));
+      _score += 10;
     }
   }
 
@@ -287,6 +370,13 @@ class _PairfallState extends State<PairfallPage> {
     _resigned = false;
     _paused = false;
     _lastEvent = null;
+    _partnerPiece = const [];
+    _partnerFrameAt = null;
+    _lockCells = const [];
+    _lockUnconfirmed = false;
+    _lockText = null;
+    _committing = false;
+    _pendingAdopt = false;
     _spawn();
   }
 
@@ -330,12 +420,21 @@ class _PairfallState extends State<PairfallPage> {
 
   void _tick() {
     if (_over || _paused || !mounted) return;
-    // Only the placer's phone runs gravity; the other one draws the
-    // frames it streams (_onPartnerPiece).
-    if (_link != null && !_link!.myTurn) return;
+    // Both phones run gravity for their own piece (D1); the partner's
+    // piece moves only through their streamed frames.
+    if (_link != null && !_link!.active) return;
     var locked = false;
     final lines = _lines;
     setState(() {
+      // A frame stream that went quiet leaves no frozen piece on screen:
+      // active pieces are ephemeral, so a stale one is dropped until the
+      // partner's frames resume.
+      final frameAt = _partnerFrameAt;
+      if (_partnerPiece.isNotEmpty &&
+          frameAt != null &&
+          DateTime.now().difference(frameAt) > const Duration(seconds: 4)) {
+        _partnerPiece = const [];
+      }
       if (!_collides(_piece, _px, _py + 1)) {
         _py++;
       } else {
@@ -345,16 +444,29 @@ class _PairfallState extends State<PairfallPage> {
     });
     if (locked) {
       Feel.play(_lines > lines ? Sfx.clear : Sfx.place);
-      _dispatch();
+      unawaited(_dispatch());
     } else {
       _streamPiece();
     }
   }
 
   void _lock() {
+    // Linked play is simultaneous: my locks always wear my colour (local
+    // 0, flipped on the wire) and no turn passes. Solo play still
+    // alternates the seat after each placement.
+    final linked = _link != null;
+    final placer = linked ? 0 : _player;
+    final cells = <(int, int)>[];
     for (final (r, c) in _piece) {
       final row = _py + r;
-      if (row >= 0) _grid[row][_px + c] = _player;
+      if (row >= 0) {
+        _grid[row][_px + c] = placer;
+        cells.add((row, _px + c));
+      }
+    }
+    if (linked) {
+      _lockCells = cells;
+      _lockUnconfirmed = true;
     }
     final full = [
       for (var r = 0; r < _rows; r++)
@@ -369,22 +481,23 @@ class _PairfallState extends State<PairfallPage> {
       _score += points;
       _lines += full.length;
       _lastEvent =
-          '${gamePlayerName(_player)} cleared '
+          '${gamePlayerName(placer)} cleared '
           '${full.length} ${full.length == 1 ? 'line' : 'lines'}, '
           '+${formatNumber(points)}.';
       _recent.add(_lastEvent!);
       _startTimer();
     } else {
       _score += 10;
-      _lastEvent = '${gamePlayerName(_player)} placed a piece.';
+      _lastEvent = '${gamePlayerName(placer)} placed a piece.';
     }
-    _player = 1 - _player;
+    if (linked) _lockText = _lastEvent;
+    if (!linked) _player = 1 - _player;
     _spawn();
   }
 
   void _move(int dx) {
     if (_over || _paused) return;
-    if (_link != null && !_link!.myTurn) return _notYours();
+    if (_link != null && !_link!.active) return _notYours();
     final free = !_collides(_piece, _px + dx, _py);
     free ? Feel.play(Sfx.tick) : Feel.buzz(Buzz.tick);
     setState(() {
@@ -393,12 +506,13 @@ class _PairfallState extends State<PairfallPage> {
     _streamPiece();
   }
 
-  /// A control pressed while the partner is placing: felt, not heard.
+  /// A control pressed while the game is not live (invite still pending):
+  /// felt, not heard. Once active, controls always act on my own piece.
   void _notYours() => Feel.buzz(Buzz.error);
 
   void _rotate() {
     if (_over || _paused) return;
-    if (_link != null && !_link!.myTurn) return _notYours();
+    if (_link != null && !_link!.active) return _notYours();
     Feel.play(Sfx.swap);
     final height = _piece.map((c) => c.$1).reduce(math.max) + 1;
     final rotated = [for (final (r, c) in _piece) (c, height - 1 - r)];
@@ -417,7 +531,7 @@ class _PairfallState extends State<PairfallPage> {
 
   void _drop() {
     if (_over || _paused) return;
-    if (_link != null && !_link!.myTurn) return _notYours();
+    if (_link != null && !_link!.active) return _notYours();
     final lines = _lines;
     setState(() {
       while (!_collides(_piece, _px, _py + 1)) {
@@ -427,7 +541,7 @@ class _PairfallState extends State<PairfallPage> {
       _lock();
     });
     Feel.play(_lines > lines ? Sfx.clear : Sfx.drop);
-    _dispatch();
+    unawaited(_dispatch());
   }
 
   int get _ghostY {
@@ -444,24 +558,29 @@ class _PairfallState extends State<PairfallPage> {
       title: 'Pairfall',
       subtitle: 'Co-op. Stack together, clear together.',
       howToPlay:
-          'Pieces fall one at a time and you take turns placing them: '
-          'the piece wears the colour of whoever is placing. Move it, '
-          'spin it, drop it. Fill a whole row to clear it. The stack '
-          'speeds up as you clear lines, and the game ends when it '
-          'reaches the top.',
+          'On two phones, both pieces fall at the same time: each phone '
+          'moves its own piece, in its own colour, and the two pieces '
+          'pass through each other. Locked cells are shared, so fill a '
+          'whole row to clear it for both of you. The stack speeds up as '
+          'you clear lines, and the game ends when it reaches the top. '
+          'On one phone, you take turns placing each piece.',
       recentTurns: _link?.recent ?? _recent,
       scores: [
         ('Score', formatNumber(_score)),
         ('Best', formatNumber(math.max(_best, _score))),
         ('Lines', '$_lines'),
       ],
-      bannerPlayer: _player,
+      bannerPlayer: _link != null ? 0 : _player,
       bannerText: _over
           ? _resigned
                 ? 'Stack left at ${formatNumber(_score)}, $_lines lines together.'
                 : 'Topped out. ${formatNumber(_score)} together, $_lines lines.'
           : _paused
           ? 'Paused. Tap play when you are ready.'
+          : _link != null
+          ? (_lastEvent == null
+                ? 'Both pieces are falling. Stack together.'
+                : _lastEvent!)
           : _lastEvent == null
           ? '${gamePlayerName(_player)} places the first piece.'
           : '$_lastEvent ${gamePlayerName(_player)} is placing.',
@@ -575,6 +694,11 @@ class _PairfallState extends State<PairfallPage> {
       for (final (r, c) in _piece)
         if (!_over) (_ghostY + r, _px + c),
     };
+    // The partner's active piece wears their colour (D1, colour marks who).
+    final partnerFalling = {
+      for (final (r, c) in _partnerPiece)
+        if (!_over) (_partnerPy + r, _partnerPx + c),
+    };
     return gamePanel(
       context,
       LayoutBuilder(
@@ -595,7 +719,7 @@ class _PairfallState extends State<PairfallPage> {
                     children: [
                       for (var c = 0; c < _cols; c++) ...[
                         if (c > 0) const SizedBox(width: gap),
-                        _cell(context, r, c, cell, falling, ghost),
+                        _cell(context, r, c, cell, falling, ghost, partnerFalling),
                       ],
                     ],
                   ),
@@ -615,24 +739,29 @@ class _PairfallState extends State<PairfallPage> {
     double size,
     Set<(int, int)> falling,
     Set<(int, int)> ghost,
+    Set<(int, int)> partnerFalling,
   ) {
     final colors = context.theme.colors;
     final settled = _grid[r][c];
     final isFalling = falling.contains((r, c));
+    final isPartner = !isFalling && partnerFalling.contains((r, c));
     final isGhost = !isFalling && settled < 0 && ghost.contains((r, c));
+    // Linked play: my piece is always local 0; solo play wears the seat
+    // colour of whoever is placing.
+    final myColor = gamePlayerColor(context, _link != null ? 0 : _player);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         color: isFalling
-            ? gamePlayerColor(context, _player)
+            ? myColor
+            : isPartner
+            ? gamePlayerColor(context, 1)
             : settled >= 0
             ? gamePlayerColor(context, settled)
             : colors.border,
         borderRadius: BorderRadius.circular(size * 0.22),
-        border: isGhost
-            ? Border.all(color: gamePlayerColor(context, _player), width: 2)
-            : null,
+        border: isGhost ? Border.all(color: myColor, width: 2) : null,
       ),
     );
   }

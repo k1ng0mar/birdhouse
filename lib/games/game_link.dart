@@ -192,6 +192,7 @@ class GameLink extends ChangeNotifier {
     Map<String, dynamic> next, {
     Map<String, dynamic>? action,
     bool bookkeeping = false,
+    String nextTurn = 'partner',
   }) async {
     if (!myTurn && !bookkeeping) return false;
     final optimistic = action == null && !bookkeeping;
@@ -206,6 +207,7 @@ class GameLink extends ChangeNotifier {
         action ?? {'text': text},
         next,
         _version,
+        nextTurn: nextTurn,
       );
       _seq = res.seq;
       if (!bookkeeping) recent.add(text);
