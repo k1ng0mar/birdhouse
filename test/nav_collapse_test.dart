@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:birdhouse/main.dart';
+import 'package:birdhouse/ui_kit.dart';
 
 /// The collapsed bar must cost less room than the full bar, and the page
 /// must keep its height when the bar collapses. Guards the Align footer
@@ -30,7 +30,9 @@ void main() {
     final pageCollapsed = tester.getSize(find.byType(IndexedStack)).height;
 
     expect(
-      find.byType(FBottomNavigationBar).hitTestable(),
+      find
+          .byWidgetPredicate((w) => w is NestNavBar && !w.tucked)
+          .hitTestable(),
       findsNothing,
       reason: 'the full bar must be clipped away and inert when collapsed',
     );

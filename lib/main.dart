@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api_client.dart';
 import 'app_config.dart';
 import 'auth_pages.dart';
+import 'create_page.dart';
 import 'draw_page.dart';
 import 'feel.dart';
 import 'games/games_page.dart';
@@ -117,16 +118,17 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   /// One instance per tab, built the first time that tab opens: a tab
   /// switch keeps the page's state (scroll, canvas strokes, loaded data).
-  final List<Widget?> _pages = List.filled(_labels.length, null);
+  final List<Widget?> _pages = List.filled(_destinations.length, null);
 
-  static const _icons = [
-    Icons.home_outlined,
-    Icons.gesture,
-    Icons.sports_esports_outlined,
-    Icons.calendar_today_outlined,
-    Icons.person_outline,
+  // Tab 2 is Create (label confirmed R-20): the capture home with Notes |
+  // Saved drawings segmented and the canvas pushed, not a tab of its own.
+  static const _destinations = [
+    NestNavDestination(Icons.home_outlined, 'Home'),
+    NestNavDestination(Icons.add_circle_outline, 'Create'),
+    NestNavDestination(Icons.sports_esports_outlined, 'Games'),
+    NestNavDestination(Icons.calendar_today_outlined, 'Plans'),
+    NestNavDestination(Icons.person_outline, 'Profile'),
   ];
-  static const _labels = ['Home', 'Draw', 'Games', 'Plans', 'Profile'];
 
   @override
   void initState() {
@@ -197,7 +199,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   Widget _page(int index) => _pages[index] ??= switch (index) {
     0 => HomePage(onNavigate: _goTo),
-    1 => DrawPage(onFullscreenChanged: _chrome),
+    1 => const CreatePage(),
     2 => const GamesPage(),
     3 => const PlansPage(),
     _ => ProfilePage(onSignOut: widget.onSignOut),
@@ -208,6 +210,20 @@ class _BirdhouseShellState extends State<BirdhouseShell>
     setState(() => _tab = tabForWidget(uri));
     final kind = uri?.pathSegments.firstOrNull;
     if (uri?.host == 'widget' && kind == 'love-note') _openNotes();
+    // The canvas widget opens the canvas itself, pushed from Create.
+    if (uri?.host == 'widget' && kind == 'canvas') _openCanvas();
+  }
+
+  /// The canvas widget: straight onto the drawing surface.
+  void _openCanvas() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DrawPage(onFullscreenChanged: _chrome),
+        ),
+      ),
+    );
   }
 
   void _openPush(String type) {
@@ -268,16 +284,10 @@ class _BirdhouseShellState extends State<BirdhouseShell>
                         child: child,
                       ),
                     ),
-                    child: FBottomNavigationBar(
+                    child: NestNavBar(
+                      destinations: _destinations,
                       index: _tab,
                       onChange: _goTo,
-                      children: [
-                        for (var i = 0; i < _labels.length; i++)
-                          FBottomNavigationBarItem(
-                            icon: Icon(_icons[i]),
-                            label: Text(_labels[i]),
-                          ),
-                      ],
                     ),
                   ),
             child: SafeArea(
@@ -291,7 +301,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
                   child: IndexedStack(
                     index: _tab,
                     children: [
-                      for (var i = 0; i < _labels.length; i++)
+                      for (var i = 0; i < _destinations.length; i++)
                         // Only the open tab and the ones opened before are
                         // built: a tab's page is kept mounted from its first
                         // visit on.
@@ -338,24 +348,14 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             child: Align(
         alignment: Alignment(-1 + _tab * 0.5, 0),
         heightFactor: 1,
-        child: Semantics(
-          button: true,
-          label: 'Show navigation',
-          child: GestureDetector(
-            onTap: () {
-              Feel.buzz(Buzz.tick);
-              _wake();
-            },
-            child: Container(
-              width: 54,
-              height: 54,
-              decoration: BoxDecoration(
-                color: colors.foreground,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(_icons[_tab], color: colors.background, size: 26),
-            ),
-          ),
+        child: NestNavBar(
+          destinations: _destinations,
+          index: _tab,
+          tucked: true,
+          onExpand: () {
+            Feel.buzz(Buzz.tick);
+            _wake();
+          },
         ),
         ),
       ),

@@ -1128,3 +1128,196 @@ class NestSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// One navigation destination: icon plus the label that names it.
+class NestNavDestination {
+  final IconData icon;
+  final String label;
+  const NestNavDestination(this.icon, this.label);
+}
+
+/// The one navigation bar (spec DEC-4): two independent dimensions.
+/// Presence is [tucked] — a docked 64dp [bar] or a floating 54dp circle
+/// for chrome-hidden moments — and the label policy is `selectedOnly`:
+/// icon-only at rest, label on the selected tab. The selected state is
+/// shape + label + colour, never colour alone, and every tab keeps a
+/// content description in both states. The shell owns the tuck animation
+/// (zero-duration under reduce-motion); this widget is the static face.
+class NestNavBar extends StatelessWidget {
+  final List<NestNavDestination> destinations;
+  final int index;
+  final ValueChanged<int>? onChange;
+  // True renders the floating circle; false renders the docked bar.
+  final bool tucked;
+  // Tap on the tucked circle: bring the full bar back.
+  final VoidCallback? onExpand;
+
+  const NestNavBar({
+    super.key,
+    required this.destinations,
+    required this.index,
+    this.onChange,
+    this.tucked = false,
+    this.onExpand,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (tucked) {
+      final colors = context.theme.colors;
+      final current = destinations[index];
+      return Semantics(
+        button: true,
+        label: 'Show navigation. Current tab: ${current.label}',
+        child: GestureDetector(
+          onTap: onExpand,
+          child: Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: colors.foreground,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(current.icon, color: colors.background, size: 26),
+          ),
+        ),
+      );
+    }
+    final colors = context.theme.colors;
+    final bottom = MediaQuery.of(context).viewPadding.bottom;
+    return Container(
+      height: 64 + bottom,
+      padding: EdgeInsets.only(bottom: bottom),
+      decoration: BoxDecoration(
+        color: colors.background,
+        border: Border(top: BorderSide(color: colors.border)),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < destinations.length; i++)
+            Expanded(child: _tab(context, i, colors)),
+        ],
+      ),
+    );
+  }
+
+  Widget _tab(BuildContext context, int i, FColors colors) {
+    final d = destinations[i];
+    final selected = i == index;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: selected ? '${d.label} tab, selected' : '${d.label} tab',
+      child: GestureDetector(
+        onTap: onChange == null ? null : () => onChange!(i),
+        behavior: HitTestBehavior.opaque,
+        child: Center(
+          child: AnimatedContainer(
+            duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected ? colors.muted : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  d.icon,
+                  size: 24,
+                  color: selected
+                      ? colors.foreground
+                      : colors.mutedForeground,
+                ),
+                if (selected) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    d.label,
+                    style: Nest.ui(
+                      11,
+                      14,
+                      FontWeight.w700,
+                      color: colors.foreground,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One segmented control (spec R-20 tab-2 model): mutually exclusive
+/// views with the selected state as shape + weight + colour, never colour
+/// alone. Every segment keeps its label as a content description.
+class NestSegmented extends StatelessWidget {
+  final List<String> labels;
+  final int index;
+  final ValueChanged<int> onChange;
+
+  const NestSegmented({
+    super.key,
+    required this.labels,
+    required this.index,
+    required this.onChange,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: colors.muted,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: i == index,
+                label: labels[i],
+                child: GestureDetector(
+                  onTap: () => onChange(i),
+                  behavior: HitTestBehavior.opaque,
+                  child: AnimatedContainer(
+                    duration:
+                        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: i == index
+                          ? colors.background
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Center(
+                      child: Text(
+                        labels[i],
+                        style: Nest.ui(
+                          14,
+                          18,
+                          i == index ? FontWeight.w700 : FontWeight.w500,
+                          color: i == index
+                              ? colors.foreground
+                              : colors.mutedForeground,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

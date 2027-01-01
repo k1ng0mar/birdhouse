@@ -13,7 +13,11 @@ import 'ui_kit.dart';
 /// /v1/drawings. Tap one for full size; your own can be deleted.
 /// Pushed route, so no nav bar inside.
 class DrawingsPage extends StatefulWidget {
-  const DrawingsPage({super.key});
+  /// True inside the Create tab: the shell's navigation and the segment
+  /// label are already there, so the page drops its back link and title.
+  final bool embedded;
+
+  const DrawingsPage({super.key, this.embedded = false});
 
   @override
   State<DrawingsPage> createState() => _DrawingsPageState();
@@ -129,40 +133,42 @@ class _DrawingsPageState extends State<DrawingsPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
           children: [
-            GestureDetector(
-              onTap: () => Navigator.of(context).pop(),
-              behavior: HitTestBehavior.opaque,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.chevron_left,
-                    size: 20,
-                    color: colors.mutedForeground,
-                  ),
-                  Text(
-                    'Draw',
-                    style: Nest.ui(
-                      16,
-                      20,
-                      FontWeight.w700,
+            if (!widget.embedded) ...[
+              GestureDetector(
+                onTap: () => Navigator.of(context).pop(),
+                behavior: HitTestBehavior.opaque,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.chevron_left,
+                      size: 20,
                       color: colors.mutedForeground,
                     ),
-                  ),
-                ],
+                    Text(
+                      'Draw',
+                      style: Nest.ui(
+                        16,
+                        20,
+                        FontWeight.w700,
+                        color: colors.mutedForeground,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Saved drawings',
-              style: Nest.display(
-                32,
-                36,
-                FontWeight.w800,
-                color: colors.foreground,
+              const SizedBox(height: 14),
+              Text(
+                'Saved drawings',
+                style: Nest.display(
+                  32,
+                  36,
+                  FontWeight.w800,
+                  color: colors.foreground,
+                ),
               ),
-            ),
-            const SizedBox(height: 18),
+              const SizedBox(height: 18),
+            ],
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),

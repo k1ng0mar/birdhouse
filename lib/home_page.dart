@@ -10,6 +10,7 @@ import 'economy.dart';
 import 'feel.dart';
 import 'format.dart';
 import 'games/games_page.dart';
+import 'leave_something.dart';
 import 'live.dart';
 import 'notes_page.dart';
 import 'quiz_pages.dart';
@@ -29,7 +30,7 @@ import 'widgets.dart';
 /// streak from /v1/me, the note from /v1/notes, the drawing from /v1/drawings
 /// and the plan from /v1/plans. Without a server the cards stay empty.
 class HomePage extends StatefulWidget {
-  /// Switches the shell's tab (0 Home, 1 Draw, 2 Games, 3 Plans).
+  /// Switches the shell's tab (0 Home, 1 Create, 2 Games, 3 Plans).
   final ValueChanged<int>? onNavigate;
 
   const HomePage({super.key, this.onNavigate});
@@ -391,6 +392,16 @@ class _HomePageState extends State<HomePage> {
             onTap: widget.onNavigate == null
                 ? null
                 : () => widget.onNavigate!(3),
+          ),
+          const SizedBox(height: 12),
+          // One capture entry (R-19): the same Leave Something sheet as
+          // the Create tab, feeding the Notes thread and the gallery.
+          _ShortcutRow(
+            colors: colors,
+            icon: Icons.edit_outlined,
+            label: 'Leave something',
+            sublabel: 'A note for the thread, a drawing for the gallery',
+            onTap: () => showLeaveSomethingSheet(context),
           ),
           const SizedBox(height: 12),
           _ShortcutRow(

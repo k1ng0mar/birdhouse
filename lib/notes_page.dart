@@ -19,7 +19,11 @@ import 'widgets.dart';
 /// Opened from Home's note card. New notes arrive live; opening the page
 /// marks the partner's notes read, which their side sees as "Read".
 class NotesPage extends StatefulWidget {
-  const NotesPage({super.key});
+  /// True inside the Create tab: the shell's navigation is already there,
+  /// so the page drops its own back link.
+  final bool embedded;
+
+  const NotesPage({super.key, this.embedded = false});
 
   @override
   State<NotesPage> createState() => _NotesPageState();
@@ -160,23 +164,25 @@ class _NotesPageState extends State<NotesPage> {
               padding: const EdgeInsets.fromLTRB(16, 8, 24, 8),
               child: Row(
                 children: [
-                  Semantics(
-                    button: true,
-                    label: 'Back',
-                    child: GestureDetector(
-                      onTap: () => Navigator.of(context).pop(),
-                      behavior: HitTestBehavior.opaque,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: Icon(
-                          Icons.chevron_left,
-                          size: 26,
-                          color: colors.foreground,
+                  if (!widget.embedded) ...[
+                    Semantics(
+                      button: true,
+                      label: 'Back',
+                      child: GestureDetector(
+                        onTap: () => Navigator.of(context).pop(),
+                        behavior: HitTestBehavior.opaque,
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Icon(
+                            Icons.chevron_left,
+                            size: 26,
+                            color: colors.foreground,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
+                    const SizedBox(width: 4),
+                  ],
                   InitialAvatar(
                     initial: initialOf(Couple.partnerName),
                     color: Nest.partnerB(context),

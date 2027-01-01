@@ -22,6 +22,7 @@ import 'game_2048.dart';
 import 'game_link.dart';
 import 'guess_who.dart';
 import 'hangman.dart';
+import 'join_sheet.dart';
 import 'maze_chase.dart';
 import 'number_connect.dart';
 import 'pairfall.dart';
@@ -408,9 +409,10 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
     if (_busy) return;
     _busy = true;
     try {
-      await _play(g.kind, await GameLink.join(g.id));
-    } on ApiException catch (e) {
-      _say(e.message);
+      // R-17: the Join sheet confirms game + house and shows each failure
+      // state inline; errors never leave as a bare toast.
+      final link = await showJoinSheet(context, g);
+      if (link != null && mounted) await _play(g.kind, link);
     } finally {
       _busy = false;
     }
