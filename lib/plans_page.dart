@@ -8,6 +8,8 @@ import 'package:forui/forui.dart';
 import 'api_client.dart';
 import 'feel.dart';
 import 'format.dart';
+import 'match_sheet.dart';
+import 'promises_page.dart';
 import 'session.dart';
 import 'theme.dart';
 import 'ui_kit.dart';
@@ -43,18 +45,28 @@ class _PlansPageState extends State<PlansPage> {
 
   // Keeps the deck's place when a line above it appears after load.
   final _deckKey = GlobalKey();
+  // The bucket section, so a MatchSheet "View bucket" scrolls to it.
+  final _bucketKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     Session.revision.addListener(_reload);
+    // Offline honesty: the deck goes read-only the moment connectivity
+    // drops, and voting re-enables on reconnect.
+    api.online.addListener(_onOnline);
     if (api.configured) _load();
   }
 
   @override
   void dispose() {
     Session.revision.removeListener(_reload);
+    api.online.removeListener(_onOnline);
     super.dispose();
+  }
+
+  void _onOnline() {
+    if (mounted) setState(() {});
   }
 
   void _reload() {
@@ -128,8 +140,16 @@ class _PlansPageState extends State<PlansPage> {
     try {
       final deck = await api.ideas();
       if (mounted) setState(() => _deck = deck);
-    } catch (_) {
-      // Keep the last deck rather than guessing at a partner's vote.
+    } catch (e) {
+      // Keep the last deck rather than guessing at a partner's vote; but
+      // a first load that fails must surface, not leave a silent deck.
+      if (_deck == null && mounted) {
+        setState(
+          () => _error = e is ApiException
+              ? e.message
+              : 'Could not load date ideas.',
+        );
+      }
     }
   }
 
@@ -348,7 +368,7 @@ class _PlansPageState extends State<PlansPage> {
   void _vote(String idea, bool liked) {
     setState(() => _decided.add(idea));
     Feel.play(liked ? Sfx.pop : Sfx.whoosh, buzzAs: Buzz.tick);
-    if (!api.configured || !Couple.paired) return;
+    if (!api.configured || !Couple.paired || !api.online.value) return;
     _voteQueue = _voteQueue.then((_) async {
       for (var attempt = 0; attempt < 3; attempt++) {
         try {
@@ -357,11 +377,13 @@ class _PlansPageState extends State<PlansPage> {
           setState(() => _deck = deck);
           if (deck.bucketAdded) {
             Feel.play(Sfx.win);
-            showToast(
-              context,
-              'You both liked it. It is on your bucket list now.',
-            );
             unawaited(_load());
+            // R-2: the sheet appears only now — the server confirmed both
+            // the match and the bucket commit, never a local guess.
+            final action = await showMatchSheet(context, _ideaTitle(idea));
+            if (action == MatchAction.viewBucket && mounted) {
+              _scrollToBucket();
+            }
           }
           return;
         } on ApiException catch (e) {
@@ -377,6 +399,28 @@ class _PlansPageState extends State<PlansPage> {
         }
       }
     });
+  }
+
+  /// The display title for an idea id, from the server deck or the
+  /// hand-written five; never invented.
+  String _ideaTitle(String id) {
+    for (final idea in [...?(_deck?.ideas), ..._localIdeas]) {
+      if (idea.id == id) return idea.title;
+    }
+    return 'this idea';
+  }
+
+  /// MatchSheet "View bucket": scroll the bucket section into view.
+  void _scrollToBucket() {
+    final ctx = _bucketKey.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      duration: MediaQuery.disableAnimationsOf(ctx)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   /// A match made before the server added matches itself.
@@ -455,8 +499,11 @@ class _PlansPageState extends State<PlansPage> {
     final next = upcoming.isEmpty ? null : upcoming.first;
     final bucket = _bucket ?? const <BucketItem>[];
     final memories = _memories ?? const <MemoryItem>[];
-    final canVote = configured && Couple.paired;
-    final ideas = canVote && _deck != null ? _deck!.ideas : _localIdeas;
+    // Linked controls the data source and the matches list; canVote also
+    // requires a live connection — offline the deck is read-only (R-3).
+    final linked = configured && Couple.paired;
+    final canVote = linked && api.online.value;
+    final ideas = linked && _deck != null ? _deck!.ideas : _localIdeas;
     final pending = [
       for (final idea in ideas)
         if (!idea.iVoted && !_decided.contains(idea.id)) idea,
@@ -468,7 +515,7 @@ class _PlansPageState extends State<PlansPage> {
     }
     final matched = [
       for (final idea in ideas)
-        if (canVote && idea.matched) idea,
+        if (linked && idea.matched) idea,
     ];
 
     return RefreshIndicator(
@@ -513,18 +560,18 @@ class _PlansPageState extends State<PlansPage> {
               ),
             ],
           ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Text(
-                _error!,
-                style: Nest.ui(
-                  15,
-                  20,
-                  FontWeight.w500,
-                  color: colors.destructive,
-                ),
-              ),
+          // Offline honesty: the same driven signal as Home; the deck
+          // below also goes read-only with its own reason line.
+          if (linked && !api.online.value)
+            NestSyncBar(
+              offline: true,
+              margin: const EdgeInsets.only(top: 10),
+            ),
+          if (_error != null && api.online.value)
+            NestErrorRow(
+              message: _error!,
+              onRetry: () => unawaited(_load()),
+              margin: const EdgeInsets.only(top: 10),
             ),
           const SizedBox(height: 20),
           if (!configured)
@@ -539,12 +586,22 @@ class _PlansPageState extends State<PlansPage> {
               ),
             )
           else ...[
-            _NextPlanCard(
-              plan: next,
-              colors: colors,
-              onTap: next == null ? _addPlan : () => _editPlan(next),
-            ),
-            const SizedBox(height: 14),
+            if (_plans == null && _error == null) ...[
+              // First load in flight: a placeholder, not "No plan yet".
+              const NestSkeleton(
+                width: double.infinity,
+                height: 96,
+                radius: 28,
+              ),
+              const SizedBox(height: 14),
+            ] else ...[
+              _NextPlanCard(
+                plan: next,
+                colors: colors,
+                onTap: next == null ? _addPlan : () => _editPlan(next),
+              ),
+              const SizedBox(height: 14),
+            ],
             if (plans.isEmpty && _plans != null)
               Text(
                 'No plans yet. Tap + to add a date, call or trip.',
@@ -565,13 +622,25 @@ class _PlansPageState extends State<PlansPage> {
             ],
           ],
           const SizedBox(height: 22),
-          _SectionHeader(
-            title: 'Bucket list',
-            colors: colors,
-            actionLabel: configured ? 'Add' : null,
-            onAction: configured && !_busy ? _addBucketItem : null,
+          KeyedSubtree(
+            key: _bucketKey,
+            child: _SectionHeader(
+              title: 'Bucket list',
+              colors: colors,
+              actionLabel: configured ? 'Add' : null,
+              onAction: configured && !_busy ? _addBucketItem : null,
+            ),
           ),
           const SizedBox(height: 6),
+          if (configured && _bucket == null && _error == null)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: NestSkeleton(
+                width: double.infinity,
+                height: 52,
+                radius: 16,
+              ),
+            ),
           if (!configured)
             Text(
               'Not available without a server.',
@@ -610,6 +679,15 @@ class _PlansPageState extends State<PlansPage> {
             onAction: configured && !_busy ? _addMemory : null,
           ),
           const SizedBox(height: 12),
+          if (configured && _memories == null && _error == null)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: NestSkeleton(
+                width: double.infinity,
+                height: 52,
+                radius: 16,
+              ),
+            ),
           if (!configured)
             Text(
               'Not available without a server.',
@@ -647,6 +725,8 @@ class _PlansPageState extends State<PlansPage> {
             canVote
                 ? 'Swipe right to like, left to pass. An idea you both like '
                       'goes on your bucket list by itself.'
+                : linked && !api.online.value
+                ? 'Offline. Nothing is sent until you reconnect.'
                 : configured
                 ? 'Ideas for two people in different places. Pair up to '
                       'like them with your partner.'
@@ -669,9 +749,9 @@ class _PlansPageState extends State<PlansPage> {
             onDecide: _vote,
             onMore: _moreIdeas,
             onWeekly: _weeklyIdea,
-            onStartOver: canVote ? null : () => setState(_decided.clear),
+            onStartOver: linked ? null : () => setState(_decided.clear),
           ),
-          if (canVote) ...[
+          if (linked) ...[
             const SizedBox(height: 26),
             _SectionHeader(title: 'Matches', colors: colors),
             const SizedBox(height: 8),
@@ -696,6 +776,56 @@ class _PlansPageState extends State<PlansPage> {
                 ),
                 const SizedBox(height: 10),
               ],
+          ],
+          if (configured) ...[
+            const SizedBox(height: 26),
+            _SectionHeader(title: 'Promises', colors: colors),
+            const SizedBox(height: 8),
+            Semantics(
+              button: true,
+              label: 'Promises',
+              child: GestureDetector(
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PromisesPage()),
+                ),
+                behavior: HitTestBehavior.opaque,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 16,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.muted,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.favorite_outline,
+                        size: 21,
+                        color: colors.foreground,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Promises',
+                          style: Nest.ui(
+                            15,
+                            20,
+                            FontWeight.w600,
+                            color: colors.foreground,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right,
+                        color: colors.mutedForeground,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ],
         ],
       ),
