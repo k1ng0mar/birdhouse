@@ -261,7 +261,6 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.theme.colors;
     return Listener(
       onPointerDown: (_) => _wake(),
       // Snow sits over everything and takes no touches (spec 13); the
@@ -320,7 +319,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
             const Positioned.fill(child: IgnorePointer(child: Snowfall())),
           // Collapsed, the bar is one floating icon over the page: no
           // footer strip, no border line, no label.
-          if (!_chromeHidden) _tuckedButton(colors),
+          if (!_chromeHidden) _tuckedButton(),
         ],
       ),
     );
@@ -328,7 +327,7 @@ class _BirdhouseShellState extends State<BirdhouseShell>
 
   /// The collapsed bar: the active tab's icon alone, floating where that
   /// tab sits in the full bar. A tap brings the full bar back.
-  Widget _tuckedButton(FColors colors) {
+  Widget _tuckedButton() {
     final reduce = MediaQuery.disableAnimationsOf(context);
     return Positioned(
       left: 16,

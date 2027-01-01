@@ -61,17 +61,24 @@ void main() {
       findsOneWidget,
     );
 
+    // Reduce-motion is a real MediaQuery flag: the static dot branch must
+    // replace the spinner, not just coexist with it.
     await tester.pumpWidget(
       material.MaterialApp(
         builder: (context, c) => FTheme(
           data: Nest.themeData(material.Brightness.light),
-          child: c!,
+          child: material.MediaQuery(
+            data: const material.MediaQueryData(disableAnimations: true),
+            child: c!,
+          ),
         ),
         home: const material.Center(child: NestSpinner()),
       ),
     );
-    // The default MediaQuery still allows animations; the reduce-motion
-    // branch is exercised through maybeDisableAnimationsOf in app code.
+    expect(
+      find.byType(material.CircularProgressIndicator),
+      findsNothing,
+    );
     expect(find.bySemanticsLabel('Loading'), findsOneWidget);
   });
 

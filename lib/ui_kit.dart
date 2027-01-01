@@ -494,8 +494,8 @@ class NestErrorRow extends StatelessWidget {
               behavior: HitTestBehavior.opaque,
               onTap: onRetry,
               child: SizedBox(
-                width: 48,
-                height: 48,
+                width: NestTargets.minTouch,
+                height: NestTargets.minTouch,
                 child: Center(
                   child: Text(
                     retryLabel,
