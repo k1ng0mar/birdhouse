@@ -187,6 +187,7 @@ pub async fn register(
         return Err(e.into());
     }
     let tokens = issue_session(&state, user_id, None).await?;
+    security::audit("register", user_id, "success");
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -238,6 +239,7 @@ pub async fn login(
         .bind(lock_mins as i32)
         .execute(&state.pool)
         .await?;
+        security::audit("login", user_id, "failure");
         return Err(ApiError::unauthorized());
     }
     sqlx::query("UPDATE users SET failed_logins=0, locked_until=NULL WHERE id=$1")
@@ -253,6 +255,7 @@ pub async fn login(
     .execute(&state.pool)
     .await?;
     let tokens = issue_session(&state, user_id, None).await?;
+    security::audit("login", user_id, "success");
     Ok(Json(json!({ "user_id": user_id, "tokens": tokens })))
 }
 
@@ -283,7 +286,7 @@ pub async fn refresh(
     match security::refresh_decision(reason.as_deref(), expires <= Utc::now()) {
         RefreshDecision::ReuseDetected => {
             // A rotated-away token came back: assume theft, kill the family.
-            eprintln!("refresh reuse detected, revoking family");
+            security::audit("refresh", user_id, "reuse_detected_family_revoked");
             sqlx::query(
                 "UPDATE sessions SET revoked_at=now(), revoked_reason='reuse'
                  WHERE family_id=$1 AND revoked_at IS NULL",
@@ -705,6 +708,7 @@ pub async fn delete_me(
             .await?;
     }
     tx.commit().await?;
+    security::audit("account_delete", auth.user_id, "success");
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -941,6 +945,7 @@ pub async fn pairing_join(
             .await?;
     }
     tx.commit().await?;
+    security::audit("pairing_join", auth.user_id, "success");
     state.notify_partner(couple_id, auth.user_id, "pairing", couple_id.to_string());
     Ok(Json(json!({ "paired": true })))
 }

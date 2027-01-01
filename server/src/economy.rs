@@ -1031,7 +1031,7 @@ pub async fn buy_item(
                 }
                 _ => return Err(ApiError::bad_request("invalid_target")),
             }
-            let who = owner.unwrap();
+            let who = owner.ok_or_else(ApiError::internal)?;
             let owned: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM user_items
                  WHERE couple_id = $1 AND user_id = $2 AND item_key = $3)",
@@ -1120,7 +1120,7 @@ pub async fn buy_item(
                  ON CONFLICT (couple_id, user_id, item_key) DO NOTHING",
             )
             .bind(ctx.couple_id)
-            .bind(owner.unwrap())
+            .bind(owner.ok_or_else(ApiError::internal)?)
             .bind(&grant)
             .bind(ctx.user_id)
             .bind(if gift { "gift" } else { "buy" })

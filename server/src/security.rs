@@ -6,6 +6,7 @@ use rand_core::OsRng;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 // ---------- passwords / recovery codes (Argon2id) ----------
 
@@ -53,6 +54,22 @@ pub fn new_token() -> String {
 
 pub fn token_hash(token: &str) -> String {
     hex(&Sha256::digest(token.trim().as_bytes()))
+}
+
+/// Structured auth-event audit trail (production-readiness observability
+/// finding): one JSON line per security-relevant event. Never logs tokens,
+/// codes or passwords; user ids belong in logs, never in metric labels.
+pub fn audit(event: &str, user_id: Uuid, outcome: &str) {
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "type": "audit",
+            "event": event,
+            "user_id": user_id,
+            "outcome": outcome,
+            "at": chrono::Utc::now().to_rfc3339(),
+        })
+    );
 }
 
 /// Pairing alphabet excludes ambiguous characters (0/O, 1/I/L) per audit H1.
