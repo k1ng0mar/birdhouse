@@ -948,3 +948,183 @@ class _Toast extends StatelessWidget {
     );
   }
 }
+
+/// One canonical status pill (spec phase 3): short state labels in the
+/// house vocabulary — "Your turn", "Sealed. Waiting for …", "Both answers
+/// are open." — so a waiting state reads the same on every screen and
+/// clears the moment the underlying server state changes. Tone reinforces
+/// the label; colour is never the only carrier of meaning.
+enum StatusTone { neutral, attention, done }
+
+class StatusPill extends StatelessWidget {
+  final String label;
+  final StatusTone tone;
+  final IconData? icon;
+  // Optional overrides for pills sitting on a coloured surface, where the
+  // tone's own fill would blend into the background.
+  final Color? fill;
+  final Color? ink;
+
+  const StatusPill({
+    super.key,
+    required this.label,
+    this.tone = StatusTone.neutral,
+    this.icon,
+    this.fill,
+    this.ink,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    final (toneFill, toneInk) = switch (tone) {
+      StatusTone.neutral => (colors.muted, colors.mutedForeground),
+      StatusTone.attention => (Nest.partnerA(context), Nest.n0),
+      StatusTone.done => (colors.foreground, colors.background),
+    };
+    final fillColor = fill ?? toneFill;
+    final inkColor = ink ?? toneInk;
+    return Semantics(
+      label: label,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: fillColor,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 14, color: inkColor),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                style: Nest.ui(13, 17, FontWeight.w700, color: inkColor),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Partner presence as one dot (spec phase 3): online, offline, or unknown
+/// when the app cannot prove either. Every state exposes a semantics label.
+enum PresenceState { online, offline, unknown }
+
+class PresenceDot extends StatelessWidget {
+  final PresenceState state;
+  final double size;
+  final String? semanticsLabel;
+
+  const PresenceDot({
+    super.key,
+    required this.state,
+    this.size = 9,
+    this.semanticsLabel,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    final color = switch (state) {
+      PresenceState.online => Nest.online(context),
+      PresenceState.offline => colors.mutedForeground,
+      PresenceState.unknown => colors.border,
+    };
+    final label =
+        semanticsLabel ??
+        switch (state) {
+          PresenceState.online => 'Partner online',
+          PresenceState.offline => 'Partner offline',
+          PresenceState.unknown => 'Presence unknown',
+        };
+    return Semantics(
+      label: label,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      ),
+    );
+  }
+}
+
+/// The one loading spinner (spec phase 3): small, in Nest tokens, with a
+/// semantics label. Reduce-motion gets a static dot instead of a spin.
+class NestSpinner extends StatelessWidget {
+  final double size;
+  final Color? color;
+  final String semanticsLabel;
+
+  const NestSpinner({
+    super.key,
+    this.size = 20,
+    this.color,
+    this.semanticsLabel = 'Loading',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final c = color ?? context.theme.colors.mutedForeground;
+    if (reduce) {
+      return Semantics(
+        label: semanticsLabel,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+        ),
+      );
+    }
+    return Semantics(
+      label: semanticsLabel,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CircularProgressIndicator(strokeWidth: 2, color: c),
+      ),
+    );
+  }
+}
+
+/// A static loading placeholder block (spec phase 3): last-known content
+/// renders first and unknown content is a quiet block, never a blank card
+/// and never invented data. No shimmer — static by design, so
+/// reduce-motion needs no special case.
+class NestSkeleton extends StatelessWidget {
+  final double width;
+  final double height;
+  final double radius;
+  final Color? color;
+  final String semanticsLabel;
+
+  const NestSkeleton({
+    super.key,
+    required this.width,
+    required this.height,
+    this.radius = 8,
+    this.color,
+    this.semanticsLabel = 'Loading',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: semanticsLabel,
+      child: Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: color ?? context.theme.colors.border,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      ),
+    );
+  }
+}

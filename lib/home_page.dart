@@ -10,10 +10,12 @@ import 'economy.dart';
 import 'feel.dart';
 import 'format.dart';
 import 'games/games_page.dart';
+import 'live.dart';
 import 'notes_page.dart';
 import 'quiz_pages.dart';
 import 'seasonal.dart';
 import 'session.dart';
+import 'status.dart';
 import 'theme.dart';
 import 'ui_kit.dart';
 import 'widgets.dart';
@@ -49,6 +51,12 @@ class _HomePageState extends State<HomePage> {
   List<QuizPackSummary> _quizzesWaiting = const [];
   List<GameInfo> _gamesWaiting = const [];
   bool _loaded = false;
+  // Presence & status loop (spec phase 3): the partner's writes arrive as
+  // live topics and reload Home, so every waiting label clears the moment
+  // the underlying state changes instead of lingering until a manual
+  // refresh. Bursts cost one debounced round trip.
+  StreamSubscription<LiveChange>? _liveSub;
+  Timer? _liveDebounce;
 
   @override
   void initState() {
@@ -57,6 +65,14 @@ class _HomePageState extends State<HomePage> {
     // Offline honesty: connectivity changes relabel stale data and refresh
     // on reconnect (spec "offline honesty, end-to-end").
     api.online.addListener(_reload);
+    _liveSub = Live.watch({
+      'spark',
+      'notes',
+      'drawings',
+      'plans',
+      'quiz',
+      'games',
+    }, (_) => _onLive());
     if (api.configured) _load();
   }
 
@@ -64,7 +80,18 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     Session.revision.removeListener(_reload);
     api.online.removeListener(_reload);
+    _liveSub?.cancel();
+    _liveDebounce?.cancel();
     super.dispose();
+  }
+
+  void _onLive() {
+    if (!api.configured) return;
+    _liveDebounce?.cancel();
+    _liveDebounce = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_load()),
+    );
   }
 
   void _reload() {
@@ -330,6 +357,7 @@ class _HomePageState extends State<HomePage> {
                   note: configured
                       ? (partnerNotes.isEmpty ? null : partnerNotes.first)
                       : null,
+                  loading: configured && _notes == null,
                   onTap: () {
                     if (configured) {
                       Navigator.of(context).push(
@@ -347,6 +375,7 @@ class _HomePageState extends State<HomePage> {
                   colors: colors,
                   configured: configured,
                   drawing: partnerDrawing,
+                  loading: configured && _drawings == null,
                   onTap: widget.onNavigate == null
                       ? null
                       : () => widget.onNavigate!(1),
@@ -425,15 +454,9 @@ class _YourTurn extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Your turn',
-          style: Nest.display(
-            22,
-            26,
-            FontWeight.w800,
-            color: colors.foreground,
-          ),
-        ),
+        // Canonical vocabulary (R-6/R-21c): the section and every waiting
+        // label on Home read from the same status components.
+        const StatusPill(label: 'Your turn', tone: StatusTone.attention),
         const SizedBox(height: 4),
         for (final (i, (line, action, onTap)) in rows.indexed) ...[
           if (i > 0) Divider(height: 1, color: colors.border),
@@ -530,32 +553,28 @@ class _PresenceLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String text;
-    final Color dot;
+    final PresenceState presence;
     if (!configured) {
       text = 'Connect your server for presence';
-      dot = context.theme.colors.mutedForeground;
+      presence = PresenceState.unknown;
     } else if (Couple.partnerOnline) {
       text = '${Couple.partnerName} is online';
-      dot = Nest.online(context);
+      presence = PresenceState.online;
     } else if (Couple.partnerLastSeen != null) {
       text =
           '${Couple.partnerName} was last seen '
           '${formatAgo(Couple.partnerLastSeen!)}';
-      dot = colors.mutedForeground;
+      presence = PresenceState.offline;
     } else {
       text = '${Couple.partnerName} has not opened the app yet';
-      dot = colors.mutedForeground;
+      presence = PresenceState.offline;
     }
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Row(
         children: [
-          Container(
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-          ),
+          PresenceDot(state: presence),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -668,6 +687,7 @@ class _SparkCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final configured = api.configured;
+    final loading = configured && spark == null && error == null;
     final prompt =
         spark?.prompt ??
         (configured
@@ -675,18 +695,16 @@ class _SparkCard extends StatelessWidget {
             : 'Daily Spark needs your server.');
     final myAnswer = spark?.myAnswer;
     final partnerAnswer = spark?.partnerAnswer;
-    final partnerAnswered = spark?.partnerAnswered ?? false;
+    // Canonical status (status.dart): derived from the server's state, so
+    // the label clears the moment that state changes. The partner's answer
+    // is shown only when the server has revealed it (R-16).
+    final sparkState = spark == null ? null : sparkStatus(spark!);
     final status =
         error ??
         (configured
-            ? (partnerAnswer != null
-                  ? '${Couple.partnerName}: "$partnerAnswer"'
-                  : myAnswer != null
-                  ? 'Sealed. It opens when ${Couple.partnerName} answers.'
-                  : partnerAnswered
-                  ? '${Couple.partnerName} answered. Yours opens both.'
-                  : 'Answer first, or wait for ${Couple.partnerName}.'
-                        ' Either way it stays sealed.')
+            ? (spark == null
+                  ? 'Loading…'
+                  : sparkStatusText(sparkState!, Couple.partnerName))
             : "Connect your server to see today's Spark.");
     return _Card(
       color: Nest.partnerA(context),
@@ -702,6 +720,10 @@ class _SparkCard extends StatelessWidget {
             prompt,
             style: Nest.display(24, 30, FontWeight.w700, color: Nest.n0),
           ),
+          if (loading) ...[
+            const SizedBox(height: 10),
+            const NestSpinner(color: Nest.n0),
+          ],
           if (myAnswer != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -732,9 +754,44 @@ class _SparkCard extends StatelessWidget {
                 ),
               if (myAnswer == null) const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  status,
-                  style: Nest.ui(13, 18, FontWeight.w500, color: Nest.n0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (sparkState != null && error == null)
+                      StatusPill(
+                        label: sparkStatusText(
+                          sparkState,
+                          Couple.partnerName,
+                        ),
+                        tone: sparkStatusTone(sparkState),
+                        // The card itself is cobalt; a white pill keeps the
+                        // label legible on it.
+                        fill: Nest.n0,
+                        ink: Nest.n900,
+                      )
+                    else
+                      Text(
+                        status,
+                        style: Nest.ui(
+                          13,
+                          18,
+                          FontWeight.w500,
+                          color: Nest.n0,
+                        ),
+                      ),
+                    if (partnerAnswer != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${Couple.partnerName}: "$partnerAnswer"',
+                        style: Nest.ui(
+                          15,
+                          20,
+                          FontWeight.w600,
+                          color: Nest.n0,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -750,12 +807,16 @@ class _NoteCard extends StatelessWidget {
   final FColors colors;
   final String? body;
   final LoveNote? note;
+  // True while the first notes load is still in flight: the card shows a
+  // quiet placeholder instead of claiming "No note yet" (spec state matrix).
+  final bool loading;
   final VoidCallback? onTap;
 
   const _NoteCard({
     required this.colors,
     required this.body,
     required this.note,
+    required this.loading,
     this.onTap,
   });
 
@@ -790,7 +851,11 @@ class _NoteCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          if (body == null || body!.isEmpty)
+          if (loading) ...[
+            const NestSkeleton(width: double.infinity, height: 20),
+            const SizedBox(height: 8),
+            const NestSkeleton(width: 120, height: 20),
+          ] else if (body == null || body!.isEmpty)
             Text(
               api.configured ? 'No note yet.' : 'no note',
               style: Nest.ui(
@@ -812,18 +877,20 @@ class _NoteCard extends StatelessWidget {
                 color: colors.foreground,
               ),
             ),
-          const SizedBox(height: 8),
-          Text(
-            note?.createdAt == null
-                ? 'on your widget'
-                : 'on your widget ${formatAgo(note!.createdAt!)}',
-            style: Nest.ui(
-              12,
-              16,
-              FontWeight.w500,
-              color: colors.mutedForeground,
+          if (!loading) ...[
+            const SizedBox(height: 8),
+            Text(
+              note?.createdAt == null
+                  ? 'on your widget'
+                  : 'on your widget ${formatAgo(note!.createdAt!)}',
+              style: Nest.ui(
+                12,
+                16,
+                FontWeight.w500,
+                color: colors.mutedForeground,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -835,12 +902,15 @@ class _DoodleCard extends StatelessWidget {
   final FColors colors;
   final bool configured;
   final Drawing? drawing;
+  // True while the first drawings load is still in flight.
+  final bool loading;
   final VoidCallback? onTap;
 
   const _DoodleCard({
     required this.colors,
     required this.configured,
     required this.drawing,
+    required this.loading,
     this.onTap,
   });
 
@@ -856,7 +926,13 @@ class _DoodleCard extends StatelessWidget {
           SizedBox(
             height: 92,
             width: double.infinity,
-            child: configured
+            child: loading
+                ? const NestSkeleton(
+                    width: double.infinity,
+                    height: 92,
+                    radius: 12,
+                  )
+                : configured
                 ? (url == null
                       ? Center(
                           child: Text(
@@ -884,17 +960,20 @@ class _DoodleCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            configured
+            loading
+                ? 'Loading…'
+                : configured
                 ? (drawing == null ? 'No drawing yet' : 'latest drawing')
                 : 'No drawing yet',
             style: Nest.ui(13, 17, FontWeight.w600, color: Nest.n900),
           ),
-          Text(
-            configured && drawing == null
-                ? 'Sent from Draw'
-                : '${Couple.partnerName} drew this',
-            style: Nest.ui(12, 16, FontWeight.w500, color: Nest.n500),
-          ),
+          if (!loading)
+            Text(
+              configured && drawing == null
+                  ? 'Sent from Draw'
+                  : '${Couple.partnerName} drew this',
+              style: Nest.ui(12, 16, FontWeight.w500, color: Nest.n500),
+            ),
         ],
       ),
     );
@@ -980,26 +1059,32 @@ class _PlanRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Nest.ui(
-                    16,
-                    21,
-                    FontWeight.w600,
-                    color: colors.foreground,
+                if (configured && !loaded) ...[
+                  const NestSkeleton(width: 140, height: 18),
+                  const SizedBox(height: 6),
+                  const NestSkeleton(width: 90, height: 13),
+                ] else ...[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Nest.ui(
+                      16,
+                      21,
+                      FontWeight.w600,
+                      color: colors.foreground,
+                    ),
                   ),
-                ),
-                Text(
-                  when,
-                  style: Nest.ui(
-                    13,
-                    18,
-                    FontWeight.w500,
-                    color: colors.mutedForeground,
+                  Text(
+                    when,
+                    style: Nest.ui(
+                      13,
+                      18,
+                      FontWeight.w500,
+                      color: colors.mutedForeground,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
