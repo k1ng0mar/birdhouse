@@ -919,7 +919,7 @@ class _Toggle extends StatelessWidget {
         onTap: enabled ? () => onChanged!(!value) : null,
         child: SizedBox(
           width: 56,
-          height: 44,
+          height: 48,
           child: Center(
             child: AnimatedOpacity(
               duration: const Duration(milliseconds: 150),

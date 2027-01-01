@@ -430,6 +430,14 @@ class _MazeState extends State<MazeChasePage> with WidgetsBindingObserver {
   }
 
   Future<void> _resign() async {
+    // Asks first (spec phase 1): the menu resigned cold. Back/dismiss keeps
+    // the chase.
+    final ok = await confirmGameAction(
+      context,
+      'Resign this match?',
+      'This ends the chase for both of you and records the outcome.',
+    );
+    if (!ok || !mounted) return;
     final id = _gameId;
     if (id == null) return;
     try {
@@ -1736,7 +1744,7 @@ class _Countdown extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            ready ? 'Both phones in to start' : '$secs',
+            ready ? 'You and ${gamePlayerName(1)} join to start.' : '$secs',
             style: Nest.display(64, 66, FontWeight.w800, color: Nest.n0),
           ),
           const SizedBox(height: 8),
@@ -2222,7 +2230,7 @@ class _Setup extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Both phones go fullscreen landscape for this one.',
+                'Maze Chase plays in landscape, fullscreen.',
                 style: Nest.ui(11, 15, FontWeight.w500, color: Nest.n500),
               ),
             ],

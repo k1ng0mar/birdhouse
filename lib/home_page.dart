@@ -39,6 +39,8 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   Spark? _spark;
   String? _sparkError;
+  // Spec 1c: guarded card loads never fail silently.
+  String? _loadError;
   List<LoveNote>? _notes;
   List<Drawing>? _drawings;
   Plan? _plan;
@@ -72,6 +74,7 @@ class _HomePageState extends State<HomePage> {
       _inflight ??= _loadAll().whenComplete(() => _inflight = null);
 
   Future<void> _loadAll() async {
+    if (mounted) setState(() => _loadError = null);
     await Future.wait([
       _loadSpark(),
       _guard(() async {
@@ -97,11 +100,20 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() => _loaded = true);
   }
 
-  /// A failed load leaves that card empty rather than inventing content.
+  /// A failed load leaves that card empty rather than inventing content —
+  /// but it is never silent (spec 1c): the feed shows a calm status line
+  /// with a retry instead of hiding the failure.
   Future<void> _guard(Future<void> Function() load) async {
     try {
       await load();
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _loadError =
+              e is ApiException ? e.message : 'Could not load. Try again.',
+        );
+      }
+    }
   }
 
   Future<void> _loadSpark() async {
@@ -272,6 +284,54 @@ class _HomePageState extends State<HomePage> {
             ),
           ],
           const SizedBox(height: 12),
+          if (_loadError != null) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              decoration: BoxDecoration(
+                color: colors.muted,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Some things could not load. $_loadError',
+                      style: Nest.ui(
+                        14,
+                        19,
+                        FontWeight.w600,
+                        color: colors.foreground,
+                      ),
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Retry loading',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => unawaited(_load()),
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(
+                          child: Text(
+                            'Retry',
+                            style: Nest.ui(
+                              15,
+                              20,
+                              FontWeight.w700,
+                              color: colors.foreground,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           _DaysCard(colors: colors),
           const SizedBox(height: 14),
           _SparkCard(
@@ -494,7 +554,7 @@ class _PresenceLine extends StatelessWidget {
     final Color dot;
     if (!configured) {
       text = 'Connect your server for presence';
-      dot = Nest.online(context);
+      dot = context.theme.colors.mutedForeground;
     } else if (Couple.partnerOnline) {
       text = '${Couple.partnerName} is online';
       dot = Nest.online(context);

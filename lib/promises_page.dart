@@ -299,6 +299,8 @@ class _PromisesPageState extends State<PromisesPage> {
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
           color: colors.foreground,

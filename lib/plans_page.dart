@@ -529,8 +529,8 @@ class _PlansPageState extends State<PlansPage> {
           const SizedBox(height: 20),
           if (!configured)
             Text(
-              'Plans, the bucket list and memories need a server address '
-              'built in with --dart-define=BIRDHOUSE_SERVER.',
+              'Plans, the bucket list and memories need a house server. '
+              'Ask the person who set up Birdhouse for help.',
               style: Nest.ui(
                 14,
                 20,
@@ -690,7 +690,7 @@ class _PlansPageState extends State<PlansPage> {
                 _MatchRow(
                   idea: idea,
                   colors: colors,
-                  onList: bucket.any((b) => b.title == idea.title),
+                  onList: bucket.any((b) => b.title == idea.title || (idea.title.length > 200 && b.title == idea.title.substring(0, 200))),
                   onAdd: _busy ? null : () => _addIdeaToBucket(idea.title),
                   onPlan: _busy ? null : () => _planIdea(idea),
                 ),
@@ -1114,17 +1114,19 @@ class _SectionHeader extends StatelessWidget {
           GestureDetector(
             onTap: onAction,
             behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                '$actionLabel',
-                style: Nest.ui(
-                  14,
-                  18,
-                  FontWeight.w600,
-                  color: onAction == null
-                      ? colors.mutedForeground.withValues(alpha: 0.45)
-                      : colors.mutedForeground,
+            child: SizedBox(
+              height: 48,
+              child: Center(
+                child: Text(
+                  '$actionLabel',
+                  style: Nest.ui(
+                    14,
+                    18,
+                    FontWeight.w600,
+                    color: onAction == null
+                        ? colors.mutedForeground.withValues(alpha: 0.45)
+                        : colors.mutedForeground,
+                  ),
                 ),
               ),
             ),
@@ -1316,22 +1318,33 @@ class _BucketRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          GestureDetector(
-            onTap: onToggle,
-            child: Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: item.done ? colors.foreground : null,
-                border: Border.all(
-                  color: item.done ? colors.foreground : colors.border,
-                  width: 2,
+          Semantics(
+            button: true,
+            label: item.done ? 'Mark not done' : 'Mark done',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onToggle,
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: item.done ? colors.foreground : null,
+                      border: Border.all(
+                        color: item.done ? colors.foreground : colors.border,
+                        width: 2,
+                      ),
+                    ),
+                    child: item.done
+                        ? Icon(Icons.check, size: 18, color: colors.background)
+                        : null,
+                  ),
                 ),
               ),
-              child: item.done
-                  ? Icon(Icons.check, size: 18, color: colors.background)
-                  : null,
             ),
           ),
           const SizedBox(width: 14),

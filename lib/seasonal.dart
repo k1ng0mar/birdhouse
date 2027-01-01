@@ -399,10 +399,9 @@ class _AdventPageState extends State<AdventPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'A door a day until the 24th, the same calendar on both '
-              'phones. Each one has something small for the two of you '
-              'to do: answer it, play it, plan it or just do it. '
-              '$doneCount of ${adventDoors.length} done so far.',
+              'One door opens each day until 24 December. Each holds '
+              'something small for you two: answer it, play it, plan it, '
+              'or do it. $doneCount of ${adventDoors.length} done.',
               style: Nest.ui(
                 15,
                 21,

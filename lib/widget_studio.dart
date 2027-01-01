@@ -129,6 +129,8 @@ class _WidgetStudioPageState extends State<WidgetStudioPage> {
                   .push(MaterialPageRoute(builder: (_) => const ShopPage()));
             },
       child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        alignment: Alignment.center,
         padding: const EdgeInsets.all(2),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),

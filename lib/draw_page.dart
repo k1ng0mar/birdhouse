@@ -227,6 +227,11 @@ class _DrawPageState extends State<DrawPage> {
     _sendItem(item);
   }
 
+  /// Per-author undo (spec R-15) lands with the server contract: canvas
+  /// events already carry "from" (author uuid) and MediaItem uses a
+  /// per-recipient "mine" flag — add the same "mine" to canvas event JSON,
+  /// then undo removes only my own items (live + snapshot replay).
+  /// Until that server change ships, undo removes the last item.
   void _undo() {
     if (_items.isEmpty) return;
     setState(() => _undone.add(_items.removeLast()));
@@ -242,13 +247,57 @@ class _DrawPageState extends State<DrawPage> {
   void _toast(String message) => showToast(context, message);
 
   /// Clears the canvas for both partners (the server relays a clear).
-  void _clear() {
+  /// Asks first: one tap must never wipe the shared canvas (design spec
+  /// phase 1 — the studio run's blocker). Keep is the default: back or
+  /// dismissing the sheet keeps the drawing.
+  Future<void> _clear() async {
     if (_items.isEmpty) return;
+    final ok = await confirmSheet(
+      context,
+      title: 'Clear the canvas?',
+      body:
+          'This clears the canvas for both of you — ${Couple.partnerName}\'' 's strokes go too. It cannot be undone.',
+      confirm: 'Clear for both',
+      cancel: 'Keep drawing',
+      destructive: true,
+    );
+    if (!ok || !mounted || _items.isEmpty) return;
     setState(() {
       _items.clear();
       _undone.clear();
     });
     if (api.configured) api.sendCanvas('clear', {});
+  }
+
+  /// One text action in the presence row, with a 48dp minimum touch target
+  /// (spec phase 1: the old bare-text targets were ~20dp, worst on Clear).
+  Widget _barAction(String label, VoidCallback? onTap, bool enabled) {
+    final colors = context.theme.colors;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            child: Text(
+              label,
+              style: Nest.ui(
+                15,
+                20,
+                FontWeight.w600,
+                color: enabled
+                    ? colors.mutedForeground
+                    : colors.mutedForeground.withValues(alpha: 0.45),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _openDrawings() {
@@ -351,8 +400,8 @@ class _DrawPageState extends State<DrawPage> {
                 child: GestureDetector(
                   onTap: _openDrawings,
                   child: Container(
-                    width: 44,
-                    height: 44,
+                    width: 48,
+                    height: 48,
                     decoration: BoxDecoration(
                       color: colors.muted,
                       shape: BoxShape.circle,
@@ -429,50 +478,11 @@ class _DrawPageState extends State<DrawPage> {
             style: Nest.ui(16, 20, FontWeight.w700, color: colors.foreground),
           ),
         ),
-        GestureDetector(
-          onTap: _items.isEmpty ? null : _clear,
-          child: Text(
-            'Clear',
-            style: Nest.ui(
-              15,
-              20,
-              FontWeight.w600,
-              color: _items.isEmpty
-                  ? colors.mutedForeground.withValues(alpha: 0.45)
-                  : colors.mutedForeground,
-            ),
-          ),
-        ),
+        _barAction('Clear', () => unawaited(_clear()), _items.isNotEmpty),
         const SizedBox(width: 18),
-        GestureDetector(
-          onTap: _items.isEmpty ? null : _undo,
-          child: Text(
-            'Undo',
-            style: Nest.ui(
-              15,
-              20,
-              FontWeight.w600,
-              color: _items.isEmpty
-                  ? colors.mutedForeground.withValues(alpha: 0.45)
-                  : colors.mutedForeground,
-            ),
-          ),
-        ),
+        _barAction('Undo', _undo, _items.isNotEmpty),
         const SizedBox(width: 18),
-        GestureDetector(
-          onTap: _undone.isEmpty ? null : _redo,
-          child: Text(
-            'Redo',
-            style: Nest.ui(
-              15,
-              20,
-              FontWeight.w600,
-              color: _undone.isEmpty
-                  ? colors.mutedForeground.withValues(alpha: 0.45)
-                  : colors.mutedForeground,
-            ),
-          ),
-        ),
+        _barAction('Redo', _redo, _undone.isNotEmpty),
       ],
     );
   }
@@ -524,8 +534,8 @@ class _DrawPageState extends State<DrawPage> {
               child: GestureDetector(
                 onTap: () => _setFullscreen(!_fullscreen),
                 child: Container(
-                  width: 44,
-                  height: 44,
+                  width: 48,
+                  height: 48,
                   decoration: BoxDecoration(
                     color: colors.foreground,
                     shape: BoxShape.circle,
@@ -622,22 +632,29 @@ class _DrawPageState extends State<DrawPage> {
         children: [
           for (final c in _palette)
             GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => setState(() {
                 _color = c;
                 if (_tool == _Tool.eraser) _tool = _Tool.marker;
               }),
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: c,
-                  shape: BoxShape.circle,
-                  border: _color == c
-                      ? Border.all(color: colors.background, width: 3)
-                      : null,
-                  boxShadow: _color == c
-                      ? [BoxShadow(color: c, blurRadius: 0, spreadRadius: 2.5)]
-                      : null,
+              child: SizedBox(
+                width: 48,
+                height: 48,
+                child: Center(
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: c,
+                      shape: BoxShape.circle,
+                      border: _color == c
+                          ? Border.all(color: colors.background, width: 3)
+                          : null,
+                      boxShadow: _color == c
+                          ? [BoxShadow(color: c, blurRadius: 0, spreadRadius: 2.5)]
+                          : null,
+                    ),
+                  ),
                 ),
               ),
             ),

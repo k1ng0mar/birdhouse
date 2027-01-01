@@ -290,15 +290,22 @@ class _DrawingTile extends StatelessWidget {
                     ),
                   ),
                   if (onDelete != null)
-                    GestureDetector(
-                      onTap: onDelete,
-                      behavior: HitTestBehavior.opaque,
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.delete_outline,
-                          size: 18,
-                          color: colors.destructive,
+                    Semantics(
+                      button: true,
+                      label: 'Delete drawing',
+                      child: GestureDetector(
+                        onTap: onDelete,
+                        behavior: HitTestBehavior.opaque,
+                        child: SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Center(
+                            child: Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: colors.destructive,
+                            ),
+                          ),
                         ),
                       ),
                     ),

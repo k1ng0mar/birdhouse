@@ -324,6 +324,8 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
   List<GameInfo> _invites = const [];
   List<GameInfo> _opens = const [];
   List<GameTally> _tallies = const [];
+  // Spec 1c: invite/open loads must never fail silently.
+  String? _listError;
   StreamSubscription<Map<String, dynamic>>? _ws;
   bool _busy = false;
 
@@ -372,6 +374,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
       final active = await api.gamesList(status: 'active');
       if (!mounted) return;
       setState(() {
+        _listError = null;
         _invites = [
           for (final g in invited)
             if (_gameByKind[g.kind]?.twoPhones ?? false) g,
@@ -381,8 +384,10 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
             if (_gameByKind[g.kind]?.twoPhones ?? false) g,
         ];
       });
-    } on ApiException {
-      // The tiles still work offline; the card simply is not shown.
+    } on ApiException catch (e) {
+      // Spec 1c: the card area says the load failed and offers a retry;
+      // the tiles below still work offline.
+      if (mounted) setState(() => _listError = e.message);
     }
     try {
       final summary = await api.gamesSummary();
@@ -502,7 +507,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 2),
               Text(
-                'Twenty games plus quizzes for two. Live, or take turns.',
+                '20 boards and 42 quiz packs. Play at the same time, or take turns.',
                 style: Nest.ui(
                   15,
                   20,
@@ -514,11 +519,59 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 20),
-        if (_invites.isNotEmpty || _opens.isNotEmpty)
+        if (_invites.isNotEmpty || _opens.isNotEmpty || _listError != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
             child: Column(
               children: [
+                if (_listError != null) ...[
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                    decoration: BoxDecoration(
+                      color: colors.muted,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Invites could not load. $_listError',
+                            style: Nest.ui(
+                              14,
+                              19,
+                              FontWeight.w600,
+                              color: colors.foreground,
+                            ),
+                          ),
+                        ),
+                        Semantics(
+                          button: true,
+                          label: 'Retry loading invites',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => unawaited(_refresh()),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Center(
+                                child: Text(
+                                  'Retry',
+                                  style: Nest.ui(
+                                    15,
+                                    20,
+                                    FontWeight.w700,
+                                    color: colors.foreground,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 for (final g in _invites) ...[
                   _card(context, g, invited: true),
                   const SizedBox(height: 12),
@@ -635,7 +688,7 @@ class _GamesPageState extends State<GamesPage> with WidgetsBindingObserver {
                     '${_titleOf(g.kind)}.'
               : '${Couple.partnerName} invited you to ${_titleOf(g.kind)}.')
         : live
-        ? '${_titleOf(g.kind)} is live. Both phones in at once.'
+        ? '${_titleOf(g.kind)} is in play. Open to keep playing.'
         : (g.state['phase'] == 'setup'
               ? 'Setup in progress for ${_titleOf(g.kind)}.'
               : g.myTurn

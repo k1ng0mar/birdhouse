@@ -178,13 +178,30 @@ class _GameShellState extends State<GameShell> {
       case 'pass':
         _say(widget.onPassTurn());
       case 'resign':
-        _say(widget.onResign());
+        await _resign();
       case 'link':
         await widget.onLink?.call();
       case 'cancel':
         await widget.link?.cancel();
         if (mounted) _say('Invite cancelled.');
     }
+  }
+
+  /// Resign asks first (spec phase 1): the shared menu resigned cold for
+  /// every board using it. Keep playing is the default — back or dismissing
+  /// the sheet keeps the match. Boards with their own menu (Guess Who,
+  /// Battleship) already confirm and are untouched.
+  Future<void> _resign() async {
+    final link = widget.link;
+    final linked = link != null && link.active;
+    final ok = await confirmGameAction(
+      context,
+      linked ? 'Resign this match?' : 'End this game?',
+      linked
+          ? 'This ends the match for both of you and records the outcome.'
+          : 'This ends the game and records the outcome.',
+    );
+    if (ok && mounted) _say(widget.onResign());
   }
 
   @override
@@ -244,8 +261,8 @@ class _GameShellState extends State<GameShell> {
                     child: GestureDetector(
                       onTap: _menu,
                       child: Container(
-                        width: 40,
-                        height: 40,
+                        width: 48,
+                        height: 48,
                         decoration: BoxDecoration(
                           color: colors.background,
                           borderRadius: BorderRadius.circular(13),
@@ -546,6 +563,8 @@ class _TurnBanner extends StatelessWidget {
             GestureDetector(
               onTap: onPlayAgain,
               child: Container(
+                constraints: const BoxConstraints(minHeight: 48),
+                alignment: Alignment.center,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
                   vertical: 10,
@@ -710,8 +729,8 @@ class GameHeader extends StatelessWidget {
               child: GestureDetector(
                 onTap: onMenu,
                 child: Container(
-                  width: 40,
-                  height: 40,
+                  width: 48,
+                  height: 48,
                   decoration: BoxDecoration(
                     color: colors.background,
                     borderRadius: BorderRadius.circular(13),

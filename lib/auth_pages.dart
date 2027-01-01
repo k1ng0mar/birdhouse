@@ -264,13 +264,11 @@ class _AuthFlowState extends State<AuthFlow> {
           const SizedBox(height: 16),
           const Center(child: Wordmark(size: 34)),
           const SizedBox(height: 28),
-          _Headline('No server configured', size: 30),
+          _Headline('No house server connected', size: 30),
           const SizedBox(height: 12),
           Center(
             child: Text(
-              'Build the app with a server address, then sign in:\n'
-              'flutter build apk '
-              '--dart-define=BIRDHOUSE_SERVER=https://your-server',
+              'Ask the person who set up Birdhouse for help signing in.',
               textAlign: TextAlign.center,
               style: Nest.ui(
                 15,
@@ -702,11 +700,10 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
         ),
         const SizedBox(height: 20),
         const _NoteCard(
-          icon: Icons.lock_outline,
-          title: 'Your username stays private',
+          icon: Icons.person_outline,
+          title: 'Your username is your sign-in name',
           body:
-              'It is how you sign in, and it is never shown to anyone. '
-              'Your partner sees the name you choose inside the house.',
+              'Your partner sees this username inside your house. Pick one you are happy to share with them.',
         ),
         if (widget.errorText != null) ...[
           const SizedBox(height: 14),
@@ -750,10 +747,10 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     final colors = context.theme.colors;
     final (String? status, Color statusColor) = switch (_availability) {
       _Availability.available => (
-        '$username is available.',
-        Nest.online(context),
+        'That username format is valid.',
+        colors.mutedForeground,
       ),
-      _Availability.checking => ('Checking…', colors.mutedForeground),
+      _Availability.checking => ('Checking the format…', colors.mutedForeground),
       _Availability.taken => (
         '$username is taken. Try another.',
         colors.destructive,
@@ -763,7 +760,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
         colors.destructive,
       ),
       _Availability.unknown => (
-        'Could not check that username. Try again in a moment.',
+        'Could not check that format. Try again.',
         colors.destructive,
       ),
       _Availability.idle => (null, colors.mutedForeground),
@@ -1336,7 +1333,7 @@ class _FirstRunFlowState extends State<FirstRunFlow> {
         ),
         const SizedBox(height: 14),
         Text(
-          'Next you will pair your phones.',
+          'Next, invite your partner to your house.',
           textAlign: TextAlign.center,
           style: Nest.ui(
             14,

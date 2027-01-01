@@ -21,10 +21,16 @@ const BATCH: usize = 6;
 const MORE_PER_DAY: usize = 8;
 
 async fn list_json(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Value> {
-    let rows: Vec<(String, String, Option<String>, String, bool, bool)> = sqlx::query_as(
+    // Spec R-1: the partner's like is revealed only after a confirmed
+    // match (mutual like AND bucket commit). Pre-match the deck must not
+    // leak it; partner_voted is dropped entirely (unused client-side, and
+    // a vote occurrence is itself a leak).
+    let rows: Vec<(String, String, Option<String>, String, bool, bool, bool)> = sqlx::query_as(
         "SELECT d.id, d.title, d.duration, d.source,
                 coalesce(bool_or(v.user_id = $2 AND v.liked), false),
-                coalesce(bool_or(v.user_id <> $2 AND v.liked), false)
+                coalesce(bool_or(v.user_id <> $2 AND v.liked), false),
+                EXISTS(SELECT 1 FROM bucket_items b
+                       WHERE b.couple_id = $1 AND b.idea_id = d.id)
          FROM date_ideas d
          LEFT JOIN date_idea_votes v ON v.idea_id = d.id AND v.couple_id = $1
          WHERE d.couple_id IS NULL OR d.couple_id = $1
@@ -43,13 +49,15 @@ async fn list_json(state: &AppState, couple_id: Uuid, me: Uuid) -> ApiResult<Val
             .await?;
     let ideas: Vec<Value> = rows
         .iter()
-        .map(|(id, title, duration, source, mine, theirs)| {
+        .map(|(id, title, duration, source, mine, theirs, confirmed)| {
             let i_voted = voted.iter().any(|(v, m)| v == id && *m);
-            let they_voted = voted.iter().any(|(v, m)| v == id && !*m);
             json!({
                 "id": id, "title": title, "duration": duration, "source": source,
-                "me": mine, "partner": theirs,
-                "i_voted": i_voted, "partner_voted": they_voted,
+                "me": mine,
+                // Reveal the partner's like only once the match is confirmed
+                // by a bucket commit (spec R-1 / IxD §8 rule 2).
+                "partner": *theirs && *confirmed,
+                "i_voted": i_voted,
             })
         })
         .collect();
@@ -110,48 +118,55 @@ pub async fn vote(
     let matched = body.liked && likes >= 2;
     let mut bucket_added = false;
     if matched {
-        let title: Option<String> = sqlx::query_scalar(
+        // Spec R-14 / flow D: a matched idea id that no longer exists is a
+        // visible 404, never a silent no-add (FB#13). The vote rolls back
+        // with the error; the client refreshes the deck and shows it.
+        let title: String = sqlx::query_scalar(
             "SELECT title FROM date_ideas
              WHERE id = $1 AND (couple_id IS NULL OR couple_id = $2)",
         )
         .bind(&body.idea)
         .bind(couple_id)
         .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+        // bucket_items.title is CHECKed to 200 chars (0004_house.sql):
+        // truncate once and use the same value for the exists check and
+        // the insert so the two can never disagree.
+        let title: String = title.chars().take(200).collect();
+        // A bucket item the house already wrote by hand with the same
+        // text counts as already there.
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bucket_items
+              WHERE couple_id = $1 AND (idea_id = $2 OR title = $3))",
+        )
+        .bind(couple_id)
+        .bind(&body.idea)
+        .bind(&title)
+        .fetch_one(&mut *tx)
         .await?;
-        if let Some(title) = title {
-            // A bucket item the house already wrote by hand with the same
-            // text counts as already there.
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM bucket_items
-                  WHERE couple_id = $1 AND (idea_id = $2 OR title = $3))",
+        if !exists {
+            let id = Uuid::new_v4();
+            let res = sqlx::query(
+                "INSERT INTO bucket_items (id, couple_id, author_id, title, idea_id)
+                 VALUES ($1,$2,$3,$4,$5)
+                 ON CONFLICT (couple_id, idea_id) WHERE idea_id IS NOT NULL DO NOTHING",
             )
+            .bind(id)
             .bind(couple_id)
-            .bind(&body.idea)
+            .bind(auth.user_id)
             .bind(&title)
-            .fetch_one(&mut *tx)
+            .bind(&body.idea)
+            .execute(&mut *tx)
             .await?;
-            if !exists {
-                let id = Uuid::new_v4();
-                let title: String = title.chars().take(200).collect();
-                let res = sqlx::query(
-                    "INSERT INTO bucket_items (id, couple_id, author_id, title, idea_id)
-                     VALUES ($1,$2,$3,$4,$5)
-                     ON CONFLICT (couple_id, idea_id) WHERE idea_id IS NOT NULL DO NOTHING",
-                )
-                .bind(id)
-                .bind(couple_id)
-                .bind(auth.user_id)
-                .bind(&title)
-                .bind(&body.idea)
-                .execute(&mut *tx)
-                .await?;
-                bucket_added = res.rows_affected() == 1;
-            }
+            bucket_added = res.rows_affected() == 1;
         }
     }
     tx.commit().await?;
     if bucket_added {
-        state.notify_partner(couple_id, auth.user_id, "bucket", body.idea.clone());
+        // Distinct type from a manual bucket add (house.rs) so push copy
+        // can say "you both liked" only when that is actually true (R-4).
+        state.notify_partner(couple_id, auth.user_id, "bucket_match", body.idea.clone());
         // The bucket list on the partner's open app reloads too.
         let _ = state.room(couple_id).send(crate::WsEnvelope {
             from: auth.user_id,
